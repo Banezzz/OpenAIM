@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-HOST="${DEPLOY_HOST:-HostDzire-NI}"
-REMOTE_DIR="${DEPLOY_DIR:-/home/dev/mslab-local}"
+HOST="${DEPLOY_HOST:?Set DEPLOY_HOST (your SSH host alias) before running deploy.sh}"
+REMOTE_DIR="${DEPLOY_DIR:-/opt/openaim}"
 LOCAL_PORT="${DEPLOY_PORT:-41880}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
