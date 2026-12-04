@@ -56,7 +56,12 @@ const TAB_ITEMS: Array<{
   { id: 'audio', label: '音频', en: 'AUDIO', icon: Volume2 },
 ];
 
-export function SettingsModal({
+export function SettingsModal(props: SettingsModalProps): React.ReactElement | null {
+  if (!props.open) return null;
+  return <SettingsModalInner {...props} />;
+}
+
+function SettingsModalInner({
   open,
   settings,
   initialTab = 'game',
@@ -65,19 +70,19 @@ export function SettingsModal({
   onResetAllData,
   onOpenConverter,
   onTestSound,
-}: SettingsModalProps): React.ReactElement | null {
+}: SettingsModalProps): React.ReactElement {
   const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
   const [draft, setDraft] = useState<AppSettings>(() => structuredClone(settings));
   const [confirmResetAll, setConfirmResetAll] = useState<boolean>(false);
   const [isCapturingKey, setIsCapturingKey] = useState<boolean>(false);
 
   useEffect(() => {
-    if (!open) return;
     setDraft(structuredClone(settings));
+  }, [settings]);
+
+  useEffect(() => {
     setActiveTab(initialTab);
-    setConfirmResetAll(false);
-    setIsCapturingKey(false);
-  }, [open, settings, initialTab]);
+  }, [initialTab]);
 
   const handleCapturingChange = useCallback((capturing: boolean) => {
     setIsCapturingKey(capturing);
@@ -190,15 +195,15 @@ export function SettingsModal({
       title="设置中心"
       subtitle={`当前分类：${currentTabMeta.label} · 改动将在点击「保存并关闭」后写入本地`}
       maxWidthClass="max-w-5xl"
-      bodyClassName="p-0 overflow-hidden! flex flex-col"
+      bodyClassName="flex min-h-0 flex-1 flex-col overflow-hidden! p-0"
       closeOnBackdrop={!isCapturingKey}
       footer={footer}
     >
-      <div className="flex flex-col md:flex-row flex-1 min-h-0 h-[68vh] max-h-[680px]">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row max-h-[min(680px,calc(92vh-148px))]">
         {/* Left Vertical Tab Rail (horizontal scroll on mobile) */}
         <nav
           aria-label="设置分类"
-          className="md:w-44 shrink-0 bg-[var(--bg-subtle)] border-b md:border-b-0 md:border-r border-[var(--border-main)] p-2 flex md:flex-col gap-1 overflow-x-auto md:overflow-y-auto ms-scroll"
+          className="md:w-44 shrink-0 min-h-0 bg-[var(--bg-subtle)] border-b md:border-b-0 md:border-r border-[var(--border-main)] p-2 flex md:flex-col gap-1 overflow-x-auto md:overflow-y-auto ms-scroll"
         >
           {TAB_ITEMS.map((item) => {
             const Icon = item.icon;
@@ -238,7 +243,7 @@ export function SettingsModal({
         </nav>
 
         {/* Right Scrollable Panel */}
-        <div className="flex-1 overflow-y-auto ms-scroll p-4 sm:p-5 bg-[var(--bg-panel)]">
+        <div className="min-h-0 flex-1 overflow-y-auto ms-scroll p-4 sm:p-5 bg-[var(--bg-panel)]">
           {activeTab === 'game' && (
             <GameTab
               game={draft.game}
