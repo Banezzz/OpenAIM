@@ -231,6 +231,8 @@ export class AimEngine {
   private pointerLockRequestId = 0;
   private pointerLockPendingRaw = false;
   private pointerLockRawIsPromise = false;
+  private pointerLockPlainIsPromise = false;
+  private pointerLockPausedForError = false;
   private lockAcquiredAtMs = 0;
   private readonly pointerRawSupported: boolean;
   private lastPointerRawTs = -Infinity;
@@ -291,6 +293,7 @@ export class AimEngine {
   private kills = 0;
   private headshots = 0;
   private streak = 0;
+  private killStreak = 0;
   private maxStreak = 0;
   private onTargetSec = 0;
   private csTotalShots = 0;
@@ -566,6 +569,11 @@ export class AimEngine {
           : null;
     }
 
+    if (this.forcedWeaponOverride !== null && this.activeSlot === 'secondary') {
+      this.activeSlot = 'primary';
+      if (this.lastSlot === 'secondary') this.lastSlot = 'melee';
+    }
+
     const activeWeapon = this.getActiveWeapon();
     if (this.zoomLevel > 1 && activeWeapon.adsZoom <= 1) {
       this.zoomLevel = 1;
@@ -702,6 +710,7 @@ export class AimEngine {
     if (this.disposed) return;
     if (this.phase !== 'running' && this.phase !== 'countdown') return;
     this.phase = 'paused';
+    this.pointerLockPausedForError = false;
     this.clearTransientInputs();
     this.exitPointerLockSafely();
     this.flushPendingAaRebuild();
@@ -1026,6 +1035,7 @@ export class AimEngine {
     this.kills = 0;
     this.headshots = 0;
     this.streak = 0;
+    this.killStreak = 0;
     this.maxStreak = 0;
     this.onTargetSec = 0;
     this.csTotalShots = 0;
@@ -1212,10 +1222,7 @@ export class AimEngine {
               this.pointerLockPendingRaw = false;
               this.pointerLockRawIsPromise = false;
               if (document.pointerLockElement === this.canvas) {
-                this.pointerLocked = true;
-                this.rawInputActive = true;
-                this.pointerLockStatus = 'locked_raw';
-                this.emitHud(true);
+                this.markPointerLocked(true);
               }
             })
             .catch((err: unknown) => {
@@ -1251,29 +1258,48 @@ export class AimEngine {
 
   private requestPlainPointerLock(reqId: number): void {
     if (this.disposed || reqId !== this.pointerLockRequestId) return;
+    this.pointerLockPlainIsPromise = false;
     try {
       const requestLock = this.canvas.requestPointerLock as unknown as RequestPointerLockFn | undefined;
       if (typeof requestLock !== 'function') return;
       const res = requestLock.call(this.canvas);
       if (res && typeof res.then === 'function') {
+        this.pointerLockPlainIsPromise = true;
         res
           .then(() => {
             if (this.disposed || reqId !== this.pointerLockRequestId) return;
+            this.pointerLockPlainIsPromise = false;
             if (document.pointerLockElement === this.canvas) {
-              this.pointerLocked = true;
-              this.rawInputActive = false;
-              this.pointerLockStatus = 'locked_browser';
-              this.emitHud(true);
+              this.markPointerLocked(false);
             }
           })
           .catch(() => {
             if (this.disposed || reqId !== this.pointerLockRequestId) return;
+            this.pointerLockPlainIsPromise = false;
             this.handleExplicitPointerLockReject(reqId);
           });
       }
     } catch {
+      this.pointerLockPlainIsPromise = false;
       this.handleExplicitPointerLockReject(reqId);
     }
+  }
+
+  private markPointerLocked(isRaw: boolean): void {
+    const wasLocked = this.pointerLocked;
+    this.pointerLocked = true;
+    this.rawInputActive = isRaw;
+    this.pointerLockStatus = isRaw ? 'locked_raw' : 'locked_browser';
+    if (!wasLocked) {
+      // Always arm initial 45ms spike protection regardless of Promise vs pointerlockchange ordering
+      this.lockAcquiredAtMs = performance.now();
+      this.lastPointerRawTs = -Infinity;
+    }
+    if (this.pointerLockPausedForError && this.phase === 'paused') {
+      this.pointerLockPausedForError = false;
+      this.phase = this.countdownRemaining > 0 ? 'countdown' : 'running';
+    }
+    this.emitHud(true);
   }
 
   private handleExplicitPointerLockReject(reqId: number): void {
@@ -1282,6 +1308,7 @@ export class AimEngine {
     this.rawInputActive = false;
     this.pointerLockPendingRaw = false;
     this.pointerLockRawIsPromise = false;
+    this.pointerLockPlainIsPromise = false;
     this.pointerLocked = false;
 
     // Allow headless automated browsers (where Pointer Lock is unavailable) to run without stalling
@@ -1294,6 +1321,7 @@ export class AimEngine {
     this.pointerLockStatus = 'error';
     if (this.phase === 'running' || this.phase === 'countdown') {
       this.phase = 'paused';
+      this.pointerLockPausedForError = true;
       this.clearTransientInputs();
     }
     this.emitHud(true);
@@ -1303,6 +1331,8 @@ export class AimEngine {
     this.pointerLockRequestId += 1;
     this.pointerLockPendingRaw = false;
     this.pointerLockRawIsPromise = false;
+    this.pointerLockPlainIsPromise = false;
+    this.pointerLockPausedForError = false;
     if (typeof document === 'undefined') return;
     if (document.pointerLockElement === this.canvas && typeof document.exitPointerLock === 'function') {
       try {
@@ -1321,22 +1351,20 @@ export class AimEngine {
     if (this.disposed) return;
     const wasLocked = this.pointerLocked;
     const isLocked = document.pointerLockElement === this.canvas;
-    this.pointerLocked = isLocked;
 
     if (isLocked && !wasLocked) {
-      this.lockAcquiredAtMs = performance.now();
-      this.lastPointerRawTs = -Infinity;
-      this.rawInputActive = this.pointerLockPendingRaw;
-      this.pointerLockStatus = this.rawInputActive ? 'locked_raw' : 'locked_browser';
-      this.emitHud(true);
+      this.markPointerLocked(this.pointerLockPendingRaw);
       return;
     }
 
+    this.pointerLocked = isLocked;
     if (!isLocked && wasLocked) {
       this.pointerLockRequestId += 1;
       this.rawInputActive = false;
       this.pointerLockPendingRaw = false;
       this.pointerLockRawIsPromise = false;
+      this.pointerLockPlainIsPromise = false;
+      this.pointerLockPausedForError = false;
       this.lastPointerRawTs = -Infinity;
       this.pointerLockStatus = 'unlocked';
       if (this.phase === 'running' || this.phase === 'countdown') {
@@ -1358,6 +1386,10 @@ export class AimEngine {
       this.pointerLockPendingRaw = false;
       this.rawInputActive = false;
       this.requestPlainPointerLock(this.pointerLockRequestId);
+      return;
+    }
+    if (this.pointerLockPlainIsPromise) {
+      // Ignore late pointerlockerror from raw fallback while plain Pointer Lock Promise is still pending
       return;
     }
     this.handleExplicitPointerLockReject(this.pointerLockRequestId);
@@ -1483,8 +1515,9 @@ export class AimEngine {
     if (now - this.lastWheelSwitchMs < 95) return;
     this.lastWheelSwitchMs = now;
 
-    const order: WeaponSlot[] = ['primary', 'secondary', 'melee'];
-    const idx = order.indexOf(this.activeSlot);
+    const order: WeaponSlot[] =
+      this.forcedWeaponOverride !== null ? ['primary', 'melee'] : ['primary', 'secondary', 'melee'];
+    const idx = Math.max(0, order.indexOf(this.activeSlot));
     const dir = e.deltaY > 0 ? 1 : -1;
     const next = order[(idx + dir + order.length) % order.length];
     this.switchWeaponSlot(next);
@@ -1579,6 +1612,7 @@ export class AimEngine {
   }
 
   private switchWeaponSlot(next: WeaponSlot): void {
+    if (this.forcedWeaponOverride !== null && next === 'secondary') return;
     if (next === this.activeSlot) return;
     this.lastSlot = this.activeSlot;
     this.activeSlot = next;
@@ -2424,6 +2458,7 @@ export class AimEngine {
 
     if (isKill) {
       this.kills += 1;
+      this.killStreak += 1;
       // Pause-safe TTK from target spawn/visible to kill (1-tap kills report TTK == reactionMs)
       const ttkMs = Math.max(0, runNow - reactionBaseMs);
       this.tracker.recordTtk(ttkMs);
@@ -2437,7 +2472,7 @@ export class AimEngine {
       this.score += basePts + headBonus + speedBonus;
 
       this.triggerHitMarker('kill');
-      this.audio.playHit(isHead, true, { pan, comboStreak: this.streak });
+      this.audio.playHit(isHead, true, { pan, comboStreak: this.killStreak });
 
       if (this.settings.training.showKillParticles) {
         const burstPos = target.handle.shape === 'bot' ? hitPoint : target.position;
