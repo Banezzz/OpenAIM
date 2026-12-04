@@ -1,0 +1,479 @@
+export type GameId = 'valorant' | 'cs2' | 'apex' | 'delta' | 'ow2' | 'custom';
+
+export type WeaponId =
+  | 'vandal'
+  | 'phantom'
+  | 'guardian'
+  | 'stinger'
+  | 'sheriff'
+  | 'marshal'
+  | 'operator'
+  | 'odin';
+
+export type AspectRatioId = '16:9' | '16:10' | '4:3' | '5:4' | '1.45:1';
+
+export type ScenarioTag =
+  | '定位'
+  | '跟枪'
+  | '微调'
+  | '反应'
+  | '动态'
+  | '急停'
+  | '架枪'
+  | '狙击'
+  | '专注'
+  | '自定义';
+
+export type TargetShape = 'sphere' | 'bot' | 'grid_number';
+
+export type MovementPattern =
+  | 'static'
+  | 'strafe'
+  | 'erratic'
+  | 'kinetic'
+  | 'orbit'
+  | 'floating'
+  | 'peek'
+  | 'center_return'
+  | 'iso_peek'
+  | 'bounce';
+
+export type ArenaLayout = 'range' | 'peek_corner' | 'iso_duel' | 'preaim_corridor';
+
+export type ScoringMode = 'clicking' | 'tracking' | 'switching' | 'reaction' | 'schulte' | 'duel';
+
+export interface GamePreset {
+  id: GameId;
+  name: string;
+  shortName: string;
+  yawDegPerCount: number;
+  baseHfov: number;
+  fovBaseAspect: number; // 16/9 for Valorant, 4/3 for CS2/Source
+  defaultSens: number;
+  badge?: string;
+}
+
+export interface WeaponSpec {
+  id: WeaponId;
+  name: string;
+  category: 'rifle' | 'smg' | 'pistol' | 'sniper' | 'lmg';
+  fireRateMs: number;
+  automatic: boolean;
+  adsZoom: number;
+  secondaryZoom?: number;
+  isSniper: boolean;
+  bodyDamage: number;
+  headDamage: number;
+  recoilKick: number;
+  moveSpreadDeg: number;
+  soundProfile: 'vandal' | 'phantom' | 'smg' | 'sheriff' | 'guardian' | 'marshal' | 'operator' | 'odin';
+}
+
+export interface CrosshairLines {
+  show: boolean;
+  opacity: number;
+  lengthH: number;
+  lengthV: number;
+  independentV: boolean;
+  thickness: number;
+  offset: number;
+  movementError: boolean;
+  firingError: boolean;
+}
+
+export interface CrosshairProfile {
+  color: string;
+  colorPreset: string;
+  outline: boolean;
+  outlineOpacity: number;
+  outlineThickness: number;
+  centerDot: boolean;
+  centerDotOpacity: number;
+  centerDotThickness: number;
+  fadeTopOnError: boolean;
+  overrideFiringOffset: boolean;
+  inner: CrosshairLines;
+  outer: CrosshairLines;
+}
+
+export interface SniperDotProfile {
+  show: boolean;
+  color: string;
+  opacity: number;
+  thickness: number;
+  outline: boolean;
+  scopeLinesOpacity: number;
+}
+
+export interface CrosshairSettings {
+  scaleWithResolution: boolean;
+  primary: CrosshairProfile;
+  ads: CrosshairProfile;
+  sniper: SniperDotProfile;
+}
+
+export interface Keybinds {
+  forward: string;
+  backward: string;
+  left: string;
+  right: string;
+  walk: string;
+  crouch: string;
+  jump: string;
+  primary: string;
+  secondary: string;
+  melee: string;
+  lastWeapon: string;
+  inspect: string;
+  reload: string;
+  restart: string;
+}
+
+export interface ControlSettings {
+  invertX: boolean;
+  invertY: boolean;
+  adsMode: 'toggle' | 'hold';
+  crouchMode: 'hold' | 'toggle';
+  walkMode: 'hold' | 'toggle';
+  keybinds: Keybinds;
+}
+
+export interface TrainingSettings {
+  defaultDurationSec: number;
+  countdownSec: number;
+  showTracers: boolean;
+  showHitFeedback: boolean;
+  showKillParticles: boolean;
+  headshotOnlyOverride: boolean;
+  freeplayMode: boolean;
+}
+
+export interface SceneSettings {
+  floorColor: string;
+  wallColor: string;
+  skyColor: string;
+  targetColor: string;
+  targetHitColor: string;
+  autoComplementaryHit: boolean;
+  gridColor: string;
+  showGrid: boolean;
+  crossLineColor: string;
+  showCrossLine: boolean;
+  botOutline: boolean;
+  botOutlineColor: string;
+  botOutlineThickness: number;
+}
+
+export interface DecalConfig {
+  enabled: boolean;
+  size: number;
+  durationSec: number;
+  color: string;
+}
+
+export interface DisplaySettings {
+  uiTheme: 'light' | 'dark' | 'cute';
+  leftHanded: boolean;
+  showViewmodel: boolean;
+  largeFont: boolean;
+  aspectRatio: AspectRatioId;
+  stretched: boolean;
+  renderScale: number; // 0.5 | 0.75 | 1 | 1.25 | 1.5
+  antiAliasing: boolean;
+  fpsCap: number; // 0 = unlimited
+  showPerfHud: boolean;
+  hitDecal: DecalConfig;
+  missDecal: DecalConfig;
+}
+
+export type HitSoundPreset = 'crisp' | 'valorant' | 'glass' | 'bubble' | 'wood';
+
+export interface AudioSettings {
+  master: number;
+  gunshot: number;
+  hitKill: number;
+  weaponSwitch: number;
+  footsteps: number;
+  uiCues: number;
+  flash: number;
+  hitSoundPreset: HitSoundPreset;
+}
+
+export interface FlashModeSettings {
+  enabled: boolean;
+  intervalMinSec: number;
+  intervalMaxSec: number;
+  fuseTimeSec: number;
+  flashTypes: {
+    popLeftRight: boolean;
+    highSky: boolean;
+    peekCorner: boolean;
+  };
+  darkFlash: boolean; // eye-safe black blind instead of bright white
+}
+
+export interface GameConfig {
+  activeGame: GameId;
+  sensByGame: Record<GameId, number>;
+  separateXY: boolean;
+  sensYRatio: number; // sensY = sensX * sensYRatio
+  customYaw: number;
+  customHfov: number;
+  dpi: number;
+  weapon: WeaponId;
+  adsMultiplier: number;
+  sniperMultiplier: number;
+  useRawInput: boolean;
+}
+
+export interface PeripheralProfile {
+  mouse: string;
+  mousepad: string;
+  keyboard: string;
+  monitorHz: number;
+}
+
+export interface AppSettings {
+  game: GameConfig;
+  controls: ControlSettings;
+  training: TrainingSettings;
+  scene: SceneSettings;
+  crosshair: CrosshairSettings;
+  display: DisplaySettings;
+  audio: AudioSettings;
+  flash: FlashModeSettings;
+  peripherals: PeripheralProfile;
+  onboardingDone: boolean;
+}
+
+export interface ScenarioConfig {
+  id: string;
+  name: string;
+  subtitle: string;
+  description: string;
+  icon: string;
+  tags: ScenarioTag[];
+  builtIn: boolean;
+  isNew?: boolean;
+  scoringMode: ScoringMode;
+  arena: ArenaLayout;
+  targetShape: TargetShape;
+  targetCount: number;
+  targetRadius: number; // sphere radius or bot scale factor (1.0 = standard 1.75m Valorant agent)
+  targetHp: number;
+  headshotOnly: boolean;
+  distanceMin: number;
+  distanceMax: number;
+  spawnWidth: number;
+  spawnHeight: number;
+  spawnCenterY: number;
+  minSpacing: number;
+  movement: MovementPattern;
+  speedMin: number;
+  speedMax: number;
+  strafeIntervalMin: number;
+  strafeIntervalMax: number;
+  spawnDelayMinMs: number;
+  spawnDelayMaxMs: number;
+  targetLifetimeSec: number; // 0 = never despawns
+  allowPlayerMove: boolean;
+  requireCounterStrafe: boolean;
+  forcedWeapon?: WeaponId;
+  requireScope?: boolean;
+  defaultDurationSec: number;
+  totalTargetsLimit?: number; // e.g., 16 for schulte, 20 for duels
+}
+
+export interface QuickTweak {
+  sizeMultiplier: number; // 0.5 - 2.0
+  speedMultiplier: number; // 0.5 - 2.0
+  durationSec: number;
+}
+
+export interface MissOffset {
+  dxDeg: number;
+  dyDeg: number;
+  hit: boolean;
+  headshot?: boolean;
+}
+
+export interface SensitivityDiagnosis {
+  verdict: 'optimal' | 'too_fast' | 'too_slow' | 'insufficient_data';
+  headline: string;
+  detail: string;
+  suggestedMultiplier: number; // e.g., 0.94 or 1.06
+  suggestedSens: number;
+  confidence: number; // 0 - 1
+}
+
+export interface RunTelemetry {
+  id: string;
+  timestamp: number;
+  scenarioId: string;
+  scenarioName: string;
+  scoringMode: ScoringMode;
+  gameId: GameId;
+  sensitivity: number;
+  dpi: number;
+  edpi: number;
+  cm360: number;
+  durationSec: number;
+  score: number;
+  hits: number;
+  shots: number;
+  kills: number;
+  headshots: number;
+  accuracyPct: number;
+  headshotPct: number;
+  avgReactionMs: number;
+  avgTtkMs: number;
+  bestReactionMs: number;
+  trackingPct: number;
+  onTargetSec: number;
+  overshootRate: number; // 0 - 1
+  undershootRate: number; // 0 - 1
+  pathEfficiency: number; // 0 - 1
+  counterStrafeRate: number; // 0 - 1
+  avgPreaimErrorDeg: number;
+  flashesDodged: number;
+  flashesTotal: number;
+  maxStreak: number;
+  missOffsets: MissOffset[];
+  velocitySamples: number[]; // deg/s sampled periodically
+  diagnosis: SensitivityDiagnosis;
+  peripheralTag?: string;
+}
+
+export interface LiveHudSnapshot {
+  phase: 'idle' | 'countdown' | 'running' | 'paused' | 'finished';
+  countdownValue: number;
+  timeRemainingSec: number;
+  elapsedSec: number;
+  score: number;
+  hits: number;
+  shots: number;
+  kills: number;
+  headshots: number;
+  accuracyPct: number;
+  streak: number;
+  trackingPct: number;
+  avgReactionMs: number;
+  fps: number;
+  frameTimeMs: number;
+  rawInputActive: boolean;
+  pointerLocked: boolean;
+  playerSpeed: number; // m/s horizontal
+  counterStrafeClean: boolean;
+  isScoped: boolean;
+  zoomLevel: number;
+  activeSlot: 'primary' | 'secondary' | 'melee';
+  flashState: {
+    blindAlpha: number;
+    warningDir: 'left' | 'right' | 'center' | null;
+    feedbackText: string | null;
+    dodged: number;
+    total: number;
+  };
+  hitMarker: {
+    kind: 'none' | 'body' | 'head' | 'kill';
+    seq: number;
+  };
+  schulteNext?: number;
+  preaimLastErrorDeg?: number | null;
+  moveErrorNorm: number; // 0..1 for dynamic crosshair
+  fireErrorNorm: number; // 0..1 for dynamic crosshair
+}
+
+export interface PlaylistItem {
+  scenarioId: string;
+  durationSec: number;
+  reps: number;
+}
+
+export interface TrainingPlaylist {
+  id: string;
+  name: string;
+  subtitle: string;
+  description: string;
+  illustration:
+    | 'comprehensive'
+    | 'numbers'
+    | 'warmup'
+    | 'precision'
+    | 'switching'
+    | 'reaction'
+    | 'strafe'
+    | 'tracking'
+    | 'sniper'
+    | 'headshot'
+    | 'iso';
+  builtIn: boolean;
+  items: PlaylistItem[];
+}
+
+export type TunerMode = 'basic' | 'sniper' | 'micro';
+
+export interface TunerRoundRecord {
+  round: number;
+  scenarioId: string;
+  sensA: number;
+  sensB: number;
+  runA: RunTelemetry;
+  runB: RunTelemetry;
+  chosen: 'A' | 'B';
+  centerAfter: number;
+  lowBound: number;
+  highBound: number;
+}
+
+export interface TunerSessionState {
+  mode: TunerMode;
+  totalRounds: number;
+  currentRound: number; // 1-based
+  stage: 'setup' | 'trial_a' | 'trial_b' | 'choose' | 'done';
+  baseSens: number;
+  currentCenter: number;
+  stepFactor: number;
+  sensA: number;
+  sensB: number;
+  swappedDisplay: boolean; // randomizes whether lower or higher is A
+  scenarioId: string;
+  trialDurationSec: number;
+  runA: RunTelemetry | null;
+  runB: RunTelemetry | null;
+  history: TunerRoundRecord[];
+  recommendedValue: number;
+}
+
+export interface ComprehensiveSessionState {
+  active: boolean;
+  scenarioIds: string[];
+  currentIndex: number;
+  runs: RunTelemetry[];
+  completed: boolean;
+}
+
+export interface ActivePlaylistRun {
+  playlist: TrainingPlaylist;
+  expandedQueue: Array<{ scenarioId: string; durationSec: number; label: string }>;
+  currentIndex: number;
+  runs: RunTelemetry[];
+  completed: boolean;
+}
+
+export type ActiveModal =
+  | null
+  | 'onboarding'
+  | 'settings'
+  | 'library'
+  | 'editor'
+  | 'tuner'
+  | 'playlists'
+  | 'flash'
+  | 'history'
+  | 'metrics_info'
+  | 'converter'
+  | 'trend'
+  | 'run_result'
+  | 'comprehensive_result'
+  | 'playlist_result';
