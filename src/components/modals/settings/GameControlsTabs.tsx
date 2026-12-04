@@ -35,6 +35,7 @@ const WEAPON_ORDER: WeaponId[] = [
 const DPI_CHIPS = [400, 800, 1600, 3200];
 const DURATION_PRESETS = [15, 30, 45, 60, 90];
 const COUNTDOWN_PRESETS = [0, 1, 2, 3];
+const METRONOME_BPM_PRESETS = [90, 110, 130, 150];
 
 const WEAPON_CATEGORY_LABELS: Record<string, string> = {
   rifle: '步枪',
@@ -641,6 +642,80 @@ export function TrainingTab({
             checked={training.freeplayMode}
             onChange={(checked) => onChange({ ...training, freeplayMode: checked })}
           />
+        </div>
+      </SettingsCard>
+
+      <SettingsCard title="进阶配速、控枪与节奏辅助">
+        <div className="divide-y divide-[var(--border-main)]">
+          <ToggleRow
+            label="PB 实时幽灵配速"
+            description="对局中按当前进度对比历史最高分，实时显示超前或落后分差"
+            checked={training.showPbGhost}
+            onChange={(checked) => onChange({ ...training, showPbGhost: checked })}
+          />
+          <ToggleRow
+            label="战术短点射后坐力"
+            description="全局开启 2–4 发步枪上跳与回正（也可仅在场景内单独开启）"
+            checked={training.tacticalRecoilMode}
+            onChange={(checked) => onChange({ ...training, tacticalRecoilMode: checked })}
+          />
+          <ToggleRow
+            label="跟枪贴靶柔和提示音"
+            description="持续跟枪贴靶时播放低刺激节拍确认，强化平滑锁定反馈"
+            checked={training.trackingAudioFeedback}
+            onChange={(checked) => onChange({ ...training, trackingAudioFeedback: checked })}
+          />
+          <div className="py-2.5 space-y-2.5">
+            <ToggleRow
+              label="节奏节拍器 (Metronome)"
+              description="对局期间按设定 BPM 播放轻量节拍提示音，辅助稳定点射与急停节奏"
+              checked={training.metronomeEnabled}
+              onChange={(checked) => onChange({ ...training, metronomeEnabled: checked })}
+              compact
+            />
+            <div
+              className={`p-3 rounded-lg bg-[var(--bg-panel)] border border-[var(--border-main)] space-y-2.5 transition ${
+                training.metronomeEnabled ? '' : 'opacity-50'
+              }`}
+            >
+              <SliderRow
+                label="节拍速度 (BPM)"
+                value={training.metronomeBpm}
+                min={60}
+                max={220}
+                step={1}
+                disabled={!training.metronomeEnabled}
+                displayValue={`${training.metronomeBpm} BPM`}
+                onChange={(v) =>
+                  onChange({
+                    ...training,
+                    metronomeBpm: Math.max(60, Math.min(220, Math.round(v))),
+                  })
+                }
+              />
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] text-[var(--text-muted)] mr-0.5">常用节拍：</span>
+                {METRONOME_BPM_PRESETS.map((bpm) => {
+                  const active = training.metronomeBpm === bpm;
+                  return (
+                    <button
+                      key={bpm}
+                      type="button"
+                      disabled={!training.metronomeEnabled}
+                      onClick={() => onChange({ ...training, metronomeBpm: bpm })}
+                      className={`px-2.5 py-1 text-[11px] font-mono-num font-semibold rounded-md border transition cursor-pointer disabled:cursor-not-allowed ${
+                        active
+                          ? 'bg-[var(--bg-dark)] text-white border-[var(--bg-dark)]'
+                          : 'bg-[var(--bg-card)] text-[var(--text-secondary)] border-[var(--border-main)] hover:border-[var(--border-strong)]'
+                      }`}
+                    >
+                      {bpm} BPM
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
         </div>
       </SettingsCard>
     </div>
