@@ -146,6 +146,11 @@ export interface TrainingSettings {
   showKillParticles: boolean;
   headshotOnlyOverride: boolean;
   freeplayMode: boolean;
+  metronomeEnabled: boolean;
+  metronomeBpm: number;
+  trackingAudioFeedback: boolean;
+  showPbGhost: boolean;
+  tacticalRecoilMode: boolean;
 }
 
 export interface SceneSettings {
@@ -178,6 +183,7 @@ export interface DisplaySettings {
   largeFont: boolean;
   aspectRatio: AspectRatioId;
   stretched: boolean;
+  strictAspectRatio: boolean;
   renderScale: number; // 0.5 | 0.75 | 1 | 1.25 | 1.5
   antiAliasing: boolean;
   fpsCap: number; // 0 = unlimited
@@ -197,6 +203,13 @@ export interface AudioSettings {
   uiCues: number;
   flash: number;
   hitSoundPreset: HitSoundPreset;
+  spatialAudio: boolean;
+}
+
+export interface AudioSpatialOptions {
+  pan?: number; // -1 (left) to +1 (right)
+  distanceAtten?: number; // 0..1 gain multiplier
+  comboStreak?: number; // 1..5+ for Valorant-style ascending kill chime
 }
 
 export interface FlashModeSettings {
@@ -246,6 +259,8 @@ export interface AppSettings {
   onboardingDone: boolean;
 }
 
+export type SpawnStyle = 'default' | 'preaim_corridor' | 'peek_corner' | 'iso_duel';
+
 export interface ScenarioConfig {
   id: string;
   name: string;
@@ -257,6 +272,11 @@ export interface ScenarioConfig {
   isNew?: boolean;
   scoringMode: ScoringMode;
   arena: ArenaLayout;
+  spawnStyle?: SpawnStyle;
+  measurePreaim?: boolean;
+  botCounterStrafePause?: boolean;
+  enableRecoilPattern?: boolean;
+  recommendedBpm?: number;
   targetShape: TargetShape;
   targetCount: number;
   targetRadius: number; // sphere radius or bot scale factor (1.0 = standard 1.75m Valorant agent)
@@ -340,8 +360,28 @@ export interface RunTelemetry {
   maxStreak: number;
   missOffsets: MissOffset[];
   velocitySamples: number[]; // deg/s sampled periodically
+  samplesCompacted?: boolean;
+  pathSampleCount?: number;
+  trackingSampleSec?: number;
+  metricsVersion?: number;
   diagnosis: SensitivityDiagnosis;
   peripheralTag?: string;
+}
+
+export type PointerLockStatus =
+  | 'unlocked'
+  | 'pending'
+  | 'locked_raw'
+  | 'locked_browser'
+  | 'error';
+
+export interface EngineRunOverrides {
+  baseSens?: number | null;
+  sniperMult?: number | null;
+  forcedWeapon?: WeaponId | null;
+  requireScope?: boolean;
+  disableFreeplay?: boolean;
+  pbTargetScore?: number | null;
 }
 
 export interface LiveHudSnapshot {
@@ -362,6 +402,12 @@ export interface LiveHudSnapshot {
   frameTimeMs: number;
   rawInputActive: boolean;
   pointerLocked: boolean;
+  pointerLockStatus: PointerLockStatus;
+  actualHfovDeg: number;
+  actualVfovDeg: number;
+  pbTargetScore: number | null;
+  pbPaceDelta: number | null;
+  metronomeBeatSeq: number;
   playerSpeed: number; // m/s horizontal
   counterStrafeClean: boolean;
   isScoped: boolean;
@@ -449,6 +495,8 @@ export interface ComprehensiveSessionState {
   active: boolean;
   scenarioIds: string[];
   currentIndex: number;
+  loadedScenarioId?: string;
+  pendingAdvance?: boolean;
   runs: RunTelemetry[];
   completed: boolean;
 }
@@ -457,6 +505,8 @@ export interface ActivePlaylistRun {
   playlist: TrainingPlaylist;
   expandedQueue: Array<{ scenarioId: string; durationSec: number; label: string }>;
   currentIndex: number;
+  loadedScenarioId?: string;
+  pendingAdvance?: boolean;
   runs: RunTelemetry[];
   completed: boolean;
 }
