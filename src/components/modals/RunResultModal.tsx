@@ -4,7 +4,10 @@ import {
   Activity,
   ArrowRight,
   Check,
+  ChevronDown,
+  ChevronUp,
   Crosshair,
+  Film,
   Flame,
   Info,
   RotateCcw,
@@ -17,10 +20,12 @@ import {
 } from 'lucide-react';
 import { GAME_PRESETS } from '../../core/defaults';
 import { formatDurationClock } from '../../core/keyLabels';
+import { tr } from '../../core/i18n';
 import { calcCmPer360, formatSens, getYawForGame } from '../../core/sensitivity';
 import { FULL_TELEMETRY_RUN_LIMIT } from '../../core/storage';
-import type { MissOffset, RunTelemetry, ScenarioConfig, SensitivityDiagnosis } from '../../core/types';
+import type { AppLanguage, MissOffset, RunTelemetry, ScenarioConfig, SensitivityDiagnosis } from '../../core/types';
 import { ModalShell } from '../common/ModalShell';
+import { ReplayViewer } from './ReplayViewer';
 import { ScenarioIcon } from '../common/ScenarioIcon';
 
 export interface RunResultModalProps {
@@ -33,6 +38,7 @@ export interface RunResultModalProps {
   onRetry: () => void;
   onNextStep?: () => void;
   onApplySuggestedSens: (sens: number) => void;
+  lang?: AppLanguage;
 }
 
 const VERDICT_META: Record<
@@ -708,8 +714,15 @@ function RunResultModalInner({
   onRetry,
   onNextStep,
   onApplySuggestedSens,
+  lang,
 }: RunResultModalProps & { run: RunTelemetry }): React.ReactElement {
   const [appliedSens, setAppliedSens] = useState(false);
+  const hasReplay = (run.replayFrames?.length ?? 0) > 2;
+  const [replayOpen, setReplayOpen] = useState(hasReplay);
+
+  useEffect(() => {
+    setReplayOpen(hasReplay);
+  }, [run.id, hasReplay]);
 
   useEffect(() => {
     setAppliedSens(false);
@@ -1138,6 +1151,36 @@ function RunResultModalInner({
             </div>
           </div>
         </div>
+      </div>
+
+      {/* 2D mouse trajectory replay */}
+      <div className="rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] p-3.5">
+        <button
+          type="button"
+          onClick={() => setReplayOpen((v) => !v)}
+          aria-expanded={replayOpen}
+          className="flex w-full items-center justify-between gap-2 text-left"
+        >
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+            <Film className="h-3.5 w-3.5 text-[var(--accent-teal)]" />
+            {tr(lang, 'replay.title')}
+          </span>
+          {replayOpen ? (
+            <ChevronUp className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+          ) : (
+            <ChevronDown className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+          )}
+        </button>
+        {replayOpen && (
+          <div className="mt-2.5">
+            <ReplayViewer
+              frames={run.replayFrames}
+              durationSec={run.durationSec}
+              replayCompacted={run.replayCompacted}
+              lang={lang}
+            />
+          </div>
+        )}
       </div>
     </ModalShell>
   );
