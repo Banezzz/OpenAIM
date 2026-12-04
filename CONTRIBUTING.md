@@ -7,7 +7,7 @@ Thank you for helping make **OpenAim** the best free, open-source 3D Web & Deskt
 Requirements: **Node.js 22 LTS** and **pnpm 10+**.
 
 ```bash
-git clone https://github.com/Banezzz/mslab-local.git openaim
+git clone https://github.com/Banezzz/OpenAIM.git openaim
 cd openaim
 pnpm install --frozen-lockfile
 pnpm dev
