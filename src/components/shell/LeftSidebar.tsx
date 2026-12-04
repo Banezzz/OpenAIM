@@ -8,6 +8,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { GAME_PRESETS } from '../../core/defaults';
+import { FLASH_AGENT_SPECS, getEnabledFlashAgents } from '../../core/flashMath';
 import {
   calcCmPer360,
   calcEdpi,
@@ -154,10 +155,11 @@ export const LeftSidebar = React.memo(function LeftSidebar({
     return filteredScenarios.slice(start, start + PAGE_SIZE);
   }, [filteredScenarios, page]);
 
-  const activeFlashTypeCount = useMemo(() => {
-    const t = settings.flash.flashTypes;
-    return Number(t.popLeftRight) + Number(t.highSky) + Number(t.peekCorner);
-  }, [settings.flash.flashTypes]);
+  const totalFlashAgentCount = Object.keys(FLASH_AGENT_SPECS).length;
+  const enabledFlashAgentCount = useMemo(
+    () => getEnabledFlashAgents(settings.flash).length,
+    [settings.flash],
+  );
 
   const yaw = getYawForGame(settings.game.activeGame, settings.game.customYaw);
   const edpi = calcEdpi(activeSens, settings.game.dpi);
@@ -477,10 +479,25 @@ export const LeftSidebar = React.memo(function LeftSidebar({
           <div className="min-w-0">
             <div className="flex items-center gap-1 text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
               <Zap className="h-3 w-3 shrink-0" style={{ color: settings.flash.enabled ? 'var(--accent-teal)' : 'var(--text-muted)' }} />
-              <span>背闪模式</span>
+              <span className="truncate">背闪模式</span>
+              {settings.flash.chaosMode && (
+                <span
+                  className="shrink-0 rounded border px-1 py-[1px] text-[9px] font-bold leading-none"
+                  style={{
+                    backgroundColor: 'rgba(245, 158, 11, 0.16)',
+                    borderColor: 'rgba(245, 158, 11, 0.55)',
+                    color: 'var(--accent-amber)',
+                  }}
+                  title="耍起模式（高频连闪）已开启"
+                >
+                  耍起
+                </span>
+              )}
             </div>
             <div className="truncate text-[10px]" style={{ color: 'var(--text-muted)' }}>
-              {settings.flash.enabled ? `已启用 · ${activeFlashTypeCount} 种闪光` : `已关闭 · ${activeFlashTypeCount} 种就绪`}
+              {settings.flash.enabled
+                ? `已开启 · ${enabledFlashAgentCount}/${totalFlashAgentCount} 种特工闪`
+                : `已关闭 · ${enabledFlashAgentCount}/${totalFlashAgentCount} 种特工闪`}
             </div>
           </div>
         </button>
