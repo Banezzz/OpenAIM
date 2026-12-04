@@ -1,4 +1,10 @@
-import type { RunTelemetry, TunerMode, TunerRoundRecord, TunerSessionState } from './types';
+import type {
+  EngineRunOverrides,
+  RunTelemetry,
+  TunerMode,
+  TunerRoundRecord,
+  TunerSessionState,
+} from './types';
 
 const MODE_DRILLS: Record<TunerMode, string[]> = {
   basic: ['four-target', 'bot-tracking', 'single-chain', 'three-target', 'center-return'],
@@ -77,7 +83,39 @@ export function createTunerSession(options: {
   };
 }
 
+/**
+ * Returns the exact engine run overrides for a blind-test trial.
+ * Ensures sniper tuning ALWAYS locks a sniper rifle & scope across every round,
+ * and disables global freeplayMode so timed trials always complete reliably.
+ */
+export function getTunerTrialOverrides(
+  session: TunerSessionState,
+  which: 'A' | 'B',
+): EngineRunOverrides {
+  const val = which === 'A' ? session.sensA : session.sensB;
+  if (session.mode === 'sniper') {
+    return {
+      baseSens: null,
+      sniperMult: val,
+      forcedWeapon: 'operator',
+      requireScope: true,
+      disableFreeplay: true,
+    };
+  }
+  return {
+    baseSens: val,
+    sniperMult: null,
+    forcedWeapon: null,
+    requireScope: false,
+    disableFreeplay: true,
+  };
+}
+
 export function recordTunerTrial(session: TunerSessionState, run: RunTelemetry): TunerSessionState {
+  // Guard against stray runs from unrelated scenarios overwriting blind trials
+  if (run.scenarioId !== session.scenarioId) {
+    return session;
+  }
   if (session.stage === 'trial_a') {
     return {
       ...session,
