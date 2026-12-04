@@ -22,6 +22,8 @@ export type ScenarioTag =
   | '架枪'
   | '狙击'
   | '专注'
+  | '360°'
+  | 'AimLab'
   | '自定义';
 
 export type TargetShape = 'sphere' | 'bot' | 'grid_number';
@@ -35,10 +37,20 @@ export type MovementPattern =
   | 'floating'
   | 'peek'
   | 'center_return'
+  | 'motion_return'
   | 'iso_peek'
-  | 'bounce';
+  | 'bounce'
+  | 'parabolic'
+  | 'falling';
 
-export type ArenaLayout = 'range' | 'peek_corner' | 'iso_duel' | 'preaim_corridor';
+export type ArenaLayout =
+  | 'range'
+  | 'peek_corner'
+  | 'iso_duel'
+  | 'preaim_corridor'
+  | 'five_windows'
+  | 'head_glitch'
+  | 'slope_ramp';
 
 export type ScoringMode = 'clicking' | 'tracking' | 'switching' | 'reaction' | 'schulte' | 'duel';
 
@@ -180,6 +192,8 @@ export interface DisplaySettings {
   uiTheme: 'light' | 'dark' | 'cute';
   leftHanded: boolean;
   showViewmodel: boolean;
+  weaponStyle: WeaponVisualStyle;
+  meleeStyle: MeleeWeaponStyle;
   largeFont: boolean;
   aspectRatio: AspectRatioId;
   stretched: boolean;
@@ -194,6 +208,28 @@ export interface DisplaySettings {
 
 export type HitSoundPreset = 'crisp' | 'valorant' | 'glass' | 'bubble' | 'wood';
 
+export type GunSoundStyle = 'classic' | 'reaver' | 'prime' | 'gaia' | 'chaos' | 'cs2';
+
+export type FlashSoundStyle = 'agent' | 'tactical' | 'cs2' | 'soft';
+
+export type WeaponVisualStyle = 'tactical' | 'compact' | 'cyber' | 'classic_wood';
+
+export type MeleeWeaponStyle = 'karambit' | 'butterfly' | 'katana' | 'kunai';
+
+export type CustomAudioSlot = 'gunshot' | 'hit' | 'headshot' | 'kill' | 'flash';
+
+export type FlashAgentType = 'phoenix' | 'breach' | 'yoru' | 'skye' | 'kayo' | 'cs2';
+
+export type FlashFrequencyPreset = 'easy' | 'medium' | 'expert' | 'custom';
+
+export interface CustomAudioMap {
+  gunshot?: string; // base64 data URL (<= 512KB)
+  hit?: string;
+  headshot?: string;
+  kill?: string;
+  flash?: string;
+}
+
 export interface AudioSettings {
   master: number;
   gunshot: number;
@@ -203,6 +239,8 @@ export interface AudioSettings {
   uiCues: number;
   flash: number;
   hitSoundPreset: HitSoundPreset;
+  gunSoundStyle: GunSoundStyle;
+  flashSoundStyle: FlashSoundStyle;
   spatialAudio: boolean;
 }
 
@@ -214,14 +252,17 @@ export interface AudioSpatialOptions {
 
 export interface FlashModeSettings {
   enabled: boolean;
+  frequencyPreset: FlashFrequencyPreset;
   intervalMinSec: number;
   intervalMaxSec: number;
   fuseTimeSec: number;
+  chaosMode: boolean; // rapid double-flash / hectic dodge warm-up (耍起模式)
   flashTypes: {
     popLeftRight: boolean;
     highSky: boolean;
     peekCorner: boolean;
   };
+  agentFlashes: Record<FlashAgentType, boolean>;
   darkFlash: boolean; // eye-safe black blind instead of bright white
 }
 
@@ -259,7 +300,16 @@ export interface AppSettings {
   onboardingDone: boolean;
 }
 
-export type SpawnStyle = 'default' | 'preaim_corridor' | 'peek_corner' | 'iso_duel';
+export type SpawnStyle =
+  | 'default'
+  | 'preaim_corridor'
+  | 'peek_corner'
+  | 'iso_duel'
+  | 'grid_4x4'
+  | 'ring_360'
+  | 'five_windows'
+  | 'head_glitch'
+  | 'slope_ramp';
 
 export interface ScenarioConfig {
   id: string;
@@ -276,6 +326,11 @@ export interface ScenarioConfig {
   measurePreaim?: boolean;
   botCounterStrafePause?: boolean;
   enableRecoilPattern?: boolean;
+  shrinkOverLifetime?: boolean;
+  growAndPop?: boolean;
+  decisionMode?: boolean;
+  detectionMode?: boolean;
+  lineTraceGuide?: boolean;
   recommendedBpm?: number;
   targetShape: TargetShape;
   targetCount: number;
@@ -308,6 +363,7 @@ export interface QuickTweak {
   sizeMultiplier: number; // 0.5 - 2.0
   speedMultiplier: number; // 0.5 - 2.0
   durationSec: number;
+  forceCounterStrafe?: boolean;
 }
 
 export interface MissOffset {
@@ -415,7 +471,10 @@ export interface LiveHudSnapshot {
   activeSlot: 'primary' | 'secondary' | 'melee';
   flashState: {
     blindAlpha: number;
+    blindTintHex?: string;
     warningDir: 'left' | 'right' | 'center' | null;
+    warningLabel?: string | null;
+    warningColorHex?: string | null;
     feedbackText: string | null;
     dodged: number;
     total: number;
@@ -426,6 +485,9 @@ export interface LiveHudSnapshot {
   };
   schulteNext?: number;
   preaimLastErrorDeg?: number | null;
+  offscreenDir?: 'left' | 'right' | 'behind' | null;
+  decisionCueHex?: string | null;
+  detectionWaiting?: boolean;
   moveErrorNorm: number; // 0..1 for dynamic crosshair
   fireErrorNorm: number; // 0..1 for dynamic crosshair
 }
@@ -436,11 +498,15 @@ export interface PlaylistItem {
   reps: number;
 }
 
+export type PlaylistTier = 'beginner' | 'intermediate' | 'advanced' | 'aimlab' | 'specialty';
+
 export interface TrainingPlaylist {
   id: string;
   name: string;
   subtitle: string;
   description: string;
+  tier?: PlaylistTier;
+  rankHint?: string;
   illustration:
     | 'comprehensive'
     | 'numbers'
