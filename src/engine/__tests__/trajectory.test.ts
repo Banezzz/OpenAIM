@@ -82,6 +82,30 @@ describe('TrajectoryTracker v2 anchor-based metrics', () => {
     expect(summary.undershootRate).toBe(0);
   });
 
+  it('does not leak pre-spawn cursor motion into post-spawn segment path after setAnchor', () => {
+    const tracker = new TrajectoryTracker();
+    tracker.reset(0, 0);
+
+    // Target spawns while cursor is already at 10 deg; setAnchor must sync prevYawDeg/prevPitchDeg
+    tracker.setAnchor(10, 0);
+    tracker.recordFrame(0.016, 10, 0, null, false);
+    tracker.recordFrame(0.016, 11, 0, null, false);
+    tracker.recordShot({
+      yawDeg: 11,
+      pitchDeg: 0,
+      targetYawDeg: 11,
+      targetPitchDeg: 0,
+      hit: true,
+      headshot: false,
+      isKill: true,
+      targetRadiusDeg: 1.0,
+    });
+
+    const summary = tracker.getSummary(false);
+    expect(summary.pathSampleCount).toBe(1);
+    expect(summary.pathEfficiency).toBeCloseTo(1.0, 2);
+  });
+
   it('records undershoot when actively tracking behind a moving target', () => {
     const tracker = new TrajectoryTracker();
     tracker.reset(0, 0);

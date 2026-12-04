@@ -117,6 +117,10 @@ export class TrajectoryTracker {
   public setAnchor(yawDeg: number, pitchDeg: number): void {
     this.anchorYawDeg = yawDeg;
     this.anchorPitchDeg = pitchDeg;
+    // Sync prev pose so pre-spawn mouse movement never leaks into the post-spawn segment path
+    this.prevYawDeg = yawDeg;
+    this.prevPitchDeg = pitchDeg;
+    this.hasPrev = true;
     this.segmentPathDeg = 0;
     this.segmentWriteIdx = 0;
     this.segmentCount = 0;
