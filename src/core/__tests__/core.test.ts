@@ -340,6 +340,7 @@ describe('scenario share link codec', () => {
     const custom = createBlankCustomScenario({
       name: '我的头线练习',
       targetRadius: 0.21,
+      spawnWidth: 28,
       enableRecoilPattern: true,
       recommendedBpm: 124,
     });
@@ -351,6 +352,7 @@ describe('scenario share link codec', () => {
     expect(decoded).not.toBeNull();
     expect(decoded!.name).toBe('我的头线练习');
     expect(decoded!.targetRadius).toBeCloseTo(0.21, 3);
+    expect(decoded!.spawnWidth).toBe(28);
     expect(decoded!.enableRecoilPattern).toBe(true);
     expect(decoded!.recommendedBpm).toBe(124);
     expect(decoded!.builtIn).toBe(false);

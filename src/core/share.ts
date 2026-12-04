@@ -146,7 +146,7 @@ export function sanitizeSharedScenario(raw: unknown): ScenarioConfig | null {
     headshotOnly: Boolean(r.headshotOnly),
     distanceMin: distMin,
     distanceMax: distMax,
-    spawnWidth: clampNum(r.spawnWidth, base.spawnWidth, 1, 26),
+    spawnWidth: clampNum(r.spawnWidth, base.spawnWidth, 1, 28),
     spawnHeight: clampNum(r.spawnHeight, base.spawnHeight, 0, 12),
     spawnCenterY: clampNum(r.spawnCenterY, base.spawnCenterY, 0, 8),
     minSpacing: clampNum(r.minSpacing, base.minSpacing, 0.2, 12),
