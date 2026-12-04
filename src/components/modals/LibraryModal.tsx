@@ -1,0 +1,579 @@
+import type React from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  CopyPlus,
+  Play,
+  Plus,
+  Search,
+  Star,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { createBlankCustomScenario } from '../../core/scenarios';
+import type { ScenarioConfig, ScenarioTag, SceneSettings } from '../../core/types';
+import { ModalShell } from '../common/ModalShell';
+import { ScenarioIcon } from '../common/ScenarioIcon';
+import { ScenarioPreviewCanvas } from '../common/ScenarioPreviewCanvas';
+
+export interface LibraryModalProps {
+  open: boolean;
+  scenarios: ScenarioConfig[];
+  activeScenarioId: string;
+  favorites: string[];
+  sceneSettings: SceneSettings;
+  onClose: () => void;
+  onSelectAndPlay: (scenarioId: string) => void;
+  onSelectOnly: (scenarioId: string) => void;
+  onToggleFavorite: (scenarioId: string) => void;
+  onCreateCustom: () => void;
+  onEditScenario: (scenario: ScenarioConfig) => void;
+  onDeleteCustom: (scenarioId: string) => void;
+  onImportScenarioJson: (scenario: ScenarioConfig) => void;
+}
+
+type CategoryFilter = '全部' | ScenarioTag;
+
+const CATEGORY_PILLS: CategoryFilter[] = [
+  '全部',
+  '定位',
+  '跟枪',
+  '微调',
+  '反应',
+  '动态',
+  '急停',
+  '架枪',
+  '狙击',
+  '专注',
+  '自定义',
+];
+
+const PAGE_SIZE = 12;
+
+function sanitizeImportedScenario(raw: unknown): ScenarioConfig | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Partial<ScenarioConfig>;
+  if (typeof obj.name !== 'string' || !obj.name.trim()) return null;
+  const base = createBlankCustomScenario();
+  const mergedTags = Array.isArray(obj.tags)
+    ? (obj.tags.filter((t): t is ScenarioTag => typeof t === 'string') as ScenarioTag[])
+    : base.tags;
+  const tagsWithCustom: ScenarioTag[] = mergedTags.includes('自定义')
+    ? mergedTags
+    : [...mergedTags, '自定义'];
+
+  return {
+    ...base,
+    ...obj,
+    id: base.id,
+    name: obj.name.trim().slice(0, 48),
+    subtitle: typeof obj.subtitle === 'string' ? obj.subtitle.trim().slice(0, 64) : base.subtitle,
+    description:
+      typeof obj.description === 'string' ? obj.description.trim().slice(0, 240) : base.description,
+    builtIn: false,
+    isNew: false,
+    tags: tagsWithCustom,
+    targetCount: Math.max(1, Math.min(24, Math.round(Number(obj.targetCount) || base.targetCount))),
+    targetRadius: Math.max(0.08, Math.min(2.5, Number(obj.targetRadius) || base.targetRadius)),
+    targetHp: Math.max(1, Math.min(99999, Math.round(Number(obj.targetHp) || base.targetHp))),
+    defaultDurationSec: Math.max(
+      10,
+      Math.min(300, Math.round(Number(obj.defaultDurationSec) || base.defaultDurationSec)),
+    ),
+  };
+}
+
+export function LibraryModal({
+  open,
+  scenarios,
+  activeScenarioId,
+  favorites,
+  sceneSettings,
+  onClose,
+  onSelectAndPlay,
+  onSelectOnly,
+  onToggleFavorite,
+  onCreateCustom,
+  onEditScenario,
+  onDeleteCustom,
+  onImportScenarioJson,
+}: LibraryModalProps): React.ReactElement | null {
+  const [category, setCategory] = useState<CategoryFilter>('全部');
+  const [showStrafe, setShowStrafe] = useState<boolean>(true);
+  const [onlyFavorites, setOnlyFavorites] = useState<boolean>(false);
+  const [query, setQuery] = useState<string>('');
+  const [page, setPage] = useState<number>(1);
+  const [selectedId, setSelectedId] = useState<string>(activeScenarioId);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [importNotice, setImportNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setSelectedId(activeScenarioId);
+    setHoveredId(null);
+    setConfirmDeleteId(null);
+    setImportNotice(null);
+  }, [open, activeScenarioId]);
+
+  const favoriteSet = useMemo(() => new Set(favorites), [favorites]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return scenarios.filter((s) => {
+      if (category === '自定义') {
+        if (s.builtIn && !s.tags.includes('自定义')) return false;
+      } else if (category !== '全部') {
+        if (!s.tags.includes(category)) return false;
+      }
+      if (!showStrafe && category !== '急停' && (s.tags.includes('急停') || s.requireCounterStrafe)) {
+        return false;
+      }
+      if (onlyFavorites && !favoriteSet.has(s.id)) {
+        return false;
+      }
+      if (q) {
+        const hay = `${s.name} ${s.subtitle} ${s.description} ${s.tags.join(' ')}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [scenarios, category, showStrafe, onlyFavorites, favoriteSet, query]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+
+  useEffect(() => {
+    setPage(1);
+  }, [category, showStrafe, onlyFavorites, query]);
+
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages);
+  }, [page, totalPages]);
+
+  const pageItems = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filtered.slice(start, start + PAGE_SIZE);
+  }, [filtered, safePage]);
+
+  const selectedScenario = useMemo(
+    () => scenarios.find((s) => s.id === selectedId) ?? filtered[0] ?? scenarios[0] ?? null,
+    [scenarios, selectedId, filtered],
+  );
+
+  const handleSelectCard = (id: string) => {
+    setSelectedId(id);
+    setConfirmDeleteId(null);
+    onSelectOnly(id);
+  };
+
+  const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed: unknown = JSON.parse(String(reader.result ?? ''));
+        const sanitized = sanitizeImportedScenario(parsed);
+        if (!sanitized) {
+          setImportNotice({ ok: false, text: 'JSON 缺少有效的项目名称或格式不正确。' });
+          return;
+        }
+        onImportScenarioJson(sanitized);
+        setSelectedId(sanitized.id);
+        setCategory('自定义');
+        setImportNotice({ ok: true, text: `已导入自定义项目「${sanitized.name}」` });
+      } catch {
+        setImportNotice({ ok: false, text: '无法解析该 JSON 文件，请检查语法格式。' });
+      }
+    };
+    reader.readAsText(file, 'utf-8');
+  };
+
+  const handleDeleteSelected = () => {
+    if (!selectedScenario || selectedScenario.builtIn) return;
+    if (confirmDeleteId !== selectedScenario.id) {
+      setConfirmDeleteId(selectedScenario.id);
+      return;
+    }
+    const deletingId = selectedScenario.id;
+    onDeleteCustom(deletingId);
+    setConfirmDeleteId(null);
+    const fallback = scenarios.find((s) => s.id !== deletingId);
+    if (fallback) {
+      setSelectedId(fallback.id);
+    }
+  };
+
+  const footer = (
+    <div className="flex flex-wrap items-center justify-between gap-2.5 w-full">
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={onCreateCustom}
+          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-[var(--bg-dark)] text-white hover:brightness-110 cursor-pointer transition"
+        >
+          <Plus className="w-3.5 h-3.5 text-[#00B9AA]" />
+          新建自定义项目
+        </button>
+
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer transition"
+        >
+          <Upload className="w-3.5 h-3.5 text-[var(--accent-teal)]" />
+          导入 JSON
+        </button>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".json,application/json"
+          onChange={handleImportFile}
+          className="hidden"
+        />
+
+        {selectedScenario ? (
+          <button
+            type="button"
+            onClick={() => onEditScenario(selectedScenario)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-[var(--border-main)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer transition"
+          >
+            <CopyPlus className="w-3.5 h-3.5" />
+            {selectedScenario.builtIn ? '编辑/克隆当前项目' : '编辑当前项目'}
+          </button>
+        ) : null}
+
+        {selectedScenario && !selectedScenario.builtIn ? (
+          <button
+            type="button"
+            onClick={handleDeleteSelected}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border cursor-pointer transition ${
+              confirmDeleteId === selectedScenario.id
+                ? 'bg-[var(--accent-red)] text-white border-[var(--accent-red)]'
+                : 'border-[var(--accent-red-border)] text-[var(--accent-red)] bg-[var(--accent-red-soft)] hover:bg-[var(--accent-red)] hover:text-white'
+            }`}
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            {confirmDeleteId === selectedScenario.id ? '确认删除？' : '删除'}
+          </button>
+        ) : null}
+      </div>
+
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={onClose}
+          className="px-4 py-2 text-xs font-semibold rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer transition"
+        >
+          返回
+        </button>
+        <button
+          type="button"
+          disabled={!selectedScenario}
+          onClick={() => {
+            if (selectedScenario) onSelectAndPlay(selectedScenario.id);
+          }}
+          className="ms-btn-primary inline-flex items-center gap-1.5 px-5 py-2 text-xs disabled:opacity-45"
+        >
+          <Play className="w-3.5 h-3.5 fill-current" />
+          <span>开始游玩</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <ModalShell
+      open={open}
+      onClose={onClose}
+      darkHeader
+      eyebrow={`PROJECT LIBRARY · ${scenarios.length}`}
+      title="训练项目库"
+      subtitle={
+        selectedScenario
+          ? `已选：${selectedScenario.name} — ${selectedScenario.subtitle}`
+          : '浏览全部内置与自定义 3D 瞄准训练项目'
+      }
+      maxWidthClass="max-w-6xl"
+      footer={footer}
+      headerRight={
+        <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/10 text-white/85 text-[11px] font-mono-num">
+          <span>筛选 {filtered.length}</span>
+          <span className="text-white/35">/</span>
+          <span>共 {scenarios.length} 项</span>
+        </div>
+      }
+    >
+      <div className="space-y-4">
+        {/* Filter Toolbar */}
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            {/* Category Pills */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {CATEGORY_PILLS.map((cat) => {
+                const active = category === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setCategory(cat)}
+                    className={`px-3 py-1 rounded-full text-xs font-semibold border transition cursor-pointer ${
+                      active
+                        ? 'bg-[var(--bg-dark)] text-white border-[var(--bg-dark)] shadow-xs'
+                        : 'bg-[var(--bg-card)] text-[var(--text-secondary)] border-[var(--border-main)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Search Input */}
+            <div className="relative w-full sm:w-56">
+              <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="搜索项目名称 / 标签..."
+                className="w-full pl-8 pr-7 py-1.5 text-xs rounded-lg bg-[var(--bg-card)] border border-[var(--border-strong)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-red)]"
+              />
+              {query ? (
+                <button
+                  type="button"
+                  aria-label="清空搜索"
+                  onClick={() => setQuery('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-4">
+              <label className="inline-flex items-center gap-2 text-[var(--text-secondary)] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={showStrafe}
+                  onChange={(e) => setShowStrafe(e.target.checked)}
+                  className="w-3.5 h-3.5 accent-[var(--accent-red)] cursor-pointer"
+                />
+                <span>显示急停项目</span>
+              </label>
+
+              <label className="inline-flex items-center gap-1.5 text-[var(--text-secondary)] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={onlyFavorites}
+                  onChange={(e) => setOnlyFavorites(e.target.checked)}
+                  className="w-3.5 h-3.5 accent-[var(--accent-amber)] cursor-pointer"
+                />
+                <span>仅看收藏（{favorites.length}）</span>
+              </label>
+            </div>
+
+            {/* Pagination Controls */}
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-md text-xs font-medium border border-[var(--border-main)] bg-[var(--bg-card)] text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+                上一页
+              </button>
+              <span className="px-2 font-mono-num text-xs font-semibold text-[var(--text-secondary)]">
+                {safePage}/{totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-md text-xs font-medium border border-[var(--border-main)] bg-[var(--bg-card)] text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+              >
+                下一页
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {importNotice ? (
+          <div
+            className={`flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium ${
+              importNotice.ok
+                ? 'bg-[var(--accent-teal-soft)] text-[var(--accent-teal)]'
+                : 'bg-[var(--accent-red-soft)] text-[var(--accent-red)]'
+            }`}
+          >
+            <span>{importNotice.text}</span>
+            <button
+              type="button"
+              onClick={() => setImportNotice(null)}
+              className="opacity-70 hover:opacity-100 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        ) : null}
+
+        {/* 4-Column Card Grid */}
+        {pageItems.length === 0 ? (
+          <div className="py-16 rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-card)] flex flex-col items-center justify-center gap-2 text-center">
+            <div className="text-sm font-bold text-[var(--text-primary)]">没有匹配的训练项目</div>
+            <p className="text-xs text-[var(--text-muted)]">
+              {category === '自定义'
+                ? '你还没有自定义项目，可以点击左下角「新建自定义项目」或导入 JSON。'
+                : '尝试切换分类、清空搜索词或开启「显示急停项目」。'}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setCategory('全部');
+                setShowStrafe(true);
+                setOnlyFavorites(false);
+                setQuery('');
+              }}
+              className="mt-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[var(--bg-subtle)] text-[var(--text-primary)] hover:bg-[var(--border-main)] cursor-pointer"
+            >
+              重置筛选条件
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {pageItems.map((s) => {
+              const isSelected = selectedScenario?.id === s.id;
+              const isFav = favoriteSet.has(s.id);
+              const isHovered = hoveredId === s.id;
+
+              return (
+                <div
+                  key={s.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => handleSelectCard(s.id)}
+                  onDoubleClick={() => onSelectAndPlay(s.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      handleSelectCard(s.id);
+                    }
+                  }}
+                  onMouseEnter={() => setHoveredId(s.id)}
+                  onMouseLeave={() => setHoveredId((prev) => (prev === s.id ? null : prev))}
+                  className={`group rounded-xl overflow-hidden border bg-[var(--bg-card)] text-left transition-all cursor-pointer flex flex-col ${
+                    isSelected
+                      ? 'border-[var(--accent-red)] ring-2 ring-[var(--accent-red-soft)] shadow-md'
+                      : 'border-[var(--border-main)] hover:border-[var(--border-strong)] shadow-[var(--shadow-card)]'
+                  }`}
+                >
+                  {/* Animated Preview Header */}
+                  <div className="relative bg-[var(--bg-range)] overflow-hidden">
+                    <ScenarioPreviewCanvas
+                      scenario={s}
+                      sceneSettings={sceneSettings}
+                      animate={isHovered}
+                      height={108}
+                      className="w-full block"
+                    />
+
+                    {/* Top-left NEW / 自定义 skewed badge */}
+                    <div className="absolute top-2 left-2 flex items-center gap-1">
+                      {!s.builtIn ? (
+                        <span
+                          className="inline-block px-1.5 py-0.5 text-[9px] font-extrabold tracking-wider text-white bg-[#00B9AA] border border-white/90 rounded shadow-xs"
+                          style={{ transform: 'skewX(-10deg)' }}
+                        >
+                          自定义
+                        </span>
+                      ) : s.isNew ? (
+                        <span className="ms-new-badge">NEW</span>
+                      ) : null}
+                    </div>
+
+                    {/* Top-right favorite star */}
+                    <button
+                      type="button"
+                      aria-label={isFav ? '取消收藏' : '收藏项目'}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleFavorite(s.id);
+                      }}
+                      className={`absolute top-1.5 right-1.5 w-7 h-7 rounded-full flex items-center justify-center backdrop-blur-xs transition cursor-pointer ${
+                        isFav
+                          ? 'bg-amber-400/90 text-[#141311]'
+                          : 'bg-black/45 text-white/80 hover:bg-black/70 hover:text-amber-300'
+                      }`}
+                    >
+                      <Star className={`w-3.5 h-3.5 ${isFav ? 'fill-current' : ''}`} />
+                    </button>
+
+                    {/* Subtle hover preview pill */}
+                    <span
+                      className={`absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded text-[9px] font-semibold backdrop-blur-xs transition ${
+                        isHovered
+                          ? 'bg-[var(--accent-teal)]/85 text-white'
+                          : 'bg-black/45 text-white/70'
+                      }`}
+                    >
+                      {isHovered ? '实时预览' : '悬停预览'}
+                    </span>
+                  </div>
+
+                  {/* Card Body */}
+                  <div className="p-3 flex-1 flex flex-col justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-1.5">
+                        <ScenarioIcon
+                          icon={s.icon}
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            isSelected ? 'text-[var(--accent-red)]' : 'text-[var(--text-muted)]'
+                          }`}
+                        />
+                        <span className="text-xs font-bold text-[var(--text-primary)] truncate">
+                          {s.name}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-[var(--text-secondary)] truncate">
+                        {s.subtitle}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1">
+                      {s.tags.slice(0, 3).map((tag) => (
+                        <span
+                          key={tag}
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
+                            tag === '自定义'
+                              ? 'bg-[var(--accent-teal-soft)] text-[var(--accent-teal)]'
+                              : tag === '急停'
+                                ? 'bg-[var(--accent-red-soft)] text-[var(--accent-red)]'
+                                : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                      <span className="ml-auto text-[10px] font-mono-num text-[var(--text-muted)]">
+                        {s.defaultDurationSec}s
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </ModalShell>
+  );
+}
