@@ -1,8 +1,13 @@
 import type React from 'react';
-import { useEffect, useMemo, useState } from 'react';
-import { Check, Copy, Download, Play, Save, Upload } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, ChevronDown, ChevronUp, Copy, Download, Link2, Play, Save, Upload } from 'lucide-react';
 import { WEAPON_SPECS } from '../../core/defaults';
 import { createBlankCustomScenario } from '../../core/scenarios';
+import {
+  buildScenarioShareUrl,
+  decodeScenarioShareCode,
+  sanitizeSharedScenario,
+} from '../../core/share';
 import type {
   ArenaLayout,
   MovementPattern,
@@ -10,6 +15,7 @@ import type {
   ScenarioTag,
   SceneSettings,
   ScoringMode,
+  SpawnStyle,
   TargetShape,
   WeaponId,
 } from '../../core/types';
@@ -47,7 +53,11 @@ const ICON_OPTIONS = [
   'sixdyn',
   'return',
   'micro',
+  'h_micro',
   'head',
+  'pistol',
+  'burst',
+  'jiggle',
   'track',
   'switch',
   'reactive',
@@ -77,6 +87,13 @@ const ARENA_LAYOUTS: Array<{ value: ArenaLayout; label: string }> = [
   { value: 'peek_corner', label: '掩体拉出角（peek_corner）' },
   { value: 'iso_duel', label: '紫罗兰决斗场（iso_duel）' },
   { value: 'preaim_corridor', label: '预瞄清点走廊（preaim_corridor）' },
+];
+
+const SPAWN_STYLES: Array<{ value: SpawnStyle; label: string }> = [
+  { value: 'default', label: '标准随机分布（default）' },
+  { value: 'preaim_corridor', label: '预瞄清点走廊（preaim_corridor）' },
+  { value: 'peek_corner', label: '掩体角探头（peek_corner）' },
+  { value: 'iso_duel', label: '双侧护盾决斗（iso_duel）' },
 ];
 
 const TARGET_SHAPES: Array<{ value: TargetShape; label: string }> = [
@@ -171,25 +188,51 @@ function NumField({
   );
 }
 
-export function ScenarioEditorModal({
+export function ScenarioEditorModal(
+  props: ScenarioEditorModalProps,
+): React.ReactElement | null {
+  if (!props.open) return null;
+  return <ScenarioEditorModalInner {...props} />;
+}
+
+function ScenarioEditorModalInner({
   open,
   initialScenario,
   sceneSettings,
   onClose,
   onSave,
-}: ScenarioEditorModalProps): React.ReactElement | null {
+}: ScenarioEditorModalProps): React.ReactElement {
   const [draft, setDraft] = useState<ScenarioConfig>(() => buildInitialDraft(initialScenario));
+  const [bpmText, setBpmText] = useState<string>(() =>
+    initialScenario?.recommendedBpm !== undefined ? String(initialScenario.recommendedBpm) : '',
+  );
+  const [showAdvancedRules, setShowAdvancedRules] = useState<boolean>(true);
   const [jsonPaste, setJsonPaste] = useState<string>('');
   const [jsonFeedback, setJsonFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [copiedJson, setCopiedJson] = useState<boolean>(false);
+  const [copiedShare, setCopiedShare] = useState<boolean>(false);
+  const jsonTimerRef = useRef<number | null>(null);
+  const shareTimerRef = useRef<number | null>(null);
+  const prevInitialRef = useRef<ScenarioConfig | null>(initialScenario);
 
   useEffect(() => {
-    if (!open) return;
-    setDraft(buildInitialDraft(initialScenario));
+    if (prevInitialRef.current === initialScenario) return;
+    prevInitialRef.current = initialScenario;
+    const nextDraft = buildInitialDraft(initialScenario);
+    setDraft(nextDraft);
+    setBpmText(nextDraft.recommendedBpm !== undefined ? String(nextDraft.recommendedBpm) : '');
     setJsonPaste('');
     setJsonFeedback(null);
     setCopiedJson(false);
-  }, [open, initialScenario]);
+    setCopiedShare(false);
+  }, [initialScenario]);
+
+  useEffect(() => {
+    return () => {
+      if (jsonTimerRef.current !== null) window.clearTimeout(jsonTimerRef.current);
+      if (shareTimerRef.current !== null) window.clearTimeout(shareTimerRef.current);
+    };
+  }, []);
 
   const sanitizedForSave = useMemo((): ScenarioConfig => {
     const cleanName = draft.name.trim() || '未命名自定义项目';
@@ -202,6 +245,10 @@ export function ScenarioEditorModal({
     const iMax = Math.max(draft.strafeIntervalMin, draft.strafeIntervalMax);
     const rMin = Math.min(draft.spawnDelayMinMs, draft.spawnDelayMaxMs);
     const rMax = Math.max(draft.spawnDelayMinMs, draft.spawnDelayMaxMs);
+    const cleanBpm =
+      typeof draft.recommendedBpm === 'number' && Number.isFinite(draft.recommendedBpm)
+        ? Math.round(Math.max(60, Math.min(220, draft.recommendedBpm)))
+        : undefined;
     return {
       ...draft,
       name: cleanName,
@@ -209,6 +256,11 @@ export function ScenarioEditorModal({
       builtIn: false,
       isNew: false,
       tags: ensureCustomTag(draft.tags),
+      spawnStyle: draft.spawnStyle && draft.spawnStyle !== 'default' ? draft.spawnStyle : undefined,
+      measurePreaim: draft.measurePreaim ? true : undefined,
+      botCounterStrafePause: draft.botCounterStrafePause ? true : undefined,
+      enableRecoilPattern: draft.enableRecoilPattern ? true : undefined,
+      recommendedBpm: cleanBpm,
       distanceMin: dMin,
       distanceMax: dMax,
       speedMin: sMin,
@@ -233,7 +285,36 @@ export function ScenarioEditorModal({
     const text = JSON.stringify(sanitizedForSave, null, 2);
     void navigator.clipboard?.writeText(text).catch(() => undefined);
     setCopiedJson(true);
-    window.setTimeout(() => setCopiedJson(false), 1500);
+    if (jsonTimerRef.current !== null) window.clearTimeout(jsonTimerRef.current);
+    jsonTimerRef.current = window.setTimeout(() => setCopiedJson(false), 1500);
+  };
+
+  const handleCopyShareUrl = () => {
+    const url = buildScenarioShareUrl(sanitizedForSave);
+    const markCopied = () => {
+      setCopiedShare(true);
+      setJsonFeedback({ ok: true, text: '已复制 #scenario= 分享链接，可直接发给好友一键打开导入。' });
+      if (shareTimerRef.current !== null) window.clearTimeout(shareTimerRef.current);
+      shareTimerRef.current = window.setTimeout(() => setCopiedShare(false), 1500);
+    };
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard
+        .writeText(url)
+        .then(markCopied)
+        .catch(() => {
+          setJsonPaste(url);
+          setJsonFeedback({
+            ok: true,
+            text: '浏览器限制自动写入剪贴板，已将分享链接填入下方文本框供手动复制。',
+          });
+        });
+    } else {
+      setJsonPaste(url);
+      setJsonFeedback({
+        ok: true,
+        text: '当前环境不支持剪贴板 API，已将分享链接填入下方文本框供手动复制。',
+      });
+    }
   };
 
   const handleDownloadJson = () => {
@@ -248,24 +329,55 @@ export function ScenarioEditorModal({
   };
 
   const handleApplyPasteJson = () => {
+    const raw = jsonPaste.trim();
+    if (!raw) return;
+
+    const applyDecoded = (decoded: ScenarioConfig, sourceLabel: string) => {
+      setDraft((prev) => ({
+        ...decoded,
+        id: prev.id,
+        builtIn: false,
+        isNew: false,
+        tags: ensureCustomTag(decoded.tags),
+      }));
+      setBpmText(decoded.recommendedBpm !== undefined ? String(decoded.recommendedBpm) : '');
+      setJsonFeedback({ ok: true, text: `已导入${sourceLabel}参数到当前表单，可继续微调后保存。` });
+    };
+
+    if (raw.includes('#scenario=')) {
+      const fromUrl = decodeScenarioShareCode(raw);
+      if (fromUrl) {
+        applyDecoded(fromUrl, '分享链接');
+      } else {
+        setJsonFeedback({ ok: false, text: '分享链接解码失败，请确认链接完整未被截断。' });
+      }
+      return;
+    }
+
     try {
-      const parsed: unknown = JSON.parse(jsonPaste);
+      const parsed: unknown = JSON.parse(raw);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         setJsonFeedback({ ok: false, text: 'JSON 根节点必须是对象。' });
         return;
       }
-      const obj = parsed as Partial<ScenarioConfig>;
-      setDraft((prev) => ({
-        ...prev,
-        ...obj,
-        id: prev.id,
-        builtIn: false,
-        isNew: false,
-        tags: ensureCustomTag(Array.isArray(obj.tags) ? obj.tags : prev.tags),
-      }));
-      setJsonFeedback({ ok: true, text: '已导入 JSON 参数到当前表单，可继续微调后保存。' });
+      const obj = parsed as Record<string, unknown>;
+      const hasName = typeof obj.name === 'string' && obj.name.trim().length > 0;
+      const sanitized = sanitizeSharedScenario(hasName ? obj : { ...draft, ...obj });
+      if (!sanitized) {
+        setJsonFeedback({ ok: false, text: 'JSON 缺少有效的项目名称或字段格式不正确。' });
+        return;
+      }
+      applyDecoded(sanitized, 'JSON');
     } catch {
-      setJsonFeedback({ ok: false, text: 'JSON 解析失败，请检查括号与引号语法。' });
+      const fromCode = decodeScenarioShareCode(raw);
+      if (fromCode) {
+        applyDecoded(fromCode, '分享码');
+      } else {
+        setJsonFeedback({
+          ok: false,
+          text: '解析失败，请确认粘贴的是有效的项目 JSON 或 #scenario=... 分享链接。',
+        });
+      }
     }
   };
 
@@ -320,14 +432,14 @@ export function ScenarioEditorModal({
             ? `克隆项目：${initialScenario.name}`
             : '新建自定义训练项目'
       }
-      subtitle="自由定制目标形态、刷新空间、移动轨迹、急停惩罚与 JSON 分享配置"
+      subtitle="自由定制目标形态、刷新空间、移动轨迹、急停惩罚与链接 / JSON 分享配置"
       maxWidthClass="max-w-6xl"
-      bodyClassName="p-0 overflow-hidden! flex flex-col"
+      bodyClassName="flex min-h-0 flex-1 flex-col overflow-hidden! p-0"
       footer={footer}
     >
-      <div className="grid grid-cols-1 lg:grid-cols-12 flex-1 min-h-0 h-[70vh] max-h-[700px]">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto ms-scroll lg:flex-row lg:overflow-hidden max-h-[min(700px,calc(92vh-148px))]">
         {/* Left Scrollable Form */}
-        <div className="lg:col-span-7 overflow-y-auto ms-scroll p-4 sm:p-5 space-y-4 bg-[var(--bg-panel)]">
+        <div className="min-h-0 shrink-0 lg:w-7/12 lg:shrink lg:overflow-y-auto ms-scroll p-4 sm:p-5 space-y-4 bg-[var(--bg-panel)]">
           {/* Basic Info */}
           <section className="p-4 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)] space-y-3">
             <h3 className="text-xs font-bold text-[var(--text-primary)] pb-1.5 border-b border-[var(--border-main)]">
@@ -847,10 +959,160 @@ export function ScenarioEditorModal({
               </label>
             </div>
           </section>
+
+          {/* v2 Declarative Scenario Behavior (Collapsible) */}
+          <section className="rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowAdvancedRules((prev) => !prev)}
+              className="w-full flex items-center justify-between gap-2 px-4 py-3 text-left hover:bg-[var(--bg-subtle)]/60 cursor-pointer transition"
+            >
+              <div className="flex items-center gap-2">
+                <h3 className="text-xs font-bold text-[var(--text-primary)]">
+                  进阶刷点与战术行为（v2）
+                </h3>
+                <span className="px-1.5 py-0.5 rounded bg-[var(--accent-teal-soft)] text-[var(--accent-teal)] text-[10px] font-semibold">
+                  可选配置
+                </span>
+              </div>
+              {showAdvancedRules ? (
+                <ChevronUp className="w-4 h-4 text-[var(--text-muted)]" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-[var(--text-muted)]" />
+              )}
+            </button>
+
+            {showAdvancedRules ? (
+              <div className="px-4 pb-4 pt-2 border-t border-[var(--border-main)] space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium text-[var(--text-secondary)]">
+                      刷点布局（spawnStyle）
+                    </label>
+                    <select
+                      value={draft.spawnStyle ?? 'default'}
+                      onChange={(e) => {
+                        const val = e.target.value as SpawnStyle;
+                        setDraft((prev) => ({
+                          ...prev,
+                          spawnStyle: val === 'default' ? undefined : val,
+                        }));
+                      }}
+                      className="w-full px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-[var(--bg-panel)] border border-[var(--border-strong)] text-[var(--text-primary)]"
+                    >
+                      {SPAWN_STYLES.map((st) => (
+                        <option key={st.value} value={st.value}>
+                          {st.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="flex items-center justify-between text-[11px] font-medium text-[var(--text-secondary)]">
+                      <span>推荐节拍 BPM</span>
+                      <span className="text-[10px] text-[var(--text-muted)]">可选 60–220</span>
+                    </label>
+                    <input
+                      type="number"
+                      min={60}
+                      max={220}
+                      step={1}
+                      value={bpmText}
+                      placeholder="留空 = 不指定"
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setBpmText(val);
+                        if (!val.trim()) {
+                          setDraft((prev) => ({ ...prev, recommendedBpm: undefined }));
+                          return;
+                        }
+                        const num = Number(val);
+                        if (Number.isFinite(num)) {
+                          setDraft((prev) => ({ ...prev, recommendedBpm: Math.round(num) }));
+                        }
+                      }}
+                      onBlur={() => {
+                        if (!bpmText.trim()) {
+                          setBpmText('');
+                          setDraft((prev) => ({ ...prev, recommendedBpm: undefined }));
+                          return;
+                        }
+                        const num = Number(bpmText);
+                        if (!Number.isFinite(num)) {
+                          setBpmText(
+                            draft.recommendedBpm !== undefined ? String(draft.recommendedBpm) : '',
+                          );
+                          return;
+                        }
+                        const clamped = Math.round(Math.max(60, Math.min(220, num)));
+                        setBpmText(String(clamped));
+                        setDraft((prev) => ({ ...prev, recommendedBpm: clamped }));
+                      }}
+                      className="w-full px-2.5 py-1.5 text-xs font-mono-num font-bold rounded-lg bg-[var(--bg-panel)] border border-[var(--border-strong)] text-[var(--text-primary)] placeholder:font-normal placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-teal)]"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <label className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[var(--bg-panel)] border border-[var(--border-main)] cursor-pointer">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-semibold text-[var(--text-primary)]">
+                        统计出掩体预瞄误差
+                      </div>
+                      <div className="text-[10px] text-[var(--text-muted)]">记录首帧准星偏角</div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(draft.measurePreaim)}
+                      onChange={(e) =>
+                        setDraft((prev) => ({ ...prev, measurePreaim: e.target.checked }))
+                      }
+                      className="w-3.5 h-3.5 shrink-0 accent-[var(--accent-teal)]"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[var(--bg-panel)] border border-[var(--border-main)] cursor-pointer">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-semibold text-[var(--text-primary)]">
+                        机器人急停停顿
+                      </div>
+                      <div className="text-[10px] text-[var(--text-muted)]">变向时短暂停顿对枪</div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(draft.botCounterStrafePause)}
+                      onChange={(e) =>
+                        setDraft((prev) => ({ ...prev, botCounterStrafePause: e.target.checked }))
+                      }
+                      className="w-3.5 h-3.5 shrink-0 accent-[var(--accent-teal)]"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[var(--bg-panel)] border border-[var(--border-main)] cursor-pointer">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-semibold text-[var(--text-primary)]">
+                        启用短点射后坐力
+                      </div>
+                      <div className="text-[10px] text-[var(--text-muted)]">2–4 发步枪上跳回正</div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(draft.enableRecoilPattern)}
+                      onChange={(e) =>
+                        setDraft((prev) => ({ ...prev, enableRecoilPattern: e.target.checked }))
+                      }
+                      className="w-3.5 h-3.5 shrink-0 accent-[var(--accent-red)]"
+                    />
+                  </label>
+                </div>
+              </div>
+            ) : null}
+          </section>
         </div>
 
-        {/* Right Sticky Live Preview + Summary + JSON Tools */}
-        <aside className="lg:col-span-5 border-t lg:border-t-0 lg:border-l border-[var(--border-main)] bg-[var(--bg-subtle)] p-4 sm:p-5 overflow-y-auto ms-scroll space-y-4">
+        {/* Right Sticky Live Preview + Summary + JSON & Share Tools */}
+        <aside className="min-h-0 shrink-0 lg:w-5/12 lg:shrink border-t lg:border-t-0 lg:border-l border-[var(--border-main)] bg-[var(--bg-subtle)] p-4 sm:p-5 lg:overflow-y-auto ms-scroll space-y-4">
           <div className="rounded-xl overflow-hidden border border-[var(--border-strong)] bg-[var(--bg-card)] shadow-[var(--shadow-card)]">
             <div className="relative bg-[var(--bg-range)]">
               <ScenarioPreviewCanvas
@@ -934,11 +1196,30 @@ export function ScenarioEditorModal({
             </div>
           </div>
 
-          {/* JSON Export & Paste Import */}
+          {/* Share Link & JSON Export / Paste Import */}
           <div className="p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)] space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold text-[var(--text-primary)]">JSON 导入 / 导出</span>
-              <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-[var(--text-primary)]">
+                分享链接 / JSON 导入导出
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleCopyShareUrl}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-semibold border border-[var(--accent-teal)]/45 bg-[var(--accent-teal-soft)] text-[var(--accent-teal)] hover:brightness-95 cursor-pointer"
+                >
+                  {copiedShare ? (
+                    <>
+                      <Check className="w-3 h-3" />
+                      已复制链接
+                    </>
+                  ) : (
+                    <>
+                      <Link2 className="w-3 h-3" />
+                      复制分享链接
+                    </>
+                  )}
+                </button>
                 <button
                   type="button"
                   onClick={handleCopyJson}
@@ -971,7 +1252,7 @@ export function ScenarioEditorModal({
               rows={4}
               value={jsonPaste}
               onChange={(e) => setJsonPaste(e.target.value)}
-              placeholder="在此粘贴他人分享的项目 JSON 代码..."
+              placeholder="在此粘贴他人分享的项目 JSON 代码或 #scenario=... 分享链接..."
               className="w-full px-2.5 py-1.5 text-[10px] font-mono-num rounded-lg bg-[var(--bg-panel)] border border-[var(--border-strong)] text-[var(--text-primary)] resize-none focus:outline-none focus:border-[var(--accent-teal)]"
             />
             <button
