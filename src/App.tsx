@@ -1,25 +1,32 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Maximize2, Minimize2 } from 'lucide-react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BUILTIN_PLAYLISTS,
   BUILTIN_SCENARIOS,
-  COMPREHENSIVE_SCENARIO_IDS,
   DEFAULT_SETTINGS,
   GAME_PRESETS,
+  IDLE_COMPREHENSIVE_STATE,
+  advanceComprehensiveSession,
+  advancePlaylistSession,
   clearAllLocalData,
-  computeActualFov,
+  createComprehensiveSession,
+  createHudStore,
+  createPlaylistRun,
   createTunerSession,
+  decodeScenarioShareCode,
   exportFullBackup,
   exportRunsToCsv,
-  getActiveSens,
-  getYawForGame,
+  getTunerTrialOverrides,
+  hasScenarioShareHash,
   loadCustomPlaylists,
   loadCustomScenarios,
   loadFavorites,
   loadHistory,
   loadRecent,
   loadSettings,
-  parseFullBackup,
+  markComprehensiveRetry,
+  markPlaylistRetry,
+  recordComprehensiveRun,
+  recordPlaylistStepRun,
   recordTunerTrial,
   saveCustomPlaylists,
   saveCustomScenarios,
@@ -28,6 +35,7 @@ import {
   saveRecent,
   saveSettings,
   submitTunerChoice,
+  validateAndParseFullBackup,
 } from './core';
 import type {
   ActiveModal,
@@ -35,9 +43,9 @@ import type {
   AppSettings,
   ComprehensiveSessionState,
   DisplaySettings,
+  EngineRunOverrides,
   GameId,
   HitSoundPreset,
-  LiveHudSnapshot,
   PeripheralProfile,
   QuickTweak,
   RunTelemetry,
@@ -47,63 +55,64 @@ import type {
   TunerSessionState,
 } from './core';
 import { AimEngine } from './engine';
-import { LeftSidebar, RightSidebar, TopBar, ViewportHud } from './components/shell';
+import {
+  LeftSidebar,
+  RightSidebar,
+  TopBar,
+  ViewportFooterMeta,
+  ViewportHud,
+} from './components/shell';
 import type { SidebarFilter } from './components/shell';
-import { OnboardingModal } from './components/modals/OnboardingModal';
-import { SettingsModal } from './components/modals/settings/SettingsModal';
-import { LibraryModal } from './components/modals/LibraryModal';
-import { ScenarioEditorModal } from './components/modals/ScenarioEditorModal';
-import { TunerModal } from './components/modals/TunerModal';
-import { FlashModal } from './components/modals/FlashModal';
-import { ConverterModal } from './components/modals/ConverterModal';
-import { RunResultModal } from './components/modals/RunResultModal';
-import { ComprehensiveResultModal } from './components/modals/ComprehensiveResultModal';
-import { PlaylistsModal } from './components/modals/PlaylistsModal';
-import { PlaylistResultModal } from './components/modals/PlaylistResultModal';
-import { HistoryModal } from './components/modals/HistoryModal';
-import { TrendModal } from './components/modals/TrendModal';
-import { MetricsInfoModal } from './components/modals/MetricsInfoModal';
 
-function makeInitialHud(durationSec: number): LiveHudSnapshot {
-  return {
-    phase: 'idle',
-    countdownValue: 0,
-    timeRemainingSec: durationSec,
-    elapsedSec: 0,
-    score: 0,
-    hits: 0,
-    shots: 0,
-    kills: 0,
-    headshots: 0,
-    accuracyPct: 0,
-    streak: 0,
-    trackingPct: 0,
-    avgReactionMs: 0,
-    fps: 0,
-    frameTimeMs: 0,
-    rawInputActive: false,
-    pointerLocked: false,
-    playerSpeed: 0,
-    counterStrafeClean: true,
-    isScoped: false,
-    zoomLevel: 1,
-    activeSlot: 'primary',
-    flashState: {
-      blindAlpha: 0,
-      warningDir: null,
-      feedbackText: null,
-      dodged: 0,
-      total: 0,
-    },
-    hitMarker: {
-      kind: 'none',
-      seq: 0,
-    },
-    preaimLastErrorDeg: null,
-    moveErrorNorm: 0,
-    fireErrorNorm: 0,
-  };
-}
+// Code-split all modal dialogs so the initial 3D shooting range loads fast
+const OnboardingModal = lazy(() =>
+  import('./components/modals/OnboardingModal').then((m) => ({ default: m.OnboardingModal })),
+);
+const SettingsModal = lazy(() =>
+  import('./components/modals/settings/SettingsModal').then((m) => ({ default: m.SettingsModal })),
+);
+const LibraryModal = lazy(() =>
+  import('./components/modals/LibraryModal').then((m) => ({ default: m.LibraryModal })),
+);
+const ScenarioEditorModal = lazy(() =>
+  import('./components/modals/ScenarioEditorModal').then((m) => ({
+    default: m.ScenarioEditorModal,
+  })),
+);
+const TunerModal = lazy(() =>
+  import('./components/modals/TunerModal').then((m) => ({ default: m.TunerModal })),
+);
+const FlashModal = lazy(() =>
+  import('./components/modals/FlashModal').then((m) => ({ default: m.FlashModal })),
+);
+const ConverterModal = lazy(() =>
+  import('./components/modals/ConverterModal').then((m) => ({ default: m.ConverterModal })),
+);
+const RunResultModal = lazy(() =>
+  import('./components/modals/RunResultModal').then((m) => ({ default: m.RunResultModal })),
+);
+const ComprehensiveResultModal = lazy(() =>
+  import('./components/modals/ComprehensiveResultModal').then((m) => ({
+    default: m.ComprehensiveResultModal,
+  })),
+);
+const PlaylistsModal = lazy(() =>
+  import('./components/modals/PlaylistsModal').then((m) => ({ default: m.PlaylistsModal })),
+);
+const PlaylistResultModal = lazy(() =>
+  import('./components/modals/PlaylistResultModal').then((m) => ({
+    default: m.PlaylistResultModal,
+  })),
+);
+const HistoryModal = lazy(() =>
+  import('./components/modals/HistoryModal').then((m) => ({ default: m.HistoryModal })),
+);
+const TrendModal = lazy(() =>
+  import('./components/modals/TrendModal').then((m) => ({ default: m.TrendModal })),
+);
+const MetricsInfoModal = lazy(() =>
+  import('./components/modals/MetricsInfoModal').then((m) => ({ default: m.MetricsInfoModal })),
+);
 
 function downloadTextFile(filename: string, content: string, mime: string): void {
   const blob = new Blob([content], { type: mime });
@@ -117,19 +126,25 @@ function downloadTextFile(filename: string, content: string, mime: string): void
   URL.revokeObjectURL(url);
 }
 
-const IDLE_COMPREHENSIVE: ComprehensiveSessionState = {
-  active: false,
-  scenarioIds: [...COMPREHENSIVE_SCENARIO_IDS],
-  currentIndex: 0,
-  runs: [],
-  completed: false,
-};
+function getBestScoreForScenario(history: RunTelemetry[], scenarioId: string): number | null {
+  let best: number | null = null;
+  for (const r of history) {
+    if (r.scenarioId === scenarioId && (best === null || r.score > best)) {
+      best = r.score;
+    }
+  }
+  return best;
+}
 
 export default function App(): React.ReactElement {
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [history, setHistory] = useState<RunTelemetry[]>(() => loadHistory());
-  const [customScenarios, setCustomScenarios] = useState<ScenarioConfig[]>(() => loadCustomScenarios());
-  const [customPlaylists, setCustomPlaylists] = useState<TrainingPlaylist[]>(() => loadCustomPlaylists());
+  const [customScenarios, setCustomScenarios] = useState<ScenarioConfig[]>(() =>
+    loadCustomScenarios(),
+  );
+  const [customPlaylists, setCustomPlaylists] = useState<TrainingPlaylist[]>(() =>
+    loadCustomPlaylists(),
+  );
   const [favorites, setFavorites] = useState<string[]>(() => loadFavorites());
   const [recentIds, setRecentIds] = useState<string[]>(() => loadRecent());
 
@@ -151,14 +166,19 @@ export default function App(): React.ReactElement {
   const [toast, setToast] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
-  // Multi-drill session states
-  const [comprehensive, setComprehensive] = useState<ComprehensiveSessionState>(IDLE_COMPREHENSIVE);
+  // Multi-drill session states governed by pure state machines in src/core/session.ts
+  const [comprehensive, setComprehensive] = useState<ComprehensiveSessionState>(
+    IDLE_COMPREHENSIVE_STATE,
+  );
   const [activePlaylist, setActivePlaylist] = useState<ActivePlaylistRun | null>(null);
   const [tunerSession, setTunerSession] = useState<TunerSessionState | null>(null);
 
-  const [hud, setHud] = useState<LiveHudSnapshot>(() =>
-    makeInitialHud(loadSettings().training.defaultDurationSec),
-  );
+  // External HUD store isolates 30Hz WebGL HUD updates from root App & modal trees
+  const hudStoreRef = useRef<ReturnType<typeof createHudStore> | null>(null);
+  if (!hudStoreRef.current) {
+    hudStoreRef.current = createHudStore(settings.training.defaultDurationSec);
+  }
+  const hudStore = hudStoreRef.current;
 
   const allScenarios = useMemo(
     () => [...BUILTIN_SCENARIOS, ...customScenarios],
@@ -186,24 +206,83 @@ export default function App(): React.ReactElement {
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 3000);
   }, []);
 
-  // Persist changes
+  // Sync theme & persist changes with explicit quota/error surfacing
+  const initialMountRef = useRef(true);
   useEffect(() => {
-    saveSettings(settings);
     document.documentElement.setAttribute('data-theme', settings.display.uiTheme);
     document.documentElement.setAttribute(
       'data-large-font',
       settings.display.largeFont ? 'true' : 'false',
     );
-  }, [settings]);
+    const res = saveSettings(settings);
+    if (!res.ok && res.error) showToast(res.error);
+  }, [settings, showToast]);
 
-  useEffect(() => saveHistory(history), [history]);
-  useEffect(() => saveCustomScenarios(customScenarios), [customScenarios]);
-  useEffect(() => saveCustomPlaylists(customPlaylists), [customPlaylists]);
-  useEffect(() => saveFavorites(favorites), [favorites]);
-  useEffect(() => saveRecent(recentIds), [recentIds]);
+  useEffect(() => {
+    if (initialMountRef.current) return;
+    const res = saveHistory(history);
+    if (!res.ok && res.error) {
+      showToast(`训练记录保存失败：${res.error}，建议导出 JSON 备份后清理旧记录`);
+    } else if (res.trimmedTo) {
+      showToast(`存储空间紧张，已自动保留最近 ${res.trimmedTo} 条汇总记录`);
+    } else if (res.compacted) {
+      showToast('已自动压缩较早记录的轨迹曲线以节省本地存储空间');
+    }
+  }, [history, showToast]);
+
+  useEffect(() => {
+    if (initialMountRef.current) return;
+    const res = saveCustomScenarios(customScenarios);
+    if (!res.ok && res.error) showToast(`自建项目保存失败：${res.error}`);
+  }, [customScenarios, showToast]);
+
+  useEffect(() => {
+    if (initialMountRef.current) return;
+    const res = saveCustomPlaylists(customPlaylists);
+    if (!res.ok && res.error) showToast(`自建清单保存失败：${res.error}`);
+  }, [customPlaylists, showToast]);
+
+  useEffect(() => {
+    if (initialMountRef.current) return;
+    saveFavorites(favorites);
+  }, [favorites]);
+
+  useEffect(() => {
+    if (initialMountRef.current) return;
+    saveRecent(recentIds);
+  }, [recentIds]);
+
+  useEffect(() => {
+    initialMountRef.current = false;
+  }, []);
+
+  // Detect shared custom scenario links (#scenario=<base64url>) on mount & hashchange
+  useEffect(() => {
+    const checkHash = () => {
+      const h = window.location.hash;
+      if (!hasScenarioShareHash(h)) return;
+      const decoded = decodeScenarioShareCode(h);
+      // Clear hash without adding history spam
+      try {
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+      } catch {
+        // Ignore history restriction
+      }
+      if (!decoded) {
+        showToast('分享链接无效或已损坏，已忽略');
+        return;
+      }
+      setEditingScenario(decoded);
+      setActiveModal('editor');
+      showToast(`已载入分享项目「${decoded.name}」，点击保存即可加入项目库`);
+    };
+    checkHash();
+    window.addEventListener('hashchange', checkHash);
+    return () => window.removeEventListener('hashchange', checkHash);
+  }, [showToast]);
 
   // Refs for fresh state inside engine callbacks
   const settingsRef = useRef(settings);
@@ -211,29 +290,40 @@ export default function App(): React.ReactElement {
   const comprehensiveRef = useRef(comprehensive);
   const playlistRef = useRef(activePlaylist);
   const tunerRef = useRef(tunerSession);
+  const activeScenarioRef = useRef(activeScenario);
+  const quickTweakRef = useRef(quickTweak);
   settingsRef.current = settings;
   historyRef.current = history;
   comprehensiveRef.current = comprehensive;
   playlistRef.current = activePlaylist;
   tunerRef.current = tunerSession;
+  activeScenarioRef.current = activeScenario;
+  quickTweakRef.current = quickTweak;
 
   const viewportFrameRef = useRef<HTMLDivElement | null>(null);
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<AimEngine | null>(null);
-  const syncedScenarioKeyRef = useRef<string>('');
+  const syncedScenarioJsonRef = useRef<string>('');
+  const syncedTweakJsonRef = useRef<string>('');
 
-  const scenarioSyncKey = useCallback((scen: ScenarioConfig, tw: QuickTweak) => {
-    return JSON.stringify([scen, tw]);
+  const syncEngineScenarioNow = useCallback((scen: ScenarioConfig, tw: QuickTweak) => {
+    syncedScenarioJsonRef.current = JSON.stringify(scen);
+    syncedTweakJsonRef.current = JSON.stringify(tw);
+    engineRef.current?.setScenario(scen, tw);
   }, []);
 
-  const syncEngineScenario = useCallback(
-    (scen: ScenarioConfig, tw: QuickTweak) => {
-      const key = scenarioSyncKey(scen, tw);
-      syncedScenarioKeyRef.current = key;
-      engineRef.current?.setScenario(scen, tw);
-    },
-    [scenarioSyncKey],
-  );
+  const applyStandardOverrides = useCallback((scenarioId: string, disableFreeplay: boolean) => {
+    const pb = getBestScoreForScenario(historyRef.current, scenarioId);
+    const ov: EngineRunOverrides = {
+      baseSens: null,
+      sniperMult: null,
+      forcedWeapon: null,
+      requireScope: false,
+      disableFreeplay,
+      pbTargetScore: pb,
+    };
+    engineRef.current?.setRunOverrides(ov);
+  }, []);
 
   const pushRecent = useCallback((id: string) => {
     setRecentIds((prev) => [id, ...prev.filter((x) => x !== id)].slice(0, 12));
@@ -255,16 +345,15 @@ export default function App(): React.ReactElement {
       peripheralTag: mouseTag || rawRun.peripheralTag,
     };
 
-    const prevBest = historyRef.current
-      .filter((r) => r.scenarioId === run.scenarioId)
-      .reduce<number | null>((best, r) => (best === null || r.score > best ? r.score : best), null);
+    const prevBest = getBestScoreForScenario(historyRef.current, run.scenarioId);
 
-    // 1. Check active blind-test tuner trial first (don't pollute normal leaderboard with blind outlier sens if desired? Still save to history? Keep blind trials clean inside tuner!)
+    // 1. Active blind-test tuner trial (only consume if scenarioId matches!)
     const t = tunerRef.current;
-    if (t && (t.stage === 'trial_a' || t.stage === 'trial_b')) {
+    if (t && (t.stage === 'trial_a' || t.stage === 'trial_b') && run.scenarioId === t.scenarioId) {
       const updated = recordTunerTrial(t, run);
       setTunerSession(updated);
-      engineRef.current?.setSensitivityOverride(null);
+      engineRef.current?.setRunOverrides(null);
+      engineRef.current?.stopToIdle();
       setActiveModal('tuner');
       return;
     }
@@ -274,51 +363,21 @@ export default function App(): React.ReactElement {
     setPreviousBestForRun(prevBest);
     setInspectedRun(run);
 
-    // 2. Comprehensive 5-item session
+    // 2. Comprehensive 5-item session (cursor stays at currentIndex until explicit advance!)
     const comp = comprehensiveRef.current;
     if (comp.active && !comp.completed) {
-      const nextRuns = [...comp.runs, run];
-      const nextIndex = comp.currentIndex + 1;
-      if (nextIndex >= comp.scenarioIds.length) {
-        setComprehensive({
-          ...comp,
-          runs: nextRuns,
-          currentIndex: nextIndex,
-          completed: true,
-        });
-        setActiveModal('comprehensive_result');
-      } else {
-        setComprehensive({
-          ...comp,
-          runs: nextRuns,
-          currentIndex: nextIndex,
-        });
-        setActiveModal('run_result');
-      }
+      const { next, allDone } = recordComprehensiveRun(comp, run);
+      setComprehensive(next);
+      setActiveModal(allDone ? 'comprehensive_result' : 'run_result');
       return;
     }
 
-    // 3. Training playlist session
+    // 3. Training playlist session (cursor stays at currentIndex until explicit advance!)
     const pl = playlistRef.current;
     if (pl && !pl.completed) {
-      const nextRuns = [...pl.runs, run];
-      const nextIndex = pl.currentIndex + 1;
-      if (nextIndex >= pl.expandedQueue.length) {
-        setActivePlaylist({
-          ...pl,
-          runs: nextRuns,
-          currentIndex: nextIndex,
-          completed: true,
-        });
-        setActiveModal('playlist_result');
-      } else {
-        setActivePlaylist({
-          ...pl,
-          runs: nextRuns,
-          currentIndex: nextIndex,
-        });
-        setActiveModal('run_result');
-      }
+      const { next, allDone } = recordPlaylistStepRun(pl, run);
+      setActivePlaylist(next);
+      setActiveModal(allDone ? 'playlist_result' : 'run_result');
       return;
     }
 
@@ -329,17 +388,21 @@ export default function App(): React.ReactElement {
   useEffect(() => {
     const host = canvasHostRef.current;
     if (!host) return;
-    syncedScenarioKeyRef.current = scenarioSyncKey(activeScenario, quickTweak);
+    syncedScenarioJsonRef.current = JSON.stringify(activeScenarioRef.current);
+    syncedTweakJsonRef.current = JSON.stringify(quickTweakRef.current);
     const engine = new AimEngine(
       host,
       settingsRef.current,
-      activeScenario,
-      quickTweak,
+      activeScenarioRef.current,
+      quickTweakRef.current,
       {
-        onHudUpdate: (snapshot) => setHud(snapshot),
+        onHudUpdate: (snapshot) => hudStore.setSnapshot(snapshot),
         onRunComplete: handleRunComplete,
       },
     );
+    engine.setRunOverrides({
+      pbTargetScore: getBestScoreForScenario(historyRef.current, activeScenarioRef.current.id),
+    });
     engineRef.current = engine;
     return () => {
       engine.dispose();
@@ -353,15 +416,28 @@ export default function App(): React.ReactElement {
     engineRef.current?.updateSettings(settings);
   }, [settings]);
 
-  // Sync active scenario & quickTweak into live engine ONLY when not already synced synchronously
+  // Sync scenario changes ONLY when scenario object changed (not quickTweak sliders!)
   useEffect(() => {
-    const key = scenarioSyncKey(activeScenario, quickTweak);
-    if (syncedScenarioKeyRef.current === key) return;
-    syncedScenarioKeyRef.current = key;
-    engineRef.current?.setScenario(activeScenario, quickTweak);
-  }, [activeScenario, quickTweak, scenarioSyncKey]);
+    const nextJson = JSON.stringify(activeScenario);
+    if (syncedScenarioJsonRef.current === nextJson) return;
+    syncedScenarioJsonRef.current = nextJson;
+    syncedTweakJsonRef.current = JSON.stringify(quickTweakRef.current);
+    engineRef.current?.setScenario(activeScenario, quickTweakRef.current);
+    const inTimedSession =
+      (comprehensiveRef.current.active && !comprehensiveRef.current.completed) ||
+      Boolean(playlistRef.current && !playlistRef.current.completed);
+    applyStandardOverrides(activeScenario.id, inTimedSession);
+  }, [activeScenario, applyStandardOverrides]);
 
-  // Track browser fullscreen state + F11 toggle
+  // Non-destructive live quickTweak sync (never resets an active/paused run!)
+  useEffect(() => {
+    const twJson = JSON.stringify(quickTweak);
+    if (syncedTweakJsonRef.current === twJson) return;
+    syncedTweakJsonRef.current = twJson;
+    engineRef.current?.updateQuickTweak(quickTweak);
+  }, [quickTweak]);
+
+  // Track browser fullscreen state
   useEffect(() => {
     const onFsChange = () => {
       setIsFullscreen(Boolean(document.fullscreenElement));
@@ -380,10 +456,55 @@ export default function App(): React.ReactElement {
     }
   }, []);
 
-  // Global hotkeys when modals are open (e.g. R to retry from RunResultModal)
+  // Retry currently inspected/loaded run without advancing continuous session cursor
+  const retryCurrentStep = useCallback(() => {
+    setActiveModal(null);
+    const comp = comprehensiveRef.current;
+    const pl = playlistRef.current;
+    if (comp.active && !comp.completed) {
+      setComprehensive(markComprehensiveRetry(comp));
+      applyStandardOverrides(activeScenarioRef.current.id, true);
+      engineRef.current?.start();
+      return;
+    }
+    if (pl && !pl.completed) {
+      setActivePlaylist(markPlaylistRetry(pl));
+      applyStandardOverrides(activeScenarioRef.current.id, true);
+      engineRef.current?.start();
+      return;
+    }
+    if (inspectedRun && inspectedRun.scenarioId !== activeScenarioRef.current.id) {
+      const scen = allScenarios.find((s) => s.id === inspectedRun.scenarioId);
+      if (scen) {
+        setActiveScenarioId(scen.id);
+        const tw: QuickTweak = {
+          sizeMultiplier: 1,
+          speedMultiplier: 1,
+          durationSec: scen.defaultDurationSec,
+        };
+        setQuickTweak(tw);
+        syncEngineScenarioNow(scen, tw);
+        applyStandardOverrides(scen.id, false);
+        engineRef.current?.start();
+        return;
+      }
+    }
+    applyStandardOverrides(activeScenarioRef.current.id, false);
+    engineRef.current?.start();
+  }, [allScenarios, applyStandardOverrides, inspectedRun, syncEngineScenarioNow]);
+
+  // Dismiss result modal cleanly back to idle (prevents stuck `phase === 'finished'`)
+  const dismissRunResult = useCallback(() => {
+    setActiveModal(null);
+    if (hudStore.getSnapshot().phase === 'finished') {
+      engineRef.current?.stopToIdle();
+    }
+  }, [hudStore]);
+
+  // Global hotkeys when modals are open (safe F11 cancelable check + R retry)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'F11') {
+      if (e.key === 'F11' && e.cancelable) {
         e.preventDefault();
         toggleFullscreen();
         return;
@@ -394,63 +515,131 @@ export default function App(): React.ReactElement {
         !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)
       ) {
         e.preventDefault();
-        setActiveModal(null);
-        engineRef.current?.start();
+        retryCurrentStep();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeModal, toggleFullscreen]);
+  }, [activeModal, retryCurrentStep, toggleFullscreen]);
 
-  // Scenario selection helper
+  // Scenario selection helper — ALWAYS cleanly exits tuner/comprehensive/playlist on resetSession
   const selectScenario = useCallback(
     (id: string, durationOverride?: number, resetSession = true) => {
       const target = allScenarios.find((s) => s.id === id);
       if (!target) return;
       if (resetSession) {
-        setComprehensive(IDLE_COMPREHENSIVE);
+        setComprehensive(IDLE_COMPREHENSIVE_STATE);
         setActivePlaylist(null);
-        if (tunerRef.current && (tunerRef.current.stage === 'trial_a' || tunerRef.current.stage === 'trial_b')) {
-          engineRef.current?.setSensitivityOverride(null);
-        }
+        setTunerSession(null);
+        applyStandardOverrides(target.id, false);
       }
       setActiveScenarioId(target.id);
       pushRecent(target.id);
-      setQuickTweak((prev) => ({
-        sizeMultiplier: resetSession ? 1 : prev.sizeMultiplier,
-        speedMultiplier: resetSession ? 1 : prev.speedMultiplier,
-        durationSec: durationOverride ?? target.defaultDurationSec ?? settingsRef.current.training.defaultDurationSec,
-      }));
-      engineRef.current?.stopToIdle();
+      const nextTweak: QuickTweak = {
+        sizeMultiplier: resetSession ? 1 : quickTweakRef.current.sizeMultiplier,
+        speedMultiplier: resetSession ? 1 : quickTweakRef.current.speedMultiplier,
+        durationSec:
+          durationOverride ??
+          target.defaultDurationSec ??
+          settingsRef.current.training.defaultDurationSec,
+      };
+      setQuickTweak(nextTweak);
+      syncEngineScenarioNow(target, nextTweak);
     },
-    [allScenarios, pushRecent],
+    [allScenarios, applyStandardOverrides, pushRecent, syncEngineScenarioNow],
   );
+
+  // Explicit step advancement for Comprehensive / Playlist (shared by RunResultModal AND idle HUD CTA!)
+  const continueActiveSession = useCallback(() => {
+    const comp = comprehensiveRef.current;
+    if (comp.active && !comp.completed) {
+      const { next, nextScenarioId } = advanceComprehensiveSession(comp);
+      setComprehensive(next);
+      if (!nextScenarioId) return;
+      const scen = allScenarios.find((s) => s.id === nextScenarioId);
+      if (!scen) return;
+      const tw: QuickTweak = {
+        sizeMultiplier: 1,
+        speedMultiplier: 1,
+        durationSec: settingsRef.current.training.defaultDurationSec || 30,
+      };
+      setActiveScenarioId(scen.id);
+      pushRecent(scen.id);
+      setQuickTweak(tw);
+      setActiveModal(null);
+      syncEngineScenarioNow(scen, tw);
+      applyStandardOverrides(scen.id, true);
+      engineRef.current?.start();
+      return;
+    }
+
+    const pl = playlistRef.current;
+    if (pl && !pl.completed) {
+      const { next, nextStep } = advancePlaylistSession(pl);
+      setActivePlaylist(next);
+      if (!nextStep) return;
+      const scen = allScenarios.find((s) => s.id === nextStep.scenarioId);
+      if (!scen) return;
+      const tw: QuickTweak = {
+        sizeMultiplier: 1,
+        speedMultiplier: 1,
+        durationSec: nextStep.durationSec,
+      };
+      setActiveScenarioId(scen.id);
+      pushRecent(scen.id);
+      setQuickTweak(tw);
+      setActiveModal(null);
+      syncEngineScenarioNow(scen, tw);
+      applyStandardOverrides(scen.id, true);
+      engineRef.current?.start();
+    }
+  }, [allScenarios, applyStandardOverrides, pushRecent, syncEngineScenarioNow]);
 
   // Start actions
   const startSingle = useCallback(() => {
     setActiveModal(null);
     const t = tunerRef.current;
     if (t && (t.stage === 'trial_a' || t.stage === 'trial_b')) {
-      const val = t.stage === 'trial_a' ? t.sensA : t.sensB;
-      engineRef.current?.setSensitivityOverride(val, t.mode === 'sniper' ? 'sniper' : 'base');
-    } else {
-      engineRef.current?.setSensitivityOverride(null);
+      const which = t.stage === 'trial_a' ? 'A' : 'B';
+      const scen = allScenarios.find((s) => s.id === t.scenarioId) ?? activeScenarioRef.current;
+      const tw: QuickTweak = {
+        sizeMultiplier: 1,
+        speedMultiplier: 1,
+        durationSec: t.trialDurationSec,
+      };
+      if (activeScenarioRef.current.id !== scen.id) {
+        setActiveScenarioId(scen.id);
+        setQuickTweak(tw);
+        syncEngineScenarioNow(scen, tw);
+      }
+      engineRef.current?.setRunOverrides(getTunerTrialOverrides(t, which));
+      engineRef.current?.start();
+      return;
     }
+
+    const comp = comprehensiveRef.current;
+    if (comp.active && !comp.completed && comp.pendingAdvance) {
+      continueActiveSession();
+      return;
+    }
+    const pl = playlistRef.current;
+    if (pl && !pl.completed && pl.pendingAdvance) {
+      continueActiveSession();
+      return;
+    }
+
+    const inTimedSession =
+      (comp.active && !comp.completed) || Boolean(pl && !pl.completed);
+    applyStandardOverrides(activeScenarioRef.current.id, inTimedSession);
     engineRef.current?.start();
-  }, []);
+  }, [allScenarios, applyStandardOverrides, continueActiveSession, syncEngineScenarioNow]);
 
   const startComprehensive = useCallback(() => {
     setActivePlaylist(null);
     setTunerSession(null);
-    engineRef.current?.setSensitivityOverride(null);
-    const firstId = COMPREHENSIVE_SCENARIO_IDS[0];
-    setComprehensive({
-      active: true,
-      scenarioIds: [...COMPREHENSIVE_SCENARIO_IDS],
-      currentIndex: 0,
-      runs: [],
-      completed: false,
-    });
+    const nextComp = createComprehensiveSession();
+    setComprehensive(nextComp);
+    const firstId = nextComp.scenarioIds[0];
     setActiveScenarioId(firstId);
     pushRecent(firstId);
     const firstScen = allScenarios.find((s) => s.id === firstId) ?? BUILTIN_SCENARIOS[0];
@@ -461,9 +650,10 @@ export default function App(): React.ReactElement {
     };
     setQuickTweak(nextTweak);
     setActiveModal(null);
-    syncEngineScenario(firstScen, nextTweak);
+    syncEngineScenarioNow(firstScen, nextTweak);
+    applyStandardOverrides(firstScen.id, true);
     engineRef.current?.start();
-  }, [allScenarios, pushRecent, syncEngineScenario]);
+  }, [allScenarios, applyStandardOverrides, pushRecent, syncEngineScenarioNow]);
 
   const startPlaylist = useCallback(
     (playlist: TrainingPlaylist) => {
@@ -471,34 +661,15 @@ export default function App(): React.ReactElement {
         startComprehensive();
         return;
       }
-      const expandedQueue: ActivePlaylistRun['expandedQueue'] = [];
-      for (const item of playlist.items) {
-        const scen = allScenarios.find((s) => s.id === item.scenarioId);
-        if (!scen) continue;
-        const reps = Math.max(1, item.reps);
-        for (let r = 1; r <= reps; r++) {
-          expandedQueue.push({
-            scenarioId: scen.id,
-            durationSec: item.durationSec,
-            label: reps > 1 ? `${scen.name} (${r}/${reps})` : scen.name,
-          });
-        }
-      }
-      if (expandedQueue.length === 0) {
+      const nextRun = createPlaylistRun(playlist, allScenarios);
+      if (!nextRun) {
         showToast('清单内暂无有效训练项目');
         return;
       }
-      setComprehensive(IDLE_COMPREHENSIVE);
+      setComprehensive(IDLE_COMPREHENSIVE_STATE);
       setTunerSession(null);
-      engineRef.current?.setSensitivityOverride(null);
-      setActivePlaylist({
-        playlist,
-        expandedQueue,
-        currentIndex: 0,
-        runs: [],
-        completed: false,
-      });
-      const first = expandedQueue[0];
+      setActivePlaylist(nextRun);
+      const first = nextRun.expandedQueue[0];
       const firstScen = allScenarios.find((s) => s.id === first.scenarioId) ?? BUILTIN_SCENARIOS[0];
       const nextTweak: QuickTweak = {
         sizeMultiplier: 1,
@@ -509,67 +680,47 @@ export default function App(): React.ReactElement {
       pushRecent(first.scenarioId);
       setQuickTweak(nextTweak);
       setActiveModal(null);
-      syncEngineScenario(firstScen, nextTweak);
+      syncEngineScenarioNow(firstScen, nextTweak);
+      applyStandardOverrides(firstScen.id, true);
       engineRef.current?.start();
     },
-    [allScenarios, pushRecent, showToast, startComprehensive, syncEngineScenario],
+    [allScenarios, applyStandardOverrides, pushRecent, showToast, startComprehensive, syncEngineScenarioNow],
   );
 
-  // Next step inside RunResultModal for Comprehensive / Playlist
-  const nextStepInfo = useMemo(() => {
-    if (comprehensive.active && !comprehensive.completed && comprehensive.currentIndex < comprehensive.scenarioIds.length) {
-      const nextId = comprehensive.scenarioIds[comprehensive.currentIndex];
+  // Next step label for RunResultModal
+  const nextStepLabel = useMemo(() => {
+    if (
+      comprehensive.active &&
+      !comprehensive.completed &&
+      comprehensive.pendingAdvance &&
+      comprehensive.currentIndex + 1 < comprehensive.scenarioIds.length
+    ) {
+      const nextIdx = comprehensive.currentIndex + 1;
+      const nextId = comprehensive.scenarioIds[nextIdx];
       const scen = allScenarios.find((s) => s.id === nextId);
-      return {
-        label: `下一项：${scen?.name ?? nextId} (${comprehensive.currentIndex + 1}/${comprehensive.scenarioIds.length})`,
-        run: () => {
-          if (!scen) return;
-          const tw: QuickTweak = {
-            sizeMultiplier: 1,
-            speedMultiplier: 1,
-            durationSec: settingsRef.current.training.defaultDurationSec || 30,
-          };
-          setActiveScenarioId(scen.id);
-          pushRecent(scen.id);
-          setQuickTweak(tw);
-          setActiveModal(null);
-          syncEngineScenario(scen, tw);
-          engineRef.current?.start();
-        },
-      };
+      return `下一项：${scen?.name ?? nextId} (${nextIdx + 1}/${comprehensive.scenarioIds.length})`;
     }
-    if (activePlaylist && !activePlaylist.completed && activePlaylist.currentIndex < activePlaylist.expandedQueue.length) {
-      const step = activePlaylist.expandedQueue[activePlaylist.currentIndex];
-      const scen = allScenarios.find((s) => s.id === step.scenarioId);
-      return {
-        label: `下一项：${step.label} (${activePlaylist.currentIndex + 1}/${activePlaylist.expandedQueue.length})`,
-        run: () => {
-          if (!scen) return;
-          const tw: QuickTweak = {
-            sizeMultiplier: 1,
-            speedMultiplier: 1,
-            durationSec: step.durationSec,
-          };
-          setActiveScenarioId(scen.id);
-          pushRecent(scen.id);
-          setQuickTweak(tw);
-          setActiveModal(null);
-          syncEngineScenario(scen, tw);
-          engineRef.current?.start();
-        },
-      };
+    if (
+      activePlaylist &&
+      !activePlaylist.completed &&
+      activePlaylist.pendingAdvance &&
+      activePlaylist.currentIndex + 1 < activePlaylist.expandedQueue.length
+    ) {
+      const nextIdx = activePlaylist.currentIndex + 1;
+      const step = activePlaylist.expandedQueue[nextIdx];
+      return `下一项：${step.label} (${nextIdx + 1}/${activePlaylist.expandedQueue.length})`;
     }
     return null;
-  }, [activePlaylist, allScenarios, comprehensive, pushRecent, syncEngineScenario]);
+  }, [activePlaylist, allScenarios, comprehensive]);
 
   const cancelSession = useCallback(() => {
-    setComprehensive(IDLE_COMPREHENSIVE);
+    setComprehensive(IDLE_COMPREHENSIVE_STATE);
     setActivePlaylist(null);
     setTunerSession(null);
-    engineRef.current?.setSensitivityOverride(null);
+    applyStandardOverrides(activeScenarioRef.current.id, false);
     engineRef.current?.stopToIdle();
     showToast('已退出当前连续训练流程');
-  }, [showToast]);
+  }, [applyStandardOverrides, showToast]);
 
   // Settings update helpers
   const updateActiveSens = useCallback((sens: number) => {
@@ -623,7 +774,7 @@ export default function App(): React.ReactElement {
   // Tuner handlers
   const handleStartTunerSession = useCallback(
     (mode: TunerMode, totalRounds: number, trialDurationSec: number, baseSens: number) => {
-      setComprehensive(IDLE_COMPREHENSIVE);
+      setComprehensive(IDLE_COMPREHENSIVE_STATE);
       setActivePlaylist(null);
       const next = createTunerSession({ mode, baseSens, totalRounds, trialDurationSec });
       setTunerSession(next);
@@ -641,15 +792,14 @@ export default function App(): React.ReactElement {
         speedMultiplier: 1,
         durationSec: t.trialDurationSec,
       };
-      const val = which === 'A' ? t.sensA : t.sensB;
       setActiveScenarioId(scen.id);
       setQuickTweak(nextTweak);
       setActiveModal(null);
-      syncEngineScenario(scen, nextTweak);
-      engineRef.current?.setSensitivityOverride(val, t.mode === 'sniper' ? 'sniper' : 'base');
+      syncEngineScenarioNow(scen, nextTweak);
+      engineRef.current?.setRunOverrides(getTunerTrialOverrides(t, which));
       engineRef.current?.start();
     },
-    [allScenarios, syncEngineScenario],
+    [allScenarios, syncEngineScenarioNow],
   );
 
   const handleSubmitTunerChoice = useCallback((chosen: 'A' | 'B') => {
@@ -669,7 +819,7 @@ export default function App(): React.ReactElement {
         updateActiveSens(rounded);
         showToast(`已应用推荐灵敏度 ${rounded.toFixed(3)}`);
       }
-      engineRef.current?.setSensitivityOverride(null);
+      engineRef.current?.setRunOverrides(null);
       setTunerSession(null);
       setActiveModal(null);
     },
@@ -693,6 +843,9 @@ export default function App(): React.ReactElement {
         }
         return [normalized, ...prev];
       });
+      setComprehensive(IDLE_COMPREHENSIVE_STATE);
+      setActivePlaylist(null);
+      setTunerSession(null);
       setActiveScenarioId(normalized.id);
       pushRecent(normalized.id);
       const nextTweak: QuickTweak = {
@@ -704,24 +857,25 @@ export default function App(): React.ReactElement {
       setEditingScenario(null);
       setActiveModal(null);
       showToast(`已保存自定义项目「${normalized.name}」`);
+      syncEngineScenarioNow(normalized, nextTweak);
+      applyStandardOverrides(normalized.id, false);
       if (playImmediately) {
-        syncEngineScenario(normalized, nextTweak);
         engineRef.current?.start();
       }
     },
-    [pushRecent, showToast, syncEngineScenario],
+    [applyStandardOverrides, pushRecent, showToast, syncEngineScenarioNow],
   );
 
   const handleDeleteCustomScenario = useCallback(
     (id: string) => {
       setCustomScenarios((prev) => prev.filter((s) => s.id !== id));
       setFavorites((prev) => prev.filter((x) => x !== id));
-      if (activeScenarioId === id) {
+      if (activeScenarioRef.current.id === id) {
         setActiveScenarioId('four-target');
       }
       showToast('已删除自定义项目');
     },
-    [activeScenarioId, showToast],
+    [showToast],
   );
 
   // Custom playlist handlers
@@ -750,7 +904,7 @@ export default function App(): React.ReactElement {
     [showToast],
   );
 
-  // Backup export/import
+  // Backup export/import with strict field-level error messages
   const handleExportBackup = useCallback(() => {
     const stamp = new Date().toISOString().slice(0, 10);
     downloadTextFile(`mslab-local-backup-${stamp}.json`, exportFullBackup(), 'application/json');
@@ -758,31 +912,37 @@ export default function App(): React.ReactElement {
   }, [showToast]);
 
   const handleExportCsv = useCallback(() => {
-    if (history.length === 0) {
+    if (historyRef.current.length === 0) {
       showToast('暂无训练记录可导出');
       return;
     }
     const stamp = new Date().toISOString().slice(0, 10);
-    downloadTextFile(`mslab-local-runs-${stamp}.csv`, exportRunsToCsv(history), 'text/csv;charset=utf-8');
-    showToast(`已导出 ${history.length} 条记录到 CSV`);
-  }, [history, showToast]);
+    downloadTextFile(
+      `mslab-local-runs-${stamp}.csv`,
+      exportRunsToCsv(historyRef.current),
+      'text/csv;charset=utf-8',
+    );
+    showToast(`已导出 ${historyRef.current.length} 条记录到 CSV`);
+  }, [showToast]);
 
   const handleImportBackup = useCallback(
     (file: File) => {
       const reader = new FileReader();
       reader.onload = () => {
         const raw = typeof reader.result === 'string' ? reader.result : '';
-        const parsed = parseFullBackup(raw);
-        if (!parsed) {
-          showToast('备份文件格式无效，请选择 MsLab Local JSON 备份');
+        const { bundle, error } = validateAndParseFullBackup(raw);
+        if (!bundle) {
+          showToast(`备份导入失败：${error ?? '格式无效'}`);
           return;
         }
-        setSettings({ ...parsed.settings, onboardingDone: true });
-        setHistory(parsed.history);
-        setCustomScenarios(parsed.customScenarios);
-        setCustomPlaylists(parsed.customPlaylists);
-        setFavorites(parsed.favorites);
-        showToast(`已恢复备份：${parsed.history.length} 条记录 / ${parsed.customScenarios.length} 个自建项目`);
+        setSettings({ ...bundle.settings, onboardingDone: true });
+        setHistory(bundle.history);
+        setCustomScenarios(bundle.customScenarios);
+        setCustomPlaylists(bundle.customPlaylists);
+        setFavorites(bundle.favorites);
+        showToast(
+          `已恢复备份：${bundle.history.length} 条记录 / ${bundle.customScenarios.length} 个自建项目`,
+        );
       };
       reader.readAsText(file);
     },
@@ -797,9 +957,23 @@ export default function App(): React.ReactElement {
     setCustomScenarios([]);
     setCustomPlaylists([]);
     setFavorites(['four-target', 'bot-tracking', 'headshot-line']);
-    setRecentIds(['four-target', 'bot-tracking', 'three-target', 'single-chain', 'reaction-single']);
+    setRecentIds([
+      'four-target',
+      'bot-tracking',
+      'three-target',
+      'single-chain',
+      'reaction-single',
+    ]);
+    setComprehensive(IDLE_COMPREHENSIVE_STATE);
+    setActivePlaylist(null);
+    setTunerSession(null);
     setActiveScenarioId('four-target');
-    setQuickTweak({ sizeMultiplier: 1, speedMultiplier: 1, durationSec: fresh.training.defaultDurationSec });
+    setQuickTweak({
+      sizeMultiplier: 1,
+      speedMultiplier: 1,
+      durationSec: fresh.training.defaultDurationSec,
+    });
+    engineRef.current?.setRunOverrides(null);
     setActiveModal(null);
     showToast('已初始化全部本地设置与记录');
   }, [showToast]);
@@ -814,14 +988,70 @@ export default function App(): React.ReactElement {
     [],
   );
 
-  const preset = GAME_PRESETS[settings.game.activeGame];
-  const yaw = getYawForGame(settings.game.activeGame, settings.game.customYaw);
-  const { hfov, vfov } = computeActualFov(
-    settings.game.activeGame,
-    settings.display.aspectRatio,
-    settings.game.customHfov,
-  );
-  const activeSens = getActiveSens(settings.game);
+  // Stable sidebar callbacks for React.memo efficiency
+  const openSettings = useCallback(() => {
+    engineRef.current?.pause();
+    setActiveModal('settings');
+  }, []);
+  const openMetricsInfo = useCallback(() => setActiveModal('metrics_info'), []);
+  const openConverter = useCallback(() => setActiveModal('converter'), []);
+  const openHistory = useCallback(() => setActiveModal('history'), []);
+  const openLibrary = useCallback(() => setActiveModal('library'), []);
+  const openTuner = useCallback(() => setActiveModal('tuner'), []);
+  const openPlaylists = useCallback(() => setActiveModal('playlists'), []);
+  const openFlash = useCallback(() => setActiveModal('flash'), []);
+  const goHome = useCallback(() => {
+    engineRef.current?.stopToIdle();
+    setActiveModal(null);
+  }, []);
+  const openTrend = useCallback((id: string) => {
+    setTrendScenarioId(id);
+    setActiveModal('trend');
+  }, []);
+  const startPreaim = useCallback(() => {
+    selectScenario('preaim-peek');
+    showToast('已切换至「预瞄挑战」· 使用 A/D 拉出掩体清点');
+  }, [selectScenario, showToast]);
+  const toggleFlashQuick = useCallback(() => {
+    setSettings((prev) => ({
+      ...prev,
+      flash: { ...prev.flash, enabled: !prev.flash.enabled },
+    }));
+  }, []);
+  const updateDuration = useCallback((sec: number) => {
+    setQuickTweak((prev) => ({ ...prev, durationSec: sec }));
+    setSettings((prev) => ({
+      ...prev,
+      training: { ...prev.training, defaultDurationSec: sec },
+    }));
+  }, []);
+  const toggleRawInput = useCallback(() => {
+    setSettings((prev) => ({
+      ...prev,
+      game: { ...prev.game, useRawInput: !prev.game.useRawInput },
+    }));
+  }, []);
+  const updateQuickTweak = useCallback((patch: Partial<QuickTweak>) => {
+    setQuickTweak((prev) => ({ ...prev, ...patch }));
+  }, []);
+  const resetQuickTweak = useCallback(() => {
+    setQuickTweak({
+      sizeMultiplier: 1,
+      speedMultiplier: 1,
+      durationSec: activeScenarioRef.current.defaultDurationSec,
+    });
+  }, []);
+  const openEditorForActive = useCallback(() => {
+    setEditingScenario(activeScenarioRef.current);
+    setActiveModal('editor');
+  }, []);
+  const openNewScenario = useCallback(() => {
+    setEditingScenario(null);
+    setActiveModal('editor');
+  }, []);
+  const resumeEngine = useCallback(() => engineRef.current?.resume(), []);
+  const restartEngine = useCallback(() => engineRef.current?.restart(), []);
+  const stopEngineToIdle = useCallback(() => engineRef.current?.stopToIdle(), []);
 
   return (
     <div className="ms-shell-bg flex h-screen w-screen flex-col overflow-hidden select-none">
@@ -829,17 +1059,11 @@ export default function App(): React.ReactElement {
         theme={settings.display.uiTheme}
         historyCount={history.length}
         onCycleTheme={handleCycleTheme}
-        onOpenSettings={() => {
-          engineRef.current?.pause();
-          setActiveModal('settings');
-        }}
-        onOpenMetricsInfo={() => setActiveModal('metrics_info')}
-        onOpenConverter={() => setActiveModal('converter')}
-        onOpenHistory={() => setActiveModal('history')}
-        onGoHome={() => {
-          engineRef.current?.stopToIdle();
-          setActiveModal(null);
-        }}
+        onOpenSettings={openSettings}
+        onOpenMetricsInfo={openMetricsInfo}
+        onOpenConverter={openConverter}
+        onOpenHistory={openHistory}
+        onGoHome={goHome}
       />
 
       {/* Main 3-column tactical dashboard */}
@@ -854,42 +1078,20 @@ export default function App(): React.ReactElement {
           durationSec={quickTweak.durationSec}
           totalScenarioCount={allScenarios.length}
           onFilterChange={setSidebarFilter}
-          onSelectScenario={(id) => selectScenario(id)}
+          onSelectScenario={selectScenario}
           onToggleFavorite={toggleFavorite}
-          onOpenTrend={(id) => {
-            setTrendScenarioId(id);
-            setActiveModal('trend');
-          }}
-          onOpenLibrary={() => setActiveModal('library')}
-          onOpenTuner={() => setActiveModal('tuner')}
-          onOpenPlaylists={() => setActiveModal('playlists')}
-          onStartPreaim={() => {
-            selectScenario('preaim-peek');
-            showToast('已切换至「预瞄挑战」· 使用 A/D 拉出掩体清点');
-          }}
-          onOpenFlash={() => setActiveModal('flash')}
-          onToggleFlashQuick={() => {
-            setSettings((prev) => ({
-              ...prev,
-              flash: { ...prev.flash, enabled: !prev.flash.enabled },
-            }));
-          }}
+          onOpenTrend={openTrend}
+          onOpenLibrary={openLibrary}
+          onOpenTuner={openTuner}
+          onOpenPlaylists={openPlaylists}
+          onStartPreaim={startPreaim}
+          onOpenFlash={openFlash}
+          onToggleFlashQuick={toggleFlashQuick}
           onUpdateDpi={updateDpi}
           onUpdateSens={updateActiveSens}
-          onUpdateDuration={(sec) => {
-            setQuickTweak((prev) => ({ ...prev, durationSec: sec }));
-            setSettings((prev) => ({
-              ...prev,
-              training: { ...prev.training, defaultDurationSec: sec },
-            }));
-          }}
-          onToggleRawInput={() => {
-            setSettings((prev) => ({
-              ...prev,
-              game: { ...prev.game, useRawInput: !prev.game.useRawInput },
-            }));
-          }}
-          onOpenConverter={() => setActiveModal('converter')}
+          onUpdateDuration={updateDuration}
+          onToggleRawInput={toggleRawInput}
+          onOpenConverter={openConverter}
         />
 
         {/* Center 3D Shooting Range Viewport Column */}
@@ -905,9 +1107,9 @@ export default function App(): React.ReactElement {
             {/* Three.js WebGL host */}
             <div ref={canvasHostRef} className="absolute inset-0 h-full w-full" />
 
-            {/* Tactical HUD Overlay */}
+            {/* Tactical HUD Overlay (narrowly subscribes to 30Hz hudStore) */}
             <ViewportHud
-              hud={hud}
+              hudStore={hudStore}
               scenario={activeScenario}
               settings={settings}
               quickTweak={quickTweak}
@@ -916,76 +1118,26 @@ export default function App(): React.ReactElement {
               activePlaylist={activePlaylist}
               tunerSession={tunerSession}
               onStartSingle={startSingle}
+              onContinueSession={continueActiveSession}
               onStartComprehensive={startComprehensive}
-              onOpenTuner={() => setActiveModal('tuner')}
-              onResume={() => engineRef.current?.resume()}
-              onRestart={() => engineRef.current?.restart()}
-              onStopToIdle={() => engineRef.current?.stopToIdle()}
-              onOpenSettings={() => setActiveModal('settings')}
+              onOpenTuner={openTuner}
+              onResume={resumeEngine}
+              onRestart={restartEngine}
+              onStopToIdle={stopEngineToIdle}
+              onOpenSettings={openSettings}
               onToggleFullscreen={toggleFullscreen}
               onCancelSession={cancelSession}
             />
           </div>
 
-          {/* Slim bottom viewport meta bar matching mslab.gg */}
-          <div
-            className="mt-2 flex items-center justify-between gap-3 px-1 text-[11px]"
-            style={{ color: 'var(--text-muted)' }}
-          >
-            <div className="flex items-center gap-2 overflow-hidden">
-              <div
-                className="hidden h-1 w-28 overflow-hidden rounded-full sm:block"
-                style={{ backgroundColor: 'var(--border-main)' }}
-              >
-                <div
-                  className="h-full rounded-full transition-all duration-300"
-                  style={{
-                    width:
-                      hud.phase === 'running' && quickTweak.durationSec > 0
-                        ? `${Math.min(100, Math.max(0, (hud.elapsedSec / quickTweak.durationSec) * 100))}%`
-                        : '18%',
-                    backgroundColor:
-                      hud.phase === 'running' ? 'var(--accent-teal)' : 'var(--border-strong)',
-                  }}
-                />
-              </div>
-              <span className="truncate font-medium" style={{ color: 'var(--text-secondary)' }}>
-                {activeScenario.name}
-              </span>
-              {settings.flash.enabled && (
-                <span
-                  className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
-                  style={{
-                    backgroundColor: 'var(--accent-teal-soft)',
-                    color: 'var(--accent-teal)',
-                  }}
-                >
-                  背闪开启
-                </span>
-              )}
-            </div>
-
-            <div className="flex shrink-0 items-center gap-3 font-mono-num tracking-wide">
-              <span>
-                {preset.shortName} · SENS {activeSens.toFixed(3)} · {yaw}° YAW · {hfov.toFixed(2)}° HFOV ·{' '}
-                {vfov.toFixed(2)}° VFOV
-              </span>
-              <button
-                type="button"
-                onClick={toggleFullscreen}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-sans font-medium transition-colors hover:opacity-80"
-                style={{
-                  borderColor: 'var(--border-main)',
-                  backgroundColor: 'var(--bg-card)',
-                  color: 'var(--text-secondary)',
-                }}
-                title="全屏切换 (F11)"
-              >
-                {isFullscreen ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
-                {isFullscreen ? '退出全屏' : '全屏 F11'}
-              </button>
-            </div>
-          </div>
+          <ViewportFooterMeta
+            hudStore={hudStore}
+            scenario={activeScenario}
+            settings={settings}
+            durationSec={quickTweak.durationSec}
+            isFullscreen={isFullscreen}
+            onToggleFullscreen={toggleFullscreen}
+          />
         </section>
 
         <RightSidebar
@@ -994,282 +1146,266 @@ export default function App(): React.ReactElement {
           settings={settings}
           quickTweak={quickTweak}
           onUpdateSens={updateActiveSens}
-          onUpdateQuickTweak={(patch) => setQuickTweak((prev) => ({ ...prev, ...patch }))}
-          onResetQuickTweak={() =>
-            setQuickTweak({
-              sizeMultiplier: 1,
-              speedMultiplier: 1,
-              durationSec: activeScenario.defaultDurationSec,
-            })
-          }
+          onUpdateQuickTweak={updateQuickTweak}
+          onResetQuickTweak={resetQuickTweak}
           onUpdatePeripherals={updatePeripherals}
-          onOpenTrend={(id) => {
-            setTrendScenarioId(id);
-            setActiveModal('trend');
-          }}
+          onOpenTrend={openTrend}
           onInspectRun={inspectHistoricalRun}
-          onOpenEditorForActive={() => {
-            setEditingScenario(activeScenario);
-            setActiveModal('editor');
-          }}
-          onOpenNewScenario={() => {
-            setEditingScenario(null);
-            setActiveModal('editor');
-          }}
+          onOpenEditorForActive={openEditorForActive}
+          onOpenNewScenario={openNewScenario}
           onExportBackup={handleExportBackup}
           onExportCsv={handleExportCsv}
           onImportBackup={handleImportBackup}
         />
       </main>
 
-      {/* Modals */}
-      <OnboardingModal
-        open={activeModal === 'onboarding'}
-        settings={settings}
-        onComplete={(game: GameId, sens: number, dpi: number) => {
-          setSettings((prev) => ({
-            ...prev,
-            onboardingDone: true,
-            game: {
-              ...prev.game,
-              activeGame: game,
-              dpi,
-              sensByGame: { ...prev.game.sensByGame, [game]: sens },
-            },
-          }));
-          setActiveModal(null);
-        }}
-      />
+      {/* Lazy-loaded Modals: only mounted & fetched when active */}
+      <Suspense fallback={null}>
+        {activeModal === 'onboarding' && (
+          <OnboardingModal
+            open
+            settings={settings}
+            onComplete={(game: GameId, sens: number, dpi: number) => {
+              setSettings((prev) => ({
+                ...prev,
+                onboardingDone: true,
+                game: {
+                  ...prev.game,
+                  activeGame: game,
+                  dpi,
+                  sensByGame: { ...prev.game.sensByGame, [game]: sens },
+                },
+              }));
+              setActiveModal(null);
+            }}
+          />
+        )}
 
-      <SettingsModal
-        open={activeModal === 'settings'}
-        settings={settings}
-        onClose={() => setActiveModal(null)}
-        onSave={(next) => {
-          setSettings(next);
-          setQuickTweak((prev) => ({ ...prev, durationSec: next.training.defaultDurationSec }));
-          setActiveModal(null);
-          showToast('设置已保存并实时生效');
-        }}
-        onResetAllData={handleResetAllData}
-        onOpenConverter={() => setActiveModal('converter')}
-        onTestSound={handleTestSound}
-      />
+        {activeModal === 'settings' && (
+          <SettingsModal
+            open
+            settings={settings}
+            onClose={() => setActiveModal(null)}
+            onSave={(next) => {
+              setSettings(next);
+              setQuickTweak((prev) => ({ ...prev, durationSec: next.training.defaultDurationSec }));
+              setActiveModal(null);
+              showToast('设置已保存并实时生效');
+            }}
+            onResetAllData={handleResetAllData}
+            onOpenConverter={openConverter}
+            onTestSound={handleTestSound}
+          />
+        )}
 
-      <LibraryModal
-        open={activeModal === 'library'}
-        scenarios={allScenarios}
-        activeScenarioId={activeScenario.id}
-        favorites={favorites}
-        sceneSettings={settings.scene}
-        onClose={() => setActiveModal(null)}
-        onSelectOnly={(id) => {
-          selectScenario(id);
-        }}
-        onSelectAndPlay={(id) => {
-          const scen = allScenarios.find((s) => s.id === id);
-          if (!scen) return;
-          selectScenario(id);
-          setActiveModal(null);
-          const tw: QuickTweak = {
-            sizeMultiplier: 1,
-            speedMultiplier: 1,
-            durationSec: scen.defaultDurationSec,
-          };
-          syncEngineScenario(scen, tw);
-          engineRef.current?.start();
-        }}
-        onToggleFavorite={toggleFavorite}
-        onCreateCustom={() => {
-          setEditingScenario(null);
-          setActiveModal('editor');
-        }}
-        onEditScenario={(scen) => {
-          setEditingScenario(scen);
-          setActiveModal('editor');
-        }}
-        onDeleteCustom={handleDeleteCustomScenario}
-        onImportScenarioJson={(scen) => handleSaveCustomScenario(scen, false)}
-      />
-
-      <ScenarioEditorModal
-        open={activeModal === 'editor'}
-        initialScenario={editingScenario}
-        sceneSettings={settings.scene}
-        onClose={() => setActiveModal(null)}
-        onSave={handleSaveCustomScenario}
-      />
-
-      <TunerModal
-        open={activeModal === 'tuner'}
-        session={tunerSession}
-        settings={settings}
-        scenarios={allScenarios}
-        onClose={() => setActiveModal(null)}
-        onStartSession={handleStartTunerSession}
-        onLaunchTrial={handleLaunchTunerTrial}
-        onSubmitChoice={handleSubmitTunerChoice}
-        onApplyRecommendation={handleApplyTunerRecommendation}
-        onResetSession={() => {
-          engineRef.current?.setSensitivityOverride(null);
-          setTunerSession(null);
-        }}
-      />
-
-      <FlashModal
-        open={activeModal === 'flash'}
-        flash={settings.flash}
-        onClose={() => setActiveModal(null)}
-        onChange={(nextFlash) =>
-          setSettings((prev) => ({
-            ...prev,
-            flash: nextFlash,
-          }))
-        }
-        onTestFlashAudio={() => handleTestSound('flash')}
-      />
-
-      <ConverterModal
-        open={activeModal === 'converter'}
-        settings={settings}
-        onClose={() => setActiveModal(null)}
-        onApply={(game, sens, dpi, customYaw) => {
-          setSettings((prev) => ({
-            ...prev,
-            game: {
-              ...prev.game,
-              activeGame: game,
-              dpi,
-              customYaw: customYaw ?? prev.game.customYaw,
-              sensByGame: { ...prev.game.sensByGame, [game]: sens },
-            },
-          }));
-          setActiveModal(null);
-          showToast(`已应用 ${GAME_PRESETS[game].name} 灵敏度 ${sens.toFixed(3)} @ ${dpi} DPI`);
-        }}
-      />
-
-      <RunResultModal
-        open={activeModal === 'run_result'}
-        run={inspectedRun}
-        scenario={inspectedScenario}
-        previousBestScore={previousBestForRun}
-        nextStepLabel={nextStepInfo?.label ?? null}
-        onClose={() => setActiveModal(null)}
-        onRetry={() => {
-          setActiveModal(null);
-          if (inspectedRun && inspectedRun.scenarioId !== activeScenario.id) {
-            const scen = allScenarios.find((s) => s.id === inspectedRun.scenarioId);
-            if (scen) {
-              setActiveScenarioId(scen.id);
+        {activeModal === 'library' && (
+          <LibraryModal
+            open
+            scenarios={allScenarios}
+            activeScenarioId={activeScenario.id}
+            favorites={favorites}
+            sceneSettings={settings.scene}
+            onClose={() => setActiveModal(null)}
+            onSelectOnly={(id) => selectScenario(id)}
+            onSelectAndPlay={(id) => {
+              const scen = allScenarios.find((s) => s.id === id);
+              if (!scen) return;
+              selectScenario(id);
+              setActiveModal(null);
               const tw: QuickTweak = {
                 sizeMultiplier: 1,
                 speedMultiplier: 1,
                 durationSec: scen.defaultDurationSec,
               };
-              setQuickTweak(tw);
-              syncEngineScenario(scen, tw);
+              syncEngineScenarioNow(scen, tw);
+              applyStandardOverrides(scen.id, false);
+              engineRef.current?.start();
+            }}
+            onToggleFavorite={toggleFavorite}
+            onCreateCustom={openNewScenario}
+            onEditScenario={(scen) => {
+              setEditingScenario(scen);
+              setActiveModal('editor');
+            }}
+            onDeleteCustom={handleDeleteCustomScenario}
+            onImportScenarioJson={(scen) => handleSaveCustomScenario(scen, false)}
+          />
+        )}
+
+        {activeModal === 'editor' && (
+          <ScenarioEditorModal
+            open
+            initialScenario={editingScenario}
+            sceneSettings={settings.scene}
+            onClose={() => setActiveModal(null)}
+            onSave={handleSaveCustomScenario}
+          />
+        )}
+
+        {activeModal === 'tuner' && (
+          <TunerModal
+            open
+            session={tunerSession}
+            settings={settings}
+            scenarios={allScenarios}
+            onClose={() => setActiveModal(null)}
+            onStartSession={handleStartTunerSession}
+            onLaunchTrial={handleLaunchTunerTrial}
+            onSubmitChoice={handleSubmitTunerChoice}
+            onApplyRecommendation={handleApplyTunerRecommendation}
+            onResetSession={() => {
+              engineRef.current?.setRunOverrides(null);
+              setTunerSession(null);
+            }}
+          />
+        )}
+
+        {activeModal === 'flash' && (
+          <FlashModal
+            open
+            flash={settings.flash}
+            onClose={() => setActiveModal(null)}
+            onChange={(nextFlash) =>
+              setSettings((prev) => ({
+                ...prev,
+                flash: nextFlash,
+              }))
             }
-          }
-          engineRef.current?.start();
-        }}
-        onNextStep={nextStepInfo?.run}
-        onApplySuggestedSens={handleApplySuggestedSens}
-      />
+            onTestFlashAudio={() => handleTestSound('flash')}
+          />
+        )}
 
-      <ComprehensiveResultModal
-        open={activeModal === 'comprehensive_result'}
-        runs={comprehensive.runs}
-        settings={settings}
-        onClose={() => {
-          setComprehensive(IDLE_COMPREHENSIVE);
-          setActiveModal(null);
-        }}
-        onRestart={startComprehensive}
-        onApplySuggestedSens={handleApplySuggestedSens}
-        onOpenTuner={() => {
-          setComprehensive(IDLE_COMPREHENSIVE);
-          setActiveModal('tuner');
-        }}
-      />
+        {activeModal === 'converter' && (
+          <ConverterModal
+            open
+            settings={settings}
+            onClose={() => setActiveModal(null)}
+            onApply={(game, sens, dpi, customYaw) => {
+              setSettings((prev) => ({
+                ...prev,
+                game: {
+                  ...prev.game,
+                  activeGame: game,
+                  dpi,
+                  customYaw: customYaw ?? prev.game.customYaw,
+                  sensByGame: { ...prev.game.sensByGame, [game]: sens },
+                },
+              }));
+              setActiveModal(null);
+              showToast(`已应用 ${GAME_PRESETS[game].name} 灵敏度 ${sens.toFixed(3)} @ ${dpi} DPI`);
+            }}
+          />
+        )}
 
-      <PlaylistsModal
-        open={activeModal === 'playlists'}
-        playlists={allPlaylists}
-        scenarios={allScenarios}
-        onClose={() => setActiveModal(null)}
-        onStartPlaylist={startPlaylist}
-        onSaveCustomPlaylist={handleSaveCustomPlaylist}
-        onDeleteCustomPlaylist={handleDeleteCustomPlaylist}
-      />
+        {activeModal === 'run_result' && (
+          <RunResultModal
+            open
+            run={inspectedRun}
+            scenario={inspectedScenario}
+            previousBestScore={previousBestForRun}
+            nextStepLabel={nextStepLabel}
+            onClose={dismissRunResult}
+            onRetry={retryCurrentStep}
+            onNextStep={nextStepLabel ? continueActiveSession : undefined}
+            onApplySuggestedSens={handleApplySuggestedSens}
+          />
+        )}
 
-      <PlaylistResultModal
-        open={activeModal === 'playlist_result'}
-        playlist={activePlaylist?.playlist ?? null}
-        runs={activePlaylist?.runs ?? []}
-        onClose={() => {
-          setActivePlaylist(null);
-          setActiveModal(null);
-        }}
-        onRestart={() => {
-          if (activePlaylist) startPlaylist(activePlaylist.playlist);
-        }}
-        onInspectRun={(run) => {
-          setInspectedRun(run);
-          setPreviousBestForRun(null);
-          setActiveModal('run_result');
-        }}
-      />
+        {activeModal === 'comprehensive_result' && (
+          <ComprehensiveResultModal
+            open
+            runs={comprehensive.runs}
+            settings={settings}
+            onClose={() => {
+              setComprehensive(IDLE_COMPREHENSIVE_STATE);
+              setActiveModal(null);
+              engineRef.current?.stopToIdle();
+            }}
+            onRestart={startComprehensive}
+            onApplySuggestedSens={handleApplySuggestedSens}
+            onOpenTuner={() => {
+              setComprehensive(IDLE_COMPREHENSIVE_STATE);
+              engineRef.current?.stopToIdle();
+              setActiveModal('tuner');
+            }}
+          />
+        )}
 
-      <HistoryModal
-        open={activeModal === 'history'}
-        history={history}
-        scenarios={allScenarios}
-        onClose={() => setActiveModal(null)}
-        onInspectRun={(run) => {
-          setInspectedRun(run);
-          setPreviousBestForRun(null);
-          setActiveModal('run_result');
-        }}
-        onDeleteRun={(runId) => setHistory((prev) => prev.filter((r) => r.id !== runId))}
-        onClearHistory={() => {
-          setHistory([]);
-          showToast('已清空全部历史记录');
-        }}
-        onExportCsv={handleExportCsv}
-        onExportJson={handleExportBackup}
-        onImportJson={handleImportBackup}
-      />
+        {activeModal === 'playlists' && (
+          <PlaylistsModal
+            open
+            playlists={allPlaylists}
+            scenarios={allScenarios}
+            onClose={() => setActiveModal(null)}
+            onStartPlaylist={startPlaylist}
+            onSaveCustomPlaylist={handleSaveCustomPlaylist}
+            onDeleteCustomPlaylist={handleDeleteCustomPlaylist}
+          />
+        )}
 
-      <TrendModal
-        open={activeModal === 'trend'}
-        scenario={trendScenario}
-        history={history}
-        onClose={() => setActiveModal(null)}
-        onInspectRun={(run) => {
-          setInspectedRun(run);
-          setPreviousBestForRun(null);
-          setActiveModal('run_result');
-        }}
-        onPlayScenario={(id) => {
-          const scen = allScenarios.find((s) => s.id === id);
-          if (!scen) return;
-          selectScenario(id);
-          setActiveModal(null);
-          const tw: QuickTweak = {
-            sizeMultiplier: 1,
-            speedMultiplier: 1,
-            durationSec: scen.defaultDurationSec,
-          };
-          syncEngineScenario(scen, tw);
-          engineRef.current?.start();
-        }}
-      />
+        {activeModal === 'playlist_result' && (
+          <PlaylistResultModal
+            open
+            playlist={activePlaylist?.playlist ?? null}
+            runs={activePlaylist?.runs ?? []}
+            onClose={() => {
+              setActivePlaylist(null);
+              setActiveModal(null);
+              engineRef.current?.stopToIdle();
+            }}
+            onRestart={() => {
+              if (activePlaylist) startPlaylist(activePlaylist.playlist);
+            }}
+            onInspectRun={inspectHistoricalRun}
+          />
+        )}
 
-      <MetricsInfoModal
-        open={activeModal === 'metrics_info'}
-        onClose={() => setActiveModal(null)}
-      />
+        {activeModal === 'history' && (
+          <HistoryModal
+            open
+            history={history}
+            scenarios={allScenarios}
+            onClose={() => setActiveModal(null)}
+            onInspectRun={inspectHistoricalRun}
+            onDeleteRun={(runId) => setHistory((prev) => prev.filter((r) => r.id !== runId))}
+            onClearHistory={() => {
+              setHistory([]);
+              showToast('已清空全部历史记录');
+            }}
+            onExportCsv={handleExportCsv}
+            onExportJson={handleExportBackup}
+            onImportJson={handleImportBackup}
+          />
+        )}
+
+        {activeModal === 'trend' && (
+          <TrendModal
+            open
+            scenario={trendScenario}
+            history={history}
+            onClose={() => setActiveModal(null)}
+            onInspectRun={inspectHistoricalRun}
+            onPlayScenario={(id) => {
+              const scen = allScenarios.find((s) => s.id === id);
+              if (!scen) return;
+              selectScenario(id);
+              setActiveModal(null);
+              const tw: QuickTweak = {
+                sizeMultiplier: 1,
+                speedMultiplier: 1,
+                durationSec: scen.defaultDurationSec,
+              };
+              syncEngineScenarioNow(scen, tw);
+              applyStandardOverrides(scen.id, false);
+              engineRef.current?.start();
+            }}
+          />
+        )}
+
+        {activeModal === 'metrics_info' && (
+          <MetricsInfoModal open onClose={() => setActiveModal(null)} />
+        )}
+      </Suspense>
 
       {/* Floating confirmation toast */}
       {toast && (
