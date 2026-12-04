@@ -10,24 +10,50 @@ const KEYS = {
   recent: 'mslab_local_recent_v1',
 } as const;
 
-const MAX_HISTORY_RUNS = 300;
+export const MAX_HISTORY_RUNS = 300;
+export const FULL_TELEMETRY_RUN_LIMIT = 40;
 
-function deepMerge<T extends Record<string, unknown>>(base: T, patch: unknown): T {
-  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return structuredClone(base);
+export interface StorageWriteResult {
+  ok: boolean;
+  compacted?: boolean;
+  trimmedTo?: number;
+  error?: string;
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+}
+
+/**
+ * Type-safe deep merge against a trusted defaults template.
+ * Prevents corrupted/null JSON fields (e.g. `settings.game = null`) from replacing required objects or primitives.
+ */
+export function deepMerge<T extends Record<string, unknown>>(base: T, patch: unknown): T {
+  if (!isPlainObject(patch)) return structuredClone(base);
   const out = structuredClone(base);
-  for (const [k, v] of Object.entries(patch as Record<string, unknown>)) {
+  for (const [k, v] of Object.entries(patch)) {
     if (!(k in out)) continue;
+    if (v === undefined || v === null) continue;
     const baseVal = out[k as keyof T];
-    if (
-      baseVal &&
-      typeof baseVal === 'object' &&
-      !Array.isArray(baseVal) &&
-      v &&
-      typeof v === 'object' &&
-      !Array.isArray(v)
-    ) {
-      (out as Record<string, unknown>)[k] = deepMerge(baseVal as Record<string, unknown>, v);
-    } else if (v !== undefined) {
+    if (isPlainObject(baseVal)) {
+      if (isPlainObject(v)) {
+        (out as Record<string, unknown>)[k] = deepMerge(baseVal, v);
+      }
+      continue;
+    }
+    if (Array.isArray(baseVal)) {
+      if (Array.isArray(v)) {
+        (out as Record<string, unknown>)[k] = structuredClone(v);
+      }
+      continue;
+    }
+    if (typeof baseVal === 'number') {
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        (out as Record<string, unknown>)[k] = v;
+      }
+      continue;
+    }
+    if (typeof baseVal === typeof v) {
       (out as Record<string, unknown>)[k] = v;
     }
   }
@@ -38,78 +64,157 @@ function readJson<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
     if (!raw) return fallback;
-    return JSON.parse(raw) as T;
+    const parsed = JSON.parse(raw) as T;
+    return parsed ?? fallback;
   } catch {
     return fallback;
   }
 }
 
-function writeJson(key: string, value: unknown): void {
+function writeJson(key: string, value: unknown): StorageWriteResult {
   try {
     localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // Ignore quota errors gracefully
+    return { ok: true };
+  } catch (err) {
+    const name = err instanceof Error ? err.name : 'StorageError';
+    return {
+      ok: false,
+      error: name === 'QuotaExceededError' ? '浏览器本地存储空间已满' : `本地写入失败 (${name})`,
+    };
   }
+}
+
+/**
+ * Strips heavy per-shot scatter & velocity arrays from runs older than `fullLimit`
+ * while keeping all summary KPIs intact.
+ */
+export function compactHistoryRuns(
+  runs: RunTelemetry[],
+  fullLimit = FULL_TELEMETRY_RUN_LIMIT,
+): RunTelemetry[] {
+  return runs.slice(0, MAX_HISTORY_RUNS).map((run, idx) => {
+    if (idx < fullLimit) return run;
+    if (run.samplesCompacted && run.missOffsets.length === 0 && run.velocitySamples.length === 0) {
+      return run;
+    }
+    return {
+      ...run,
+      missOffsets: [],
+      velocitySamples: [],
+      samplesCompacted: true,
+    };
+  });
 }
 
 export function loadSettings(): AppSettings {
   const saved = readJson<unknown>(KEYS.settings, null);
-  return deepMerge(DEFAULT_SETTINGS as unknown as Record<string, unknown>, saved) as unknown as AppSettings;
+  return deepMerge(
+    DEFAULT_SETTINGS as unknown as Record<string, unknown>,
+    saved,
+  ) as unknown as AppSettings;
 }
 
-export function saveSettings(settings: AppSettings): void {
-  writeJson(KEYS.settings, settings);
+export function saveSettings(settings: AppSettings): StorageWriteResult {
+  return writeJson(KEYS.settings, settings);
 }
 
 export function loadHistory(): RunTelemetry[] {
-  const list = readJson<RunTelemetry[]>(KEYS.history, []);
-  return Array.isArray(list) ? list : [];
+  const list = readJson<unknown>(KEYS.history, []);
+  if (!Array.isArray(list)) return [];
+  return list.filter(
+    (item): item is RunTelemetry =>
+      isPlainObject(item) &&
+      typeof item.id === 'string' &&
+      typeof item.scenarioId === 'string' &&
+      typeof item.score === 'number' &&
+      Number.isFinite(item.score),
+  );
 }
 
-export function saveHistory(runs: RunTelemetry[]): void {
-  writeJson(KEYS.history, runs.slice(0, MAX_HISTORY_RUNS));
+/**
+ * Saves training history with automatic progressive compaction on QuotaExceededError.
+ */
+export function saveHistory(runs: RunTelemetry[]): StorageWriteResult {
+  const baseline = compactHistoryRuns(runs, FULL_TELEMETRY_RUN_LIMIT);
+  const first = writeJson(KEYS.history, baseline);
+  if (first.ok) return first;
+
+  // Retry 1: keep full telemetry only for newest 10 runs
+  const slim10 = compactHistoryRuns(runs, 10);
+  if (writeJson(KEYS.history, slim10).ok) {
+    return { ok: true, compacted: true };
+  }
+
+  // Retry 2: strip telemetry from all runs
+  const slim0 = compactHistoryRuns(runs, 0);
+  if (writeJson(KEYS.history, slim0).ok) {
+    return { ok: true, compacted: true };
+  }
+
+  // Retry 3: progressively trim oldest runs
+  for (const limit of [150, 80, 40, 20]) {
+    if (slim0.length <= limit) continue;
+    const trimmed = slim0.slice(0, limit);
+    if (writeJson(KEYS.history, trimmed).ok) {
+      return { ok: true, compacted: true, trimmedTo: limit };
+    }
+  }
+
+  return first;
 }
 
 export function loadCustomScenarios(): ScenarioConfig[] {
-  const list = readJson<ScenarioConfig[]>(KEYS.customScenarios, []);
-  return Array.isArray(list) ? list.map((s) => ({ ...s, builtIn: false })) : [];
+  const list = readJson<unknown>(KEYS.customScenarios, []);
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter(
+      (s): s is ScenarioConfig =>
+        isPlainObject(s) && typeof s.id === 'string' && typeof s.name === 'string',
+    )
+    .map((s) => ({ ...s, builtIn: false }));
 }
 
-export function saveCustomScenarios(scenarios: ScenarioConfig[]): void {
-  writeJson(KEYS.customScenarios, scenarios);
+export function saveCustomScenarios(scenarios: ScenarioConfig[]): StorageWriteResult {
+  return writeJson(KEYS.customScenarios, scenarios);
 }
 
 export function loadCustomPlaylists(): TrainingPlaylist[] {
-  const list = readJson<TrainingPlaylist[]>(KEYS.customPlaylists, []);
-  return Array.isArray(list) ? list.map((p) => ({ ...p, builtIn: false })) : [];
+  const list = readJson<unknown>(KEYS.customPlaylists, []);
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter(
+      (p): p is TrainingPlaylist =>
+        isPlainObject(p) &&
+        typeof p.id === 'string' &&
+        typeof p.name === 'string' &&
+        Array.isArray(p.items),
+    )
+    .map((p) => ({ ...p, builtIn: false }));
 }
 
-export function saveCustomPlaylists(playlists: TrainingPlaylist[]): void {
-  writeJson(KEYS.customPlaylists, playlists);
+export function saveCustomPlaylists(playlists: TrainingPlaylist[]): StorageWriteResult {
+  return writeJson(KEYS.customPlaylists, playlists);
 }
 
 export function loadFavorites(): string[] {
-  const list = readJson<string[]>(KEYS.favorites, ['four-target', 'bot-tracking', 'headshot-line']);
-  return Array.isArray(list) ? list : [];
+  const list = readJson<unknown>(KEYS.favorites, ['four-target', 'bot-tracking', 'headshot-line']);
+  if (!Array.isArray(list)) return ['four-target', 'bot-tracking', 'headshot-line'];
+  return list.filter((x): x is string => typeof x === 'string');
 }
 
-export function saveFavorites(ids: string[]): void {
-  writeJson(KEYS.favorites, ids);
+export function saveFavorites(ids: string[]): StorageWriteResult {
+  return writeJson(KEYS.favorites, ids);
 }
 
 export function loadRecent(): string[] {
-  const list = readJson<string[]>(KEYS.recent, [
-    'four-target',
-    'bot-tracking',
-    'three-target',
-    'single-chain',
-    'reaction-single',
-  ]);
-  return Array.isArray(list) ? list : [];
+  const fallback = ['four-target', 'bot-tracking', 'three-target', 'single-chain', 'reaction-single'];
+  const list = readJson<unknown>(KEYS.recent, fallback);
+  if (!Array.isArray(list)) return fallback;
+  return list.filter((x): x is string => typeof x === 'string');
 }
 
-export function saveRecent(ids: string[]): void {
-  writeJson(KEYS.recent, ids.slice(0, 12));
+export function saveRecent(ids: string[]): StorageWriteResult {
+  return writeJson(KEYS.recent, ids.slice(0, 12));
 }
 
 export interface FullBackupBundle {
@@ -120,6 +225,11 @@ export interface FullBackupBundle {
   customScenarios: ScenarioConfig[];
   customPlaylists: TrainingPlaylist[];
   favorites: string[];
+}
+
+export interface BackupParseResult {
+  bundle: FullBackupBundle | null;
+  error?: string;
 }
 
 export function exportFullBackup(): string {
@@ -135,35 +245,120 @@ export function exportFullBackup(): string {
   return JSON.stringify(bundle, null, 2);
 }
 
-export function parseFullBackup(raw: string): FullBackupBundle | null {
+export function validateAndParseFullBackup(raw: string): BackupParseResult {
+  let parsed: unknown;
   try {
-    const parsed = JSON.parse(raw) as Partial<FullBackupBundle>;
-    if (!parsed || typeof parsed !== 'object' || parsed.version !== 1) return null;
-    return {
-      version: 1,
-      exportedAt: parsed.exportedAt ?? new Date().toISOString(),
-      settings: deepMerge(
-        DEFAULT_SETTINGS as unknown as Record<string, unknown>,
-        parsed.settings,
-      ) as unknown as AppSettings,
-      history: Array.isArray(parsed.history) ? parsed.history.slice(0, MAX_HISTORY_RUNS) : [],
-      customScenarios: Array.isArray(parsed.customScenarios)
-        ? parsed.customScenarios.map((s) => ({ ...s, builtIn: false }))
-        : [],
-      customPlaylists: Array.isArray(parsed.customPlaylists)
-        ? parsed.customPlaylists.map((p) => ({ ...p, builtIn: false }))
-        : [],
-      favorites: Array.isArray(parsed.favorites) ? parsed.favorites : [],
-    };
+    parsed = JSON.parse(raw);
   } catch {
-    return null;
+    return { bundle: null, error: 'JSON 语法解析失败，请确认文件完整未被截断' };
   }
+  if (!isPlainObject(parsed)) {
+    return { bundle: null, error: '根节点必须是 JSON 对象' };
+  }
+  if (parsed.version !== 1) {
+    return { bundle: null, error: `不支持的备份版本 version=${String(parsed.version)}` };
+  }
+  if (parsed.settings !== undefined && !isPlainObject(parsed.settings)) {
+    return { bundle: null, error: '字段 settings 类型错误（应为对象）' };
+  }
+  if (isPlainObject(parsed.settings)) {
+    for (const section of [
+      'game',
+      'controls',
+      'training',
+      'scene',
+      'crosshair',
+      'display',
+      'audio',
+      'flash',
+      'peripherals',
+    ]) {
+      const val = parsed.settings[section];
+      if (val !== undefined && !isPlainObject(val)) {
+        return { bundle: null, error: `字段 settings.${section} 类型错误（不能为 null 或非对象）` };
+      }
+    }
+  }
+  if (parsed.history !== undefined && !Array.isArray(parsed.history)) {
+    return { bundle: null, error: '字段 history 类型错误（应为数组）' };
+  }
+  if (parsed.customScenarios !== undefined && !Array.isArray(parsed.customScenarios)) {
+    return { bundle: null, error: '字段 customScenarios 类型错误（应为数组）' };
+  }
+  if (parsed.customPlaylists !== undefined && !Array.isArray(parsed.customPlaylists)) {
+    return { bundle: null, error: '字段 customPlaylists 类型错误（应为数组）' };
+  }
+  if (parsed.favorites !== undefined && !Array.isArray(parsed.favorites)) {
+    return { bundle: null, error: '字段 favorites 类型错误（应为字符串数组）' };
+  }
+
+  const safeHistory = Array.isArray(parsed.history)
+    ? compactHistoryRuns(
+        parsed.history.filter(
+          (item): item is RunTelemetry =>
+            isPlainObject(item) &&
+            typeof item.id === 'string' &&
+            typeof item.scenarioId === 'string' &&
+            typeof item.score === 'number' &&
+            Number.isFinite(item.score),
+        ),
+      )
+    : [];
+
+  const safeScenarios = Array.isArray(parsed.customScenarios)
+    ? parsed.customScenarios
+        .filter(
+          (s): s is ScenarioConfig =>
+            isPlainObject(s) && typeof s.id === 'string' && typeof s.name === 'string',
+        )
+        .map((s) => ({ ...s, builtIn: false }))
+    : [];
+
+  const safePlaylists = Array.isArray(parsed.customPlaylists)
+    ? parsed.customPlaylists
+        .filter(
+          (p): p is TrainingPlaylist =>
+            isPlainObject(p) &&
+            typeof p.id === 'string' &&
+            typeof p.name === 'string' &&
+            Array.isArray(p.items),
+        )
+        .map((p) => ({ ...p, builtIn: false }))
+    : [];
+
+  const safeFavorites = Array.isArray(parsed.favorites)
+    ? parsed.favorites.filter((x): x is string => typeof x === 'string')
+    : [];
+
+  const mergedSettings = deepMerge(
+    DEFAULT_SETTINGS as unknown as Record<string, unknown>,
+    parsed.settings,
+  ) as unknown as AppSettings;
+
+  return {
+    bundle: {
+      version: 1,
+      exportedAt:
+        typeof parsed.exportedAt === 'string' ? parsed.exportedAt : new Date().toISOString(),
+      settings: mergedSettings,
+      history: safeHistory,
+      customScenarios: safeScenarios,
+      customPlaylists: safePlaylists,
+      favorites: safeFavorites,
+    },
+  };
+}
+
+export function parseFullBackup(raw: string): FullBackupBundle | null {
+  return validateAndParseFullBackup(raw).bundle;
 }
 
 export function clearAllLocalData(): void {
   for (const key of Object.values(KEYS)) {
     try {
       localStorage.removeItem(key);
-    } catch {}
+    } catch {
+      // Ignore storage errors on clear
+    }
   }
 }
