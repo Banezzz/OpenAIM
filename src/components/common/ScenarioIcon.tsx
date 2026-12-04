@@ -214,6 +214,41 @@ export function ScenarioIcon({
             <rect x="11" y="11" width="6" height="6" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.4" opacity="0.85" />
           </>
         );
+      case 'h_micro':
+        return (
+          <>
+            <line x1="2" y1="10" x2="18" y2="10" stroke="currentColor" strokeWidth="1.2" strokeDasharray="1.8 1.6" opacity="0.45" />
+            <circle cx="5.4" cy="10" r="1.65" fill="currentColor" opacity="0.8" />
+            <circle cx="10" cy="10" r="2" fill="currentColor" />
+            <circle cx="14.6" cy="10" r="1.65" fill="currentColor" opacity="0.8" />
+          </>
+        );
+      case 'pistol':
+        return (
+          <>
+            <path d="M5.4 5.4a6.5 6.5 0 0 0 0 9.2M14.6 5.4a6.5 6.5 0 0 1 0 9.2" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" opacity="0.45" />
+            <path d="M10 2.6v2.6M10 14.8v2.6M2.6 10h2.6M14.8 10h2.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+            <circle cx="10" cy="10" r="2.15" fill="currentColor" />
+          </>
+        );
+      case 'burst':
+        return (
+          <>
+            <path d="M5.2 15.4h1.9M12.2 15.4h2.2" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" opacity="0.4" />
+            <path d="M9.3 15.4C9.5 12 10.1 8.8 11.4 4.8" fill="none" stroke="currentColor" strokeWidth="1.25" strokeDasharray="1.7 1.5" opacity="0.45" />
+            <circle cx="9.3" cy="15.4" r="2.15" fill="currentColor" />
+            <circle cx="10" cy="10.1" r="1.85" fill="currentColor" opacity="0.82" />
+            <circle cx="11.4" cy="4.9" r="1.55" fill="currentColor" opacity="0.6" />
+          </>
+        );
+      case 'jiggle':
+        return (
+          <>
+            <rect x="3.2" y="2.8" width="2.8" height="14.4" rx="1.1" fill="currentColor" />
+            <line x1="8.6" y1="10" x2="16.8" y2="10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+            <path d="M11.1 7.2L8.3 10l2.8 2.8M14.3 7.2L17.1 10l-2.8 2.8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+          </>
+        );
       default:
         return (
           <>
