@@ -1,0 +1,25 @@
+[package]
+name = "openaim"
+version = "4.0.0"
+description = "OpenAim — Free, open-source 3D FPS aim trainer & sensitivity blind tuner"
+authors = ["OpenAim Contributors"]
+license = "MIT"
+edition = "2021"
+rust-version = "1.77.2"
+
+[lib]
+name = "openaim_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
