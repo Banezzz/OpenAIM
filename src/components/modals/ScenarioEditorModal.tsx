@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, ChevronUp, Copy, Download, Link2, Play, Save, Upload } from 'lucide-react';
 import { WEAPON_SPECS } from '../../core/defaults';
 import { createBlankCustomScenario } from '../../core/scenarios';
+import { calcSphereAngularDiameterDeg } from '../../core/sensitivity';
 import {
   buildScenarioShareUrl,
   decodeScenarioShareCode,
@@ -41,6 +42,8 @@ const ALL_TAGS: ScenarioTag[] = [
   '架枪',
   '狙击',
   '专注',
+  '360°',
+  'AimLab',
   '自定义',
 ];
 
@@ -71,6 +74,16 @@ const ICON_OPTIONS = [
   'spark',
   'iso_atk',
   'numbers',
+  'windows',
+  'ring360',
+  'headglitch',
+  'drop',
+  'slope',
+  'decision',
+  'multishot',
+  'popcorn',
+  'detection',
+  'linetrace',
 ];
 
 const SCORING_MODES: Array<{ value: ScoringMode; label: string }> = [
@@ -87,6 +100,9 @@ const ARENA_LAYOUTS: Array<{ value: ArenaLayout; label: string }> = [
   { value: 'peek_corner', label: '掩体拉出角（peek_corner）' },
   { value: 'iso_duel', label: '紫罗兰决斗场（iso_duel）' },
   { value: 'preaim_corridor', label: '预瞄清点走廊（preaim_corridor）' },
+  { value: 'five_windows', label: '五窗口狙击墙（five_windows）' },
+  { value: 'head_glitch', label: '头皮颗秒半身矮墙（head_glitch）' },
+  { value: 'slope_ramp', label: '斜坡定位坡道（slope_ramp）' },
 ];
 
 const SPAWN_STYLES: Array<{ value: SpawnStyle; label: string }> = [
@@ -94,6 +110,11 @@ const SPAWN_STYLES: Array<{ value: SpawnStyle; label: string }> = [
   { value: 'preaim_corridor', label: '预瞄清点走廊（preaim_corridor）' },
   { value: 'peek_corner', label: '掩体角探头（peek_corner）' },
   { value: 'iso_duel', label: '双侧护盾决斗（iso_duel）' },
+  { value: 'grid_4x4', label: '4×4 网格（grid_4x4）' },
+  { value: 'ring_360', label: '360° 环形（ring_360）' },
+  { value: 'five_windows', label: '五窗口狙击墙（five_windows）' },
+  { value: 'head_glitch', label: '头皮颗秒矮墙（head_glitch）' },
+  { value: 'slope_ramp', label: '斜坡定位坡道（slope_ramp）' },
 ];
 
 const TARGET_SHAPES: Array<{ value: TargetShape; label: string }> = [
@@ -111,8 +132,11 @@ const MOVEMENT_PATTERNS: Array<{ value: MovementPattern; label: string }> = [
   { value: 'floating', label: '缓慢飘移折返（floating）' },
   { value: 'peek', label: '掩体探头拉出（peek）' },
   { value: 'center_return', label: '中心往返（center_return）' },
+  { value: 'motion_return', label: '动态往返 Motionshot（motion_return）' },
   { value: 'iso_peek', label: '双侧护盾闪身（iso_peek）' },
   { value: 'bounce', label: '上下弹跳（bounce）' },
+  { value: 'parabolic', label: '重力抛物线 Popcorn（parabolic）' },
+  { value: 'falling', label: '高空下坠 Drop-Track（falling）' },
 ];
 
 const WEAPON_IDS = Object.keys(WEAPON_SPECS) as WeaponId[];
@@ -260,6 +284,11 @@ function ScenarioEditorModalInner({
       measurePreaim: draft.measurePreaim ? true : undefined,
       botCounterStrafePause: draft.botCounterStrafePause ? true : undefined,
       enableRecoilPattern: draft.enableRecoilPattern ? true : undefined,
+      shrinkOverLifetime: draft.shrinkOverLifetime ? true : undefined,
+      growAndPop: draft.growAndPop ? true : undefined,
+      decisionMode: draft.decisionMode ? true : undefined,
+      detectionMode: draft.detectionMode ? true : undefined,
+      lineTraceGuide: draft.lineTraceGuide ? true : undefined,
       recommendedBpm: cleanBpm,
       distanceMin: dMin,
       distanceMax: dMax,
@@ -385,6 +414,14 @@ function ScenarioEditorModalInner({
   const isCloning = initialScenario !== null && initialScenario.builtIn;
 
   const isMoving = draft.movement !== 'static' && draft.movement !== 'center_return';
+  const sphereAngularDeg =
+    draft.targetShape === 'sphere'
+      ? calcSphereAngularDiameterDeg(
+          draft.targetRadius,
+          sanitizedForSave.distanceMin,
+          sanitizedForSave.distanceMax,
+        )
+      : null;
 
   const footer = (
     <div className="flex flex-wrap items-center justify-between gap-2 w-full">
@@ -607,15 +644,29 @@ function ScenarioEditorModalInner({
                 unit="个"
                 onChange={(v) => setDraft((prev) => ({ ...prev, targetCount: Math.round(v) }))}
               />
-              <NumField
-                label={draft.targetShape === 'bot' ? '体型比例' : '目标半径'}
-                value={draft.targetRadius}
-                min={draft.targetShape === 'bot' ? 0.4 : 0.1}
-                max={draft.targetShape === 'bot' ? 1.8 : 1.2}
-                step={0.02}
-                unit={draft.targetShape === 'bot' ? '×' : 'm'}
-                onChange={(v) => setDraft((prev) => ({ ...prev, targetRadius: v }))}
-              />
+              <div className="space-y-1">
+                <NumField
+                  label={draft.targetShape === 'bot' ? '体型比例' : '目标半径'}
+                  value={draft.targetRadius}
+                  min={draft.targetShape === 'bot' ? 0.4 : 0.06}
+                  max={draft.targetShape === 'bot' ? 1.8 : 1.2}
+                  step={draft.targetShape === 'bot' ? 0.02 : 0.01}
+                  unit={
+                    sphereAngularDeg !== null
+                      ? `m · ${sphereAngularDeg.toFixed(2)}°`
+                      : draft.targetShape === 'bot'
+                        ? '×'
+                        : 'm'
+                  }
+                  onChange={(v) => setDraft((prev) => ({ ...prev, targetRadius: v }))}
+                />
+                {sphereAngularDeg !== null ? (
+                  <div className="flex items-center justify-between text-[10px] font-mono-num text-[var(--accent-teal)] px-0.5">
+                    <span>角直径</span>
+                    <span className="font-bold">{sphereAngularDeg.toFixed(2)}°</span>
+                  </div>
+                ) : null}
+              </div>
               <NumField
                 label="生命值 HP"
                 value={draft.targetHp}
@@ -754,7 +805,9 @@ function ScenarioEditorModalInner({
               运动轨迹与刷新节奏
             </h3>
             <div className="space-y-1">
-              <label className="text-[11px] font-medium text-[var(--text-secondary)]">运动模式（全部 10 种）</label>
+              <label className="text-[11px] font-medium text-[var(--text-secondary)]">
+                运动模式（全部 {MOVEMENT_PATTERNS.length} 种）
+              </label>
               <select
                 value={draft.movement}
                 onChange={(e) => {
@@ -969,7 +1022,7 @@ function ScenarioEditorModalInner({
             >
               <div className="flex items-center gap-2">
                 <h3 className="text-xs font-bold text-[var(--text-primary)]">
-                  进阶刷点与战术行为（v2）
+                  进阶刷点与战术行为（v2/v3）
                 </h3>
                 <span className="px-1.5 py-0.5 rounded bg-[var(--accent-teal-soft)] text-[var(--accent-teal)] text-[10px] font-semibold">
                   可选配置
@@ -1105,6 +1158,93 @@ function ScenarioEditorModalInner({
                       className="w-3.5 h-3.5 shrink-0 accent-[var(--accent-red)]"
                     />
                   </label>
+
+                  <label className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[var(--bg-panel)] border border-[var(--border-main)] cursor-pointer">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-semibold text-[var(--text-primary)]">
+                        限时收缩
+                      </div>
+                      <div className="text-[10px] text-[var(--text-muted)]">
+                        shrinkOverLifetime
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(draft.shrinkOverLifetime)}
+                      onChange={(e) =>
+                        setDraft((prev) => ({ ...prev, shrinkOverLifetime: e.target.checked }))
+                      }
+                      className="w-3.5 h-3.5 shrink-0 accent-[var(--accent-teal)]"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[var(--bg-panel)] border border-[var(--border-main)] cursor-pointer">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-semibold text-[var(--text-primary)]">
+                        波次膨胀爆裂
+                      </div>
+                      <div className="text-[10px] text-[var(--text-muted)]">growAndPop</div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(draft.growAndPop)}
+                      onChange={(e) =>
+                        setDraft((prev) => ({ ...prev, growAndPop: e.target.checked }))
+                      }
+                      className="w-3.5 h-3.5 shrink-0 accent-[var(--accent-teal)]"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[var(--bg-panel)] border border-[var(--border-main)] cursor-pointer">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-semibold text-[var(--text-primary)]">
+                        双色决策
+                      </div>
+                      <div className="text-[10px] text-[var(--text-muted)]">decisionMode</div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(draft.decisionMode)}
+                      onChange={(e) =>
+                        setDraft((prev) => ({ ...prev, decisionMode: e.target.checked }))
+                      }
+                      className="w-3.5 h-3.5 shrink-0 accent-[var(--accent-red)]"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[var(--bg-panel)] border border-[var(--border-main)] cursor-pointer">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-semibold text-[var(--text-primary)]">
+                        视觉检测纯反应
+                      </div>
+                      <div className="text-[10px] text-[var(--text-muted)]">detectionMode</div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(draft.detectionMode)}
+                      onChange={(e) =>
+                        setDraft((prev) => ({ ...prev, detectionMode: e.target.checked }))
+                      }
+                      className="w-3.5 h-3.5 shrink-0 accent-[var(--accent-red)]"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[var(--bg-panel)] border border-[var(--border-main)] cursor-pointer">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-semibold text-[var(--text-primary)]">
+                        3D 激光引导线
+                      </div>
+                      <div className="text-[10px] text-[var(--text-muted)]">lineTraceGuide</div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(draft.lineTraceGuide)}
+                      onChange={(e) =>
+                        setDraft((prev) => ({ ...prev, lineTraceGuide: e.target.checked }))
+                      }
+                      className="w-3.5 h-3.5 shrink-0 accent-[var(--accent-teal)]"
+                    />
+                  </label>
                 </div>
               </div>
             ) : null}
@@ -1193,6 +1333,14 @@ function ScenarioEditorModalInner({
                   {draft.targetHp >= 99999 ? '∞' : draft.targetHp} / {draft.defaultDurationSec}s
                 </span>
               </div>
+              {sphereAngularDeg !== null ? (
+                <div className="flex justify-between col-span-2 pt-1 border-t border-[var(--border-main)]">
+                  <span className="text-[var(--text-muted)]">球体半径 / 角直径</span>
+                  <span className="font-mono-num font-semibold text-[var(--accent-teal)]">
+                    {draft.targetRadius.toFixed(2)}m · {sphereAngularDeg.toFixed(2)}°
+                  </span>
+                </div>
+              ) : null}
             </div>
           </div>
 
