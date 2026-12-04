@@ -6,6 +6,7 @@ import {
   Check,
   Crosshair,
   Flame,
+  Info,
   RotateCcw,
   ShieldCheck,
   Sparkles,
@@ -17,6 +18,7 @@ import {
 import { GAME_PRESETS } from '../../core/defaults';
 import { formatDurationClock } from '../../core/keyLabels';
 import { calcCmPer360, formatSens, getYawForGame } from '../../core/sensitivity';
+import { FULL_TELEMETRY_RUN_LIMIT } from '../../core/storage';
 import type { MissOffset, RunTelemetry, ScenarioConfig, SensitivityDiagnosis } from '../../core/types';
 import { ModalShell } from '../common/ModalShell';
 import { ScenarioIcon } from '../common/ScenarioIcon';
@@ -75,9 +77,11 @@ function clamp(v: number, min: number, max: number): number {
 function AimScatterPlot({
   offsets,
   isTracking,
+  compacted,
 }: {
   offsets: MissOffset[];
   isTracking: boolean;
+  compacted: boolean;
 }): React.ReactElement {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
@@ -140,11 +144,26 @@ function AimScatterPlot({
           <circle cx={cx} cy={74} r={4} fill="var(--accent-teal)" />
         </svg>
         <p className="mt-1 text-xs font-medium text-[var(--text-secondary)]">
-          {isTracking ? '纯跟枪模式无离散开火落点' : '本局暂无有效射击落点记录'}
+          {compacted
+            ? '散点明细已压缩归档'
+            : isTracking
+              ? '纯跟枪模式无离散开火落点'
+              : '本局暂无有效射击落点记录'}
         </p>
-        <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-          {isTracking ? '请结合贴靶率、过冲/欠冲平衡条与角速度曲线分析' : '完成更多开火样本后将展示极坐标误差分布'}
-        </p>
+        {compacted ? (
+          <div className="mt-2 inline-flex items-start gap-1.5 rounded-lg border border-[var(--accent-teal)]/35 bg-[var(--accent-teal-soft)]/70 px-2.5 py-1.5 text-left text-[10.5px] leading-relaxed text-[var(--text-secondary)]">
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent-teal)]" />
+            <span>
+              历史较早记录（&gt;{FULL_TELEMETRY_RUN_LIMIT} 局）已自动压缩散点与速度曲线以节省本地存储，汇总 KPI 完整保留。
+            </span>
+          </div>
+        ) : (
+          <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+            {isTracking
+              ? '请结合贴靶率、过冲/欠冲平衡条与角速度曲线分析'
+              : '完成更多开火样本后将展示极坐标误差分布'}
+          </p>
+        )}
       </div>
     );
   }
@@ -424,9 +443,11 @@ function DualBalanceBar({
 function VelocitySparkline({
   samples,
   durationSec,
+  compacted,
 }: {
   samples: number[];
   durationSec: number;
+  compacted: boolean;
 }): React.ReactElement {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
@@ -470,11 +491,22 @@ function VelocitySparkline({
             <Activity className="h-3.5 w-3.5 text-[var(--accent-teal)]" />
             鼠标角速度曲线 (deg/s)
           </span>
-          <span className="text-[11px] text-[var(--text-muted)]">样本不足</span>
+          <span className="text-[11px] text-[var(--text-muted)]">
+            {compacted ? '已压缩归档' : '样本不足'}
+          </span>
         </div>
-        <div className="mt-3 flex h-16 items-center justify-center rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-subtle)]/45 text-[11px] text-[var(--text-muted)]">
-          暂无足够的角速度采样点
-        </div>
+        {compacted ? (
+          <div className="mt-3 flex items-start gap-1.5 rounded-lg border border-[var(--accent-teal)]/35 bg-[var(--accent-teal-soft)]/70 px-3 py-2.5 text-[10.5px] leading-relaxed text-[var(--text-secondary)]">
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent-teal)]" />
+            <span>
+              历史较早记录（&gt;{FULL_TELEMETRY_RUN_LIMIT} 局）已自动压缩散点与速度曲线以节省本地存储，汇总 KPI 完整保留。
+            </span>
+          </div>
+        ) : (
+          <div className="mt-3 flex h-16 items-center justify-center rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-subtle)]/45 text-[11px] text-[var(--text-muted)]">
+            暂无足够的角速度采样点
+          </div>
+        )}
       </div>
     );
   }
@@ -661,7 +693,12 @@ interface KpiCardItem {
   icon: React.ReactNode;
 }
 
-export function RunResultModal({
+export function RunResultModal(props: RunResultModalProps): React.ReactElement | null {
+  if (!props.open || !props.run) return null;
+  return <RunResultModalInner {...props} run={props.run} />;
+}
+
+function RunResultModalInner({
   open,
   run,
   scenario,
@@ -671,14 +708,12 @@ export function RunResultModal({
   onRetry,
   onNextStep,
   onApplySuggestedSens,
-}: RunResultModalProps): React.ReactElement | null {
+}: RunResultModalProps & { run: RunTelemetry }): React.ReactElement {
   const [appliedSens, setAppliedSens] = useState(false);
 
   useEffect(() => {
     setAppliedSens(false);
-  }, [run?.id]);
-
-  if (!open || !run) return null;
+  }, [run.id]);
 
   const isTracking = run.scoringMode === 'tracking';
   const isBot = scenario?.targetShape === 'bot' || run.headshots > 0 || run.headshotPct > 0;
@@ -762,10 +797,15 @@ export function RunResultModal({
     icon: <Flame className="h-3.5 w-3.5 text-[var(--accent-red)]" />,
   });
 
+  const pathUnmeasured = run.pathSampleCount === 0 || (isTracking && !run.pathSampleCount);
   kpis.push({
     label: '路径效率',
-    value: `${(run.pathEfficiency * 100).toFixed(0)}%`,
-    sub: run.pathEfficiency >= 0.85 ? '拉枪轨迹干脆' : '存在多余弧线修正',
+    value: pathUnmeasured ? '未测量' : `${(run.pathEfficiency * 100).toFixed(0)}%`,
+    sub: pathUnmeasured
+      ? '无有效拉枪路径样本'
+      : run.pathEfficiency >= 0.85
+        ? '拉枪轨迹干脆'
+        : '存在多余弧线修正',
     icon: <Activity className="h-3.5 w-3.5 text-[var(--text-muted)]" />,
   });
 
@@ -992,7 +1032,11 @@ export function RunResultModal({
               环距 1° / 2° / 4°
             </span>
           </div>
-          <AimScatterPlot offsets={run.missOffsets} isTracking={isTracking} />
+          <AimScatterPlot
+            offsets={run.missOffsets}
+            isTracking={isTracking}
+            compacted={Boolean(run.samplesCompacted)}
+          />
         </div>
 
         <div className="flex flex-col gap-3.5 lg:col-span-7">
@@ -1001,7 +1045,11 @@ export function RunResultModal({
             overshootRate={run.overshootRate}
           />
 
-          <VelocitySparkline samples={run.velocitySamples} durationSec={run.durationSec} />
+          <VelocitySparkline
+            samples={run.velocitySamples}
+            durationSec={run.durationSec}
+            compacted={Boolean(run.samplesCompacted)}
+          />
 
           {/* Smart Sensitivity Diagnosis Card */}
           <div
