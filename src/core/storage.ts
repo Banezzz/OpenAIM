@@ -21,6 +21,7 @@ const KEYS = {
 
 export const MAX_HISTORY_RUNS = 300;
 export const FULL_TELEMETRY_RUN_LIMIT = 40;
+export const FULL_REPLAY_RUN_LIMIT = 15;
 
 export interface StorageWriteResult {
   ok: boolean;
@@ -94,23 +95,25 @@ function writeJson(key: string, value: unknown): StorageWriteResult {
 }
 
 /**
- * Strips heavy per-shot scatter & velocity arrays from runs older than `fullLimit`
- * while keeping all summary KPIs intact.
+ * Strips heavy replay timelines beyond `replayLimit` and per-shot scatter / velocity
+ * arrays beyond `fullLimit`, preserving all summary KPIs.
  */
 export function compactHistoryRuns(
   runs: RunTelemetry[],
   fullLimit = FULL_TELEMETRY_RUN_LIMIT,
+  replayLimit = FULL_REPLAY_RUN_LIMIT,
 ): RunTelemetry[] {
   return runs.slice(0, MAX_HISTORY_RUNS).map((run, idx) => {
-    if (idx < fullLimit) return run;
-    if (run.samplesCompacted && run.missOffsets.length === 0 && run.velocitySamples.length === 0) {
-      return run;
-    }
+    const dropReplay = idx >= replayLimit && Array.isArray(run.replayFrames) && run.replayFrames.length > 0;
+    const dropTelemetry =
+      idx >= fullLimit &&
+      !(run.samplesCompacted && run.missOffsets.length === 0 && run.velocitySamples.length === 0);
+
+    if (!dropReplay && !dropTelemetry) return run;
     return {
       ...run,
-      missOffsets: [],
-      velocitySamples: [],
-      samplesCompacted: true,
+      ...(dropReplay ? { replayFrames: undefined, replayCompacted: true } : {}),
+      ...(dropTelemetry ? { missOffsets: [], velocitySamples: [], samplesCompacted: true } : {}),
     };
   });
 }
@@ -144,23 +147,28 @@ export function loadHistory(): RunTelemetry[] {
  * Saves training history with automatic progressive compaction on QuotaExceededError.
  */
 export function saveHistory(runs: RunTelemetry[]): StorageWriteResult {
-  const baseline = compactHistoryRuns(runs, FULL_TELEMETRY_RUN_LIMIT);
+  const baseline = compactHistoryRuns(runs, FULL_TELEMETRY_RUN_LIMIT, FULL_REPLAY_RUN_LIMIT);
   const first = writeJson(KEYS.history, baseline);
   if (first.ok) return first;
 
-  // Retry 1: keep full telemetry only for newest 10 runs
-  const slim10 = compactHistoryRuns(runs, 10);
+  // Retry 1: keep replays only for newest 5 runs
+  if (writeJson(KEYS.history, compactHistoryRuns(runs, FULL_TELEMETRY_RUN_LIMIT, 5)).ok) {
+    return { ok: true, compacted: true };
+  }
+
+  // Retry 2: strip replays and keep full scatter telemetry only for newest 10 runs
+  const slim10 = compactHistoryRuns(runs, 10, 0);
   if (writeJson(KEYS.history, slim10).ok) {
     return { ok: true, compacted: true };
   }
 
-  // Retry 2: strip telemetry from all runs
-  const slim0 = compactHistoryRuns(runs, 0);
+  // Retry 3: strip telemetry & replays from all runs
+  const slim0 = compactHistoryRuns(runs, 0, 0);
   if (writeJson(KEYS.history, slim0).ok) {
     return { ok: true, compacted: true };
   }
 
-  // Retry 3: progressively trim oldest runs
+  // Retry 4: progressively trim oldest runs
   for (const limit of [150, 80, 40, 20]) {
     if (slim0.length <= limit) continue;
     const trimmed = slim0.slice(0, limit);
