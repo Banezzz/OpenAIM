@@ -9,10 +9,32 @@ import {
   mouseDeltaToRadians,
 } from '../sensitivity';
 import { exportValorantCrosshairCode, parseValorantCrosshairCode } from '../crosshair';
-import { createTunerSession, recordTunerTrial, submitTunerChoice } from '../tuner';
+import {
+  createTunerSession,
+  getTunerTrialOverrides,
+  recordTunerTrial,
+  submitTunerChoice,
+} from '../tuner';
 import { diagnoseSensitivity, exportRunsToCsv, summarizeComprehensiveRuns } from '../analytics';
-import { BUILTIN_SCENARIOS } from '../scenarios';
+import { BUILTIN_SCENARIOS, createBlankCustomScenario } from '../scenarios';
 import { BUILTIN_PLAYLISTS } from '../playlists';
+import {
+  advanceComprehensiveSession,
+  advancePlaylistSession,
+  createComprehensiveSession,
+  createPlaylistRun,
+  markComprehensiveRetry,
+  recordComprehensiveRun,
+  recordPlaylistStepRun,
+} from '../session';
+import { computeStereoPan, evaluateFlashDetonation } from '../flashMath';
+import {
+  compactHistoryRuns,
+  deepMerge,
+  validateAndParseFullBackup,
+} from '../storage';
+import { DEFAULT_SETTINGS } from '../defaults';
+import { buildScenarioShareUrl, decodeScenarioShareCode, encodeScenarioShareCode } from '../share';
 import type { RunTelemetry } from '../types';
 
 function mockRun(overrides: Partial<RunTelemetry> = {}): RunTelemetry {
@@ -43,13 +65,14 @@ function mockRun(overrides: Partial<RunTelemetry> = {}): RunTelemetry {
     overshootRate: 0.25,
     undershootRate: 0.25,
     pathEfficiency: 0.9,
+    pathSampleCount: 40,
     counterStrafeRate: 1,
     avgPreaimErrorDeg: 0,
     flashesDodged: 0,
     flashesTotal: 0,
     maxStreak: 15,
-    missOffsets: [],
-    velocitySamples: [],
+    missOffsets: [{ dxDeg: 0.2, dyDeg: -0.1, hit: true }],
+    velocitySamples: [120, 180],
     diagnosis: {
       verdict: 'optimal',
       headline: 'ok',
@@ -65,7 +88,6 @@ function mockRun(overrides: Partial<RunTelemetry> = {}): RunTelemetry {
 describe('sensitivity math', () => {
   it('computes Valorant eDPI and cm/360 accurately', () => {
     expect(calcEdpi(0.32, 800)).toBeCloseTo(256, 3);
-    // 360 / (0.32 * 800 * 0.07) * 2.54 = 51.02678...
     const cm = calcCmPer360(0.32, 800, 0.07);
     expect(cm).toBeCloseTo(51.027, 2);
     expect(calcSensFromCm360(cm, 800, 0.07)).toBeCloseTo(0.32, 4);
@@ -133,24 +155,206 @@ describe('crosshair code import/export', () => {
     expect(reparsed.inner.offset).toBe(2);
     expect(reparsed.outer.show).toBe(false);
   });
+
+  it('preserves outer independent vertical length (1v) and firing offset override (m)', () => {
+    const { profile } = parseValorantCrosshairCode(
+      '0;P;c;1;m;1;0b;1;0l;4;0o;2;1b;1;1l;3;1g;1;1v;7;1o;8;1a;0.6',
+    );
+    expect(profile.overrideFiringOffset).toBe(true);
+    expect(profile.outer.independentV).toBe(true);
+    expect(profile.outer.lengthH).toBe(3);
+    expect(profile.outer.lengthV).toBe(7);
+
+    const exported = exportValorantCrosshairCode(profile);
+    expect(exported).toContain(';m;1;');
+    expect(exported).toContain(';1g;1;1v;7');
+    const back = parseValorantCrosshairCode(exported).profile;
+    expect(back.overrideFiringOffset).toBe(true);
+    expect(back.outer.independentV).toBe(true);
+    expect(back.outer.lengthV).toBe(7);
+  });
 });
 
 describe('PSA blind-test sensitivity tuner', () => {
-  it('converges toward consistently preferred higher sensitivity', () => {
+  it('converges toward consistently preferred higher sensitivity and validates scenarioId', () => {
     let session = createTunerSession({
       mode: 'basic',
       baseSens: 0.32,
       totalRounds: 7,
-      rng: () => 0.1, // always unswapped: A = low, B = high
+      rng: () => 0.1,
     });
+    // Mismatched scenario run must be ignored
+    const ignored = recordTunerTrial(session, mockRun({ scenarioId: 'unrelated-drill' }));
+    expect(ignored.stage).toBe('trial_a');
+    expect(ignored.runA).toBeNull();
+
     for (let r = 0; r < 7; r++) {
-      session = recordTunerTrial(session, mockRun({ sensitivity: session.sensA }));
-      session = recordTunerTrial(session, mockRun({ sensitivity: session.sensB }));
+      session = recordTunerTrial(
+        session,
+        mockRun({ scenarioId: session.scenarioId, sensitivity: session.sensA }),
+      );
+      session = recordTunerTrial(
+        session,
+        mockRun({ scenarioId: session.scenarioId, sensitivity: session.sensB }),
+      );
       session = submitTunerChoice(session, 'B', () => 0.1);
     }
     expect(session.stage).toBe('done');
     expect(session.history).toHaveLength(7);
     expect(session.recommendedValue).toBeGreaterThan(0.45);
+  });
+
+  it('forces sniper rifle, scope, and disables freeplay across all sniper tuning rounds', () => {
+    let session = createTunerSession({
+      mode: 'sniper',
+      baseSens: 1.0,
+      totalRounds: 5,
+      rng: () => 0.1,
+    });
+    for (let r = 0; r < 5; r++) {
+      const ovA = getTunerTrialOverrides(session, 'A');
+      const ovB = getTunerTrialOverrides(session, 'B');
+      expect(ovA.forcedWeapon).toBe('operator');
+      expect(ovA.requireScope).toBe(true);
+      expect(ovA.disableFreeplay).toBe(true);
+      expect(ovA.sniperMult).not.toBe(ovB.sniperMult);
+
+      session = recordTunerTrial(session, mockRun({ scenarioId: session.scenarioId }));
+      session = recordTunerTrial(session, mockRun({ scenarioId: session.scenarioId }));
+      session = submitTunerChoice(session, 'A', () => 0.1);
+    }
+  });
+});
+
+describe('session state machine', () => {
+  it('does not advance comprehensive cursor on completion and replaces run on retry', () => {
+    let state = createComprehensiveSession();
+    expect(state.currentIndex).toBe(0);
+
+    const first = recordComprehensiveRun(state, mockRun({ scenarioId: 'four-target', score: 2000 }));
+    expect(first.allDone).toBe(false);
+    expect(first.next.currentIndex).toBe(0);
+    expect(first.next.pendingAdvance).toBe(true);
+    expect(first.next.runs).toHaveLength(1);
+
+    // Retry step 0 -> should replace run[0] without skipping bot-tracking
+    state = markComprehensiveRetry(first.next);
+    const retry = recordComprehensiveRun(state, mockRun({ scenarioId: 'four-target', score: 2950 }));
+    expect(retry.next.currentIndex).toBe(0);
+    expect(retry.next.runs).toHaveLength(1);
+    expect(retry.next.runs[0].score).toBe(2950);
+
+    // Advance explicitly to step 1 (bot-tracking)
+    const adv = advanceComprehensiveSession(retry.next);
+    expect(adv.next.currentIndex).toBe(1);
+    expect(adv.nextScenarioId).toBe('bot-tracking');
+    expect(adv.next.pendingAdvance).toBe(false);
+  });
+
+  it('tracks playlist cursor cleanly without skipping items', () => {
+    const pl = BUILTIN_PLAYLISTS.find((p) => p.id === 'pl-iso')!;
+    const runState = createPlaylistRun(pl, BUILTIN_SCENARIOS)!;
+    const step0 = recordPlaylistStepRun(
+      runState,
+      mockRun({ scenarioId: 'iso-duel-attack', score: 1500 }),
+    );
+    expect(step0.allDone).toBe(false);
+    expect(step0.next.currentIndex).toBe(0);
+    const adv = advancePlaylistSession(step0.next);
+    expect(adv.next.currentIndex).toBe(1);
+    expect(adv.nextStep?.scenarioId).toBe('iso-duel-defense');
+    const step1 = recordPlaylistStepRun(
+      adv.next,
+      mockRun({ scenarioId: 'iso-duel-defense', score: 1800 }),
+    );
+    expect(step1.allDone).toBe(true);
+    expect(step1.next.completed).toBe(true);
+  });
+});
+
+describe('flashMath top-down yaw & occlusion', () => {
+  it('prevents high-sky look-down cheat by evaluating horizontal XZ yaw', () => {
+    // Player facing -Z (yaw=0), orb high in the sky directly ahead (z=-10, y=12)
+    const res = evaluateFlashDetonation({
+      eyePos: { x: 0, y: 1.58, z: 0 },
+      camYawRad: 0,
+      orbPos: { x: 0, y: 12, z: -10 },
+      occluded: false,
+    });
+    expect(res.outcome).toBe('blind');
+    expect(res.yawDeg).toBeCloseTo(0, 2);
+  });
+
+  it('treats occluded flash behind solid wall as zero blind', () => {
+    const res = evaluateFlashDetonation({
+      eyePos: { x: 0, y: 1.58, z: 0 },
+      camYawRad: 0,
+      orbPos: { x: 0, y: 2, z: -10 },
+      occluded: true,
+    });
+    expect(res.outcome).toBe('occluded');
+    expect(res.blindRatio).toBe(0);
+  });
+
+  it('dodges when turned >= 95 deg horizontally and computes stereo pan', () => {
+    const dodged = evaluateFlashDetonation({
+      eyePos: { x: 0, y: 1.58, z: 0 },
+      camYawRad: (120 * Math.PI) / 180,
+      orbPos: { x: 0, y: 2, z: -10 },
+      occluded: false,
+    });
+    expect(dodged.outcome).toBe('dodged');
+    expect(computeStereoPan({ x: 0, y: 1.58, z: 0 }, 0, { x: 10, y: 2, z: -1 })).toBeGreaterThan(0.8);
+    expect(computeStereoPan({ x: 0, y: 1.58, z: 0 }, 0, { x: -10, y: 2, z: -1 })).toBeLessThan(-0.8);
+  });
+});
+
+describe('storage safety & compaction', () => {
+  it('never replaces nested objects with null during deepMerge and reports invalid backup path', () => {
+    const merged = deepMerge(DEFAULT_SETTINGS as unknown as Record<string, unknown>, {
+      game: null,
+      audio: { master: 'bad', spatialAudio: false },
+    }) as unknown as typeof DEFAULT_SETTINGS;
+    expect(merged.game.activeGame).toBe('valorant');
+    expect(merged.audio.master).toBe(DEFAULT_SETTINGS.audio.master);
+    expect(merged.audio.spatialAudio).toBe(false);
+
+    const bad = validateAndParseFullBackup(JSON.stringify({ version: 1, settings: { game: null } }));
+    expect(bad.bundle).toBeNull();
+    expect(bad.error).toContain('settings.game');
+  });
+
+  it('compacts old missOffsets and velocitySamples beyond full limit', () => {
+    const many = Array.from({ length: 50 }, (_, i) => mockRun({ id: `r-${i}` }));
+    const compacted = compactHistoryRuns(many, 40);
+    expect(compacted[0].missOffsets.length).toBeGreaterThan(0);
+    expect(compacted[39].missOffsets.length).toBeGreaterThan(0);
+    expect(compacted[40].samplesCompacted).toBe(true);
+    expect(compacted[40].missOffsets).toHaveLength(0);
+    expect(compacted[40].velocitySamples).toHaveLength(0);
+  });
+});
+
+describe('scenario share link codec', () => {
+  it('round-trips custom scenario via base64url hash link', () => {
+    const custom = createBlankCustomScenario({
+      name: '我的头线练习',
+      targetRadius: 0.21,
+      enableRecoilPattern: true,
+      recommendedBpm: 124,
+    });
+    const code = encodeScenarioShareCode(custom);
+    const url = buildScenarioShareUrl(custom, 'https://aim.banez.de/');
+    expect(url).toContain(`#scenario=${code}`);
+
+    const decoded = decodeScenarioShareCode(url);
+    expect(decoded).not.toBeNull();
+    expect(decoded!.name).toBe('我的头线练习');
+    expect(decoded!.targetRadius).toBeCloseTo(0.21, 3);
+    expect(decoded!.enableRecoilPattern).toBe(true);
+    expect(decoded!.recommendedBpm).toBe(124);
+    expect(decoded!.builtIn).toBe(false);
+    expect(decoded!.tags).toContain('自定义');
   });
 });
 
@@ -166,10 +370,29 @@ describe('analytics & data integrity', () => {
       overshootRate: 0.68,
       undershootRate: 0.15,
       pathEfficiency: 0.72,
+      pathSampleCount: 24,
       durationSec: 30,
     });
     expect(d.verdict).toBe('too_fast');
     expect(d.suggestedSens).toBeLessThan(0.45);
+  });
+
+  it('returns insufficient_data for idle 0% tracking runs instead of fake optimal', () => {
+    const d = diagnoseSensitivity({
+      currentSens: 0.32,
+      scoringMode: 'tracking',
+      shots: 0,
+      hits: 0,
+      accuracyPct: 0,
+      trackingPct: 0,
+      overshootRate: 0,
+      undershootRate: 0,
+      pathEfficiency: 0,
+      pathSampleCount: 0,
+      trackingSampleSec: 0,
+      durationSec: 30,
+    });
+    expect(d.verdict).toBe('insufficient_data');
   });
 
   it('summarizes comprehensive assessment and exports CSV', () => {
@@ -189,9 +412,10 @@ describe('analytics & data integrity', () => {
     expect(csv).toContain('four-target');
   });
 
-  it('every playlist item references a valid built-in scenario', () => {
+  it('has unique built-in scenario IDs (>= 28) and valid playlist references', () => {
     const ids = new Set(BUILTIN_SCENARIOS.map((s) => s.id));
-    expect(BUILTIN_SCENARIOS.length).toBe(24);
+    expect(BUILTIN_SCENARIOS.length).toBeGreaterThanOrEqual(28);
+    expect(ids.size).toBe(BUILTIN_SCENARIOS.length);
     for (const pl of BUILTIN_PLAYLISTS) {
       for (const item of pl.items) {
         expect(ids.has(item.scenarioId)).toBe(true);
