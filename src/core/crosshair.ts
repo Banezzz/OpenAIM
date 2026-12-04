@@ -193,6 +193,10 @@ export function parseValorantCrosshairCode(raw: string): { profile: CrosshairPro
         p.outer.independentV = true;
         i++;
         break;
+      case '1g':
+        p.outer.independentV = num === 1;
+        i++;
+        break;
       case '1t':
         p.outer.thickness = clamp(num, 1, 10);
         i++;
@@ -232,6 +236,9 @@ export function exportValorantCrosshairCode(p: CrosshairProfile): string {
     parts.push('z', String(p.centerDotThickness), 'a', p.centerDotOpacity.toFixed(2));
   }
   parts.push('f', p.fadeTopOnError ? '1' : '0');
+  if (p.overrideFiringOffset) {
+    parts.push('m', '1');
+  }
   parts.push('0b', p.inner.show ? '1' : '0');
   if (p.inner.show) {
     parts.push(
@@ -268,6 +275,9 @@ export function exportValorantCrosshairCode(p: CrosshairProfile): string {
       '1f',
       p.outer.firingError ? '1' : '0',
     );
+    if (p.outer.independentV) {
+      parts.push('1g', '1', '1v', String(p.outer.lengthV));
+    }
   }
   return parts.join(';');
 }
