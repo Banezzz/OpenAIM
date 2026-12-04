@@ -249,6 +249,112 @@ export function ScenarioIcon({
             <path d="M11.1 7.2L8.3 10l2.8 2.8M14.3 7.2L17.1 10l-2.8 2.8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
           </>
         );
+      case 'windows':
+        return (
+          <>
+            <rect x="1.6" y="4.8" width="16.8" height="10.4" rx="1.6" fill="currentColor" opacity="0.14" stroke="currentColor" strokeWidth="1.35" />
+            <rect x="3.1" y="7.4" width="2" height="5.2" rx="0.45" fill="currentColor" opacity="0.38" />
+            <rect x="6.05" y="7.4" width="2" height="5.2" rx="0.45" fill="currentColor" opacity="0.38" />
+            <rect x="9" y="7.4" width="2" height="5.2" rx="0.45" fill="currentColor" opacity="0.38" />
+            <rect x="11.95" y="7.4" width="2" height="5.2" rx="0.45" fill="none" stroke="currentColor" strokeWidth="1.05" />
+            <circle cx="12.95" cy="9.45" r="0.95" fill="currentColor" />
+            <rect x="14.9" y="7.4" width="2" height="5.2" rx="0.45" fill="currentColor" opacity="0.38" />
+          </>
+        );
+      case 'ring360':
+        return (
+          <>
+            <path d="M4.3 6.7A6.6 6.6 0 0 1 16.4 8.3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+            <path d="M14.1 7.5l2.4 1.1.7-2.5" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M15.7 13.3A6.6 6.6 0 0 1 3.6 11.7" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+            <path d="M5.9 12.5l-2.4-1.1-.7 2.5" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" />
+            <circle cx="10" cy="10" r="3.9" fill="none" stroke="currentColor" strokeWidth="1" opacity="0.28" />
+            <circle cx="10" cy="10" r="2.1" fill="currentColor" />
+          </>
+        );
+      case 'headglitch':
+        return (
+          <>
+            <line x1="2.2" y1="6.9" x2="5.6" y2="6.9" stroke="currentColor" strokeWidth="1.15" strokeDasharray="1.6 1.5" opacity="0.42" />
+            <line x1="14.4" y1="6.9" x2="17.8" y2="6.9" stroke="currentColor" strokeWidth="1.15" strokeDasharray="1.6 1.5" opacity="0.42" />
+            <circle cx="10" cy="7.1" r="2.55" fill="currentColor" />
+            <rect x="2.2" y="10.4" width="15.6" height="6.2" rx="1.2" fill="currentColor" opacity="0.24" stroke="currentColor" strokeWidth="1.3" />
+            <line x1="2" y1="10.4" x2="18" y2="10.4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+          </>
+        );
+      case 'drop':
+        return (
+          <>
+            <circle cx="10" cy="3.2" r="1.15" fill="currentColor" opacity="0.32" />
+            <path d="M10 5.3v5.9M7.1 8.6L10 11.5l2.9-2.9" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round" />
+            <circle cx="10" cy="15.1" r="2.4" fill="currentColor" />
+            <line x1="4.8" y1="18.1" x2="15.2" y2="18.1" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" opacity="0.35" />
+          </>
+        );
+      case 'slope':
+        return (
+          <>
+            <polygon points="2.2,16.8 17.8,10.2 17.8,16.8" fill="currentColor" opacity="0.22" />
+            <line x1="2.2" y1="16.4" x2="17.8" y2="9.8" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" />
+            <line x1="5" y1="11.6" x2="15" y2="7.2" stroke="currentColor" strokeWidth="1" strokeDasharray="1.6 1.5" opacity="0.38" />
+            <circle cx="5" cy="11.6" r="1.65" fill="currentColor" opacity="0.65" />
+            <circle cx="10" cy="9.4" r="1.8" fill="currentColor" opacity="0.85" />
+            <circle cx="15" cy="7.2" r="1.95" fill="currentColor" />
+          </>
+        );
+      case 'decision':
+        return (
+          <>
+            <line x1="10" y1="3.2" x2="10" y2="16.8" stroke="currentColor" strokeWidth="1.2" strokeDasharray="1.8 1.6" opacity="0.52" />
+            <circle cx="5.4" cy="10" r="3.1" fill="#FF4655" />
+            <circle cx="14.6" cy="10" r="3.1" fill="#00D4C0" />
+          </>
+        );
+      case 'multishot':
+        return (
+          <>
+            <circle cx="10" cy="10" r="6.8" fill="none" stroke="currentColor" strokeWidth="1.15" strokeDasharray="2.3 1.9" opacity="0.38" />
+            <circle cx="10" cy="10" r="4.3" fill="none" stroke="currentColor" strokeWidth="1.25" opacity="0.64" />
+            <circle cx="10" cy="10" r="2.15" fill="currentColor" />
+            <circle cx="4.5" cy="5.3" r="1.3" fill="currentColor" opacity="0.72" />
+            <circle cx="15.7" cy="14.2" r="1.55" fill="currentColor" opacity="0.88" />
+            <circle cx="15.3" cy="5.1" r="1.05" fill="currentColor" opacity="0.5" />
+          </>
+        );
+      case 'popcorn':
+        return (
+          <>
+            <line x1="2.4" y1="16.4" x2="17.6" y2="16.4" stroke="currentColor" strokeWidth="1.15" strokeLinecap="round" opacity="0.35" />
+            <path d="M3.2 15.8Q10 1.4 16.8 15.8" fill="none" stroke="currentColor" strokeWidth="1.4" strokeDasharray="2 1.7" opacity="0.6" />
+            <circle cx="10" cy="6.6" r="2.5" fill="currentColor" />
+            <circle cx="14.7" cy="11.9" r="1.4" fill="currentColor" opacity="0.65" />
+          </>
+        );
+      case 'detection':
+        return (
+          <>
+            <path d="M10 1.9v1.3M10 16.8v1.3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" opacity="0.62" />
+            <path
+              d="M2.2 10C4.6 5.9 7.3 4.5 10 4.5s5.4 1.4 7.8 5.5c-2.4 4.1-5.1 5.5-7.8 5.5S4.6 14.1 2.2 10Z"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.45"
+              strokeLinejoin="round"
+            />
+            <circle cx="10" cy="10" r="3" fill="none" stroke="currentColor" strokeWidth="1.1" opacity="0.48" />
+            <circle cx="10" cy="10" r="1.65" fill="currentColor" />
+          </>
+        );
+      case 'linetrace':
+        return (
+          <>
+            <circle cx="4.6" cy="14.8" r="2" fill="none" stroke="currentColor" strokeWidth="1.5" opacity="0.68" />
+            <line x1="6.1" y1="13.4" x2="13.3" y2="6.9" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" />
+            <circle cx="9.7" cy="10.1" r="0.9" fill="currentColor" opacity="0.55" />
+            <circle cx="15.3" cy="5.1" r="3.6" fill="none" stroke="currentColor" strokeWidth="0.9" opacity="0.28" />
+            <circle cx="15.3" cy="5.1" r="2.35" fill="currentColor" />
+          </>
+        );
       default:
         return (
           <>

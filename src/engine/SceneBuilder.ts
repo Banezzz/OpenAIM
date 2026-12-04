@@ -1,9 +1,22 @@
 import * as THREE from 'three';
 import type { ArenaLayout, SceneSettings } from '../core/types';
 
+export const FIVE_WINDOW_XS = [-6.4, -3.2, 0, 3.2, 6.4] as const;
+export const HEAD_GLITCH_WALL_Y = 1.40;
+
+/**
+ * Computes exact surface elevation Y (meters) on the slope_ramp deck for world X.
+ * Spans x = -7.5m (y = 0.0m) linearly up to x = +7.5m (y = 2.6m), clamped flat beyond.
+ */
+export function getSlopeRampHeightAt(x: number): number {
+  const t = Math.max(0, Math.min(1, (x + 7.5) / 15));
+  return t * 2.6;
+}
+
 /**
  * Builds and updates the 3D tactical shooting range arena inside a single THREE.Group.
- * Supports four layouts: range, peek_corner, iso_duel, and preaim_corridor.
+ * Supports seven layouts: range, peek_corner, iso_duel, preaim_corridor,
+ * five_windows, head_glitch, and slope_ramp.
  */
 export class SceneBuilder {
   public readonly group = new THREE.Group();
@@ -88,6 +101,15 @@ export class SceneBuilder {
         break;
       case 'preaim_corridor':
         this.buildPreaimCorridorArena(sceneSettings);
+        break;
+      case 'five_windows':
+        this.buildFiveWindowsArena(sceneSettings);
+        break;
+      case 'head_glitch':
+        this.buildHeadGlitchArena(sceneSettings);
+        break;
+      case 'slope_ramp':
+        this.buildSlopeRampArena(sceneSettings);
         break;
     }
 
@@ -891,6 +913,424 @@ export class SceneBuilder {
     addCrate(-3.8, -11.8, 2.1, 2.35, 1.5);
     addCrate(3.6, -15.8, 2.1, 2.35, 1.5);
   }
+
+  private buildFiveWindowsArena(sceneSettings: SceneSettings): void {
+    this.buildRangeArena(sceneSettings, false);
+    const coverMat = this.coverMat;
+    const pillarMat = this.pillarMat;
+    if (!coverMat || !pillarMat) return;
+
+    const wallZ = -18.2;
+    const wallDepth = 0.5;
+    const wallLeft = -24;
+    const wallRight = 24;
+    const totalW = wallRight - wallLeft;
+    const wallTopY = 4.65;
+    const sillY = 0.85;
+    const lintelY = 2.22;
+    const winW = 1.65;
+    const halfWin = winW * 0.5;
+    const winH = lintelY - sillY;
+    const winMidY = sillY + winH * 0.5;
+
+    // Solid full-width bottom sill wall (y = 0 .. 0.85m)
+    this.addBox(totalW, sillY, wallDepth, coverMat, 0, sillY * 0.5, wallZ, {
+      raycastEnv: true,
+      coverBox: true,
+    });
+
+    // Solid full-width upper lintel wall (y = 2.22 .. 4.65m)
+    const upperH = wallTopY - lintelY;
+    this.addBox(totalW, upperH, wallDepth, coverMat, 0, lintelY + upperH * 0.5, wallZ, {
+      raycastEnv: true,
+      coverBox: true,
+    });
+
+    // Top fortified parapet overhang cap & base skirting
+    this.addBox(totalW, 0.16, wallDepth + 0.16, pillarMat, 0, wallTopY + 0.08, wallZ, {
+      raycastEnv: true,
+    });
+    this.addBox(totalW, 0.14, wallDepth + 0.12, pillarMat, 0, 0.07, wallZ);
+
+    // 6 solid vertical pillars spanning between the 5 framed window openings
+    const pillarRanges: Array<[number, number]> = [
+      [wallLeft, FIVE_WINDOW_XS[0] - halfWin],
+      [FIVE_WINDOW_XS[0] + halfWin, FIVE_WINDOW_XS[1] - halfWin],
+      [FIVE_WINDOW_XS[1] + halfWin, FIVE_WINDOW_XS[2] - halfWin],
+      [FIVE_WINDOW_XS[2] + halfWin, FIVE_WINDOW_XS[3] - halfWin],
+      [FIVE_WINDOW_XS[3] + halfWin, FIVE_WINDOW_XS[4] - halfWin],
+      [FIVE_WINDOW_XS[4] + halfWin, wallRight],
+    ];
+    for (const [x0, x1] of pillarRanges) {
+      const pw = x1 - x0;
+      const px = (x0 + x1) * 0.5;
+      this.addBox(pw, winH, wallDepth, coverMat, px, winMidY, wallZ, {
+        raycastEnv: true,
+        coverBox: true,
+      });
+    }
+
+    // Subtle outer architectural buttress columns framing the 5-window bay
+    for (const bx of [-10.4, -8.4, 8.4, 10.4]) {
+      this.addBox(0.38, wallTopY, wallDepth + 0.22, pillarMat, bx, wallTopY * 0.5, wallZ, {
+        raycastEnv: true,
+      });
+    }
+
+    // Horizontal tactical accent band below the window sills
+    const frameMetalMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#DCE4EC',
+        roughness: 0.42,
+        metalness: 0.28,
+      }),
+    );
+    const tealGlowMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#00E5D0',
+        transparent: true,
+        opacity: 0.78,
+      }),
+    );
+    const coralGlowMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#FF4655',
+        transparent: true,
+        opacity: 0.84,
+      }),
+    );
+    const floorTapeMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#00E5D0',
+        transparent: true,
+        opacity: 0.24,
+        depthWrite: false,
+      }),
+    );
+
+    const frameT = 0.07;
+    const frameDepth = wallDepth + 0.08;
+    const glowDepth = wallDepth + 0.1;
+
+    FIVE_WINDOW_XS.forEach((wx, idx) => {
+      // Alternate subtle accent highlights (center & outer teal, alternating crisp coral accents)
+      const trimGlow = idx % 2 === 0 ? tealGlowMat : coralGlowMat;
+      const numLabel = String(idx + 1).padStart(2, '0');
+
+      // Frame trims sit strictly OUTSIDE the clear 1.65m x 1.37m opening
+      // Bottom sill ledge
+      this.addBox(winW + frameT * 2, frameT, frameDepth + 0.06, frameMetalMat, wx, sillY - frameT * 0.5, wallZ);
+      // Top lintel frame bar
+      this.addBox(winW + frameT * 2, frameT, frameDepth, frameMetalMat, wx, lintelY + frameT * 0.5, wallZ);
+      // Left & right jambs
+      this.addBox(frameT, winH, frameDepth, frameMetalMat, wx - halfWin - frameT * 0.5, winMidY, wallZ);
+      this.addBox(frameT, winH, frameDepth, frameMetalMat, wx + halfWin + frameT * 0.5, winMidY, wallZ);
+
+      // Subtle glowing trim strips recessed along the outer perimeter of each frame
+      this.addBox(winW + 0.04, 0.024, glowDepth, trimGlow, wx, sillY - 0.014, wallZ);
+      this.addBox(winW + 0.04, 0.024, glowDepth, trimGlow, wx, lintelY + 0.014, wallZ);
+      this.addBox(0.022, winH, glowDepth, trimGlow, wx - halfWin - 0.013, winMidY, wallZ);
+      this.addBox(0.022, winH, glowDepth, trimGlow, wx + halfWin + 0.013, winMidY, wallZ);
+
+      // Eye-level headshot horizon reference ticks (y = 1.58m) on each jamb
+      this.addBox(0.11, 0.032, glowDepth + 0.02, coralGlowMat, wx - halfWin - 0.08, 1.58, wallZ);
+      this.addBox(0.11, 0.032, glowDepth + 0.02, coralGlowMat, wx + halfWin + 0.08, 1.58, wallZ);
+
+      // Crisp CanvasTexture numbered header placard ("01" - "05") mounted above each window
+      const plateTex = createWindowNumberTexture(numLabel, idx % 2 === 0 ? '#00E5D0' : '#FF4655');
+      if (plateTex) {
+        this.trackTex(plateTex);
+        const plateMat = this.trackMat(
+          new THREE.MeshBasicMaterial({
+            map: plateTex,
+            transparent: false,
+          }),
+        );
+        const plateMesh = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(0.92, 0.36)), plateMat);
+        plateMesh.position.set(wx, lintelY + 0.36, wallZ + wallDepth * 0.5 + 0.022);
+        this.arenaGroup.add(plateMesh);
+        // Thin backing bezel behind the placard
+        this.addBox(0.98, 0.42, 0.035, pillarMat, wx, lintelY + 0.36, wallZ + wallDepth * 0.5 + 0.002);
+      }
+
+      // Subtle floor alignment tick leading toward each window
+      const guide = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(0.12, 2.2)), floorTapeMat);
+      guide.rotation.x = -Math.PI / 2;
+      guide.position.set(wx, 0.014, wallZ + 1.55);
+      this.arenaGroup.add(guide);
+    });
+  }
+
+  private buildHeadGlitchArena(sceneSettings: SceneSettings): void {
+    this.buildRangeArena(sceneSettings, false);
+    const coverMat = this.coverMat;
+    const pillarMat = this.pillarMat;
+    if (!coverMat || !pillarMat) return;
+
+    const wallZ = -15.6;
+    const wallW = 17.0; // x = -8.5 .. +8.5
+    const wallH = HEAD_GLITCH_WALL_Y; // 1.40m exact top lip
+    const wallD = 0.55;
+    const railH = 0.085;
+    const baseH = wallH - railH;
+
+    // Register exact solid Box3 [x: -8.5..8.5, y: 0..1.40, z: -15.875..-15.325]
+    this.staticCoverBoxes.push(
+      new THREE.Box3(
+        new THREE.Vector3(-wallW * 0.5, 0, wallZ - wallD * 0.5),
+        new THREE.Vector3(wallW * 0.5, wallH, wallZ + wallD * 0.5),
+      ),
+    );
+
+    // Main concrete bunker body (strictly below top rail so visual height equals 1.40m exactly)
+    this.addBox(wallW, baseH, wallD, coverMat, 0, baseH * 0.5, wallZ, {
+      raycastEnv: true,
+    });
+
+    // Armored plinth footing at floor contact
+    this.addBox(wallW + 0.16, 0.12, wallD + 0.14, pillarMat, 0, 0.06, wallZ, {
+      raycastEnv: true,
+    });
+
+    // Sleek beveled steel top rail flush at y = 1.40m (does NOT protrude above HEAD_GLITCH_WALL_Y)
+    const railMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#2B3540',
+        roughness: 0.34,
+        metalness: 0.52,
+      }),
+    );
+    const chamferMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#A9B8C8',
+        roughness: 0.3,
+        metalness: 0.44,
+      }),
+    );
+    this.addBox(wallW + 0.06, railH * 0.65, wallD + 0.06, railMat, 0, baseH + railH * 0.325, wallZ, {
+      raycastEnv: true,
+    });
+    // Slightly narrower top beveled cap ending flush at y = wallH (1.40m)
+    this.addBox(wallW + 0.02, railH * 0.35, wallD - 0.02, chamferMat, 0, wallH - railH * 0.175, wallZ, {
+      raycastEnv: true,
+    });
+
+    // Vertical reinforced steel bunker ribs & side end-caps (all capped below 1.38m)
+    const ribXs = [-8.45, -5.6, -2.8, 0, 2.8, 5.6, 8.45];
+    for (const rx of ribXs) {
+      const isEnd = Math.abs(rx) > 8;
+      this.addBox(
+        isEnd ? 0.22 : 0.14,
+        baseH,
+        wallD + (isEnd ? 0.12 : 0.06),
+        pillarMat,
+        rx,
+        baseH * 0.5,
+        wallZ,
+        { raycastEnv: true },
+      );
+    }
+
+    // Crisp teal/coral height-reference tape along the front lip facing the player
+    const tealTapeMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#00E5D0',
+        transparent: true,
+        opacity: 0.85,
+      }),
+    );
+    const coralTapeMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#FF4655',
+        transparent: true,
+        opacity: 0.9,
+      }),
+    );
+    const frontZ = wallZ + wallD * 0.5 + 0.036;
+    this.addBox(wallW, 0.028, 0.012, tealTapeMat, 0, wallH - 0.048, frontZ);
+
+    // Alternating coral reference ticks every 2m along the bunker lip for micro-adjustment cues
+    for (let tx = -8; tx <= 8; tx += 2) {
+      const tickW = tx === 0 ? 0.55 : 0.26;
+      this.addBox(tickW, 0.036, 0.016, coralTapeMat, tx, wallH - 0.048, frontZ + 0.004);
+    }
+
+    // Subtle floor target-lane indicator tape behind the bunker at z = -17.0
+    const laneTapeMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#FF4655',
+        transparent: true,
+        opacity: 0.28,
+        depthWrite: false,
+      }),
+    );
+    const rearTape = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(wallW, 0.1)), laneTapeMat);
+    rearTape.rotation.x = -Math.PI / 2;
+    rearTape.position.set(0, 0.014, -17.0);
+    this.arenaGroup.add(rearTape);
+  }
+
+  private buildSlopeRampArena(sceneSettings: SceneSettings): void {
+    this.buildRangeArena(sceneSettings, false);
+    const coverMat = this.coverMat;
+    const pillarMat = this.pillarMat;
+    if (!coverMat || !pillarMat) return;
+
+    const xMin = -8.2;
+    const xSlopeStart = -7.5;
+    const xSlopeEnd = 7.5;
+    const xMax = 8.2;
+    const zBack = -19.5;
+    const zFront = -13.5;
+    const rampDepth = zFront - zBack; // 6.0m
+    const rampCenterZ = (zBack + zFront) * 0.5; // -16.5m
+    const riseY = 2.6;
+    const runX = xSlopeEnd - xSlopeStart; // 15.0m
+    const slopeAngle = Math.atan2(riseY, runX);
+    const slopeLen = Math.hypot(runX, riseY);
+
+    // Solid extruded wedge block matching getSlopeRampHeightAt(x) exactly across x = -8.2..+8.2
+    const wedgeShape = new THREE.Shape();
+    wedgeShape.moveTo(xMin, 0);
+    wedgeShape.lineTo(xSlopeStart, 0);
+    wedgeShape.lineTo(xSlopeEnd, riseY);
+    wedgeShape.lineTo(xMax, riseY);
+    wedgeShape.lineTo(xMax, 0);
+    wedgeShape.closePath();
+
+    const wedgeGeo = this.trackGeo(
+      new THREE.ExtrudeGeometry(wedgeShape, {
+        depth: rampDepth,
+        bevelEnabled: false,
+      }),
+    );
+    wedgeGeo.translate(0, 0, zBack);
+    const wedgeMesh = new THREE.Mesh(wedgeGeo, coverMat);
+    this.arenaGroup.add(wedgeMesh);
+    this.envMeshes.push(wedgeMesh);
+
+    // Textured angled deck mesh with crisp anti-slip crosslines for vertical depth readability
+    const deckTex = createSlopeDeckTexture(512, 256);
+    if (deckTex) {
+      this.trackTex(deckTex);
+      deckTex.wrapS = THREE.RepeatWrapping;
+      deckTex.wrapT = THREE.RepeatWrapping;
+      deckTex.repeat.set(7.5, 3);
+    }
+    const deckMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: deckTex ? '#FFFFFF' : '#3A4652',
+        ...(deckTex ? { map: deckTex } : {}),
+        roughness: 0.78,
+        metalness: 0.14,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+      }),
+    );
+    const deckMesh = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(slopeLen, rampDepth - 0.16)), deckMat);
+    // Align plane normal (+Z) upward (+Y), then pitch around Z to follow the +X upward slope
+    deckMesh.rotation.order = 'ZYX';
+    deckMesh.rotation.x = -Math.PI / 2;
+    deckMesh.rotation.z = slopeAngle;
+    deckMesh.position.set(
+      (xSlopeStart + xSlopeEnd) * 0.5 - Math.sin(slopeAngle) * 0.006,
+      riseY * 0.5 + Math.cos(slopeAngle) * 0.006,
+      rampCenterZ,
+    );
+    this.arenaGroup.add(deckMesh);
+    this.envMeshes.push(deckMesh);
+
+    // Flat top landing deck cap (x = +7.5..+8.2, y = 2.6m) & entry apron plate (x = -8.2..-7.5, y = 0m)
+    const landingW = xMax - xSlopeEnd;
+    const landingMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#2F3A46',
+        roughness: 0.62,
+        metalness: 0.25,
+      }),
+    );
+    const topCap = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(landingW, rampDepth)), landingMat);
+    topCap.rotation.x = -Math.PI / 2;
+    topCap.position.set((xSlopeEnd + xMax) * 0.5, riseY + 0.006, rampCenterZ);
+    this.arenaGroup.add(topCap);
+
+    const entryApron = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(xSlopeStart - xMin, rampDepth)), landingMat);
+    entryApron.rotation.x = -Math.PI / 2;
+    entryApron.position.set((xMin + xSlopeStart) * 0.5, 0.012, rampCenterZ);
+    this.arenaGroup.add(entryApron);
+
+    // Stepped structural support buttresses along the player-facing front wall (z = -13.5)
+    const stepXs = [-5.0, -2.5, 0, 2.5, 5.0, 7.5, 8.08];
+    for (const sx of stepXs) {
+      const sh = getSlopeRampHeightAt(sx - 0.12);
+      if (sh <= 0.08) continue;
+      this.addBox(0.24, sh, 0.18, pillarMat, sx, sh * 0.5, zFront + 0.06, {
+        raycastEnv: true,
+      });
+    }
+
+    // Subtle stepped concrete footing tiers beneath the slope front for clear elevation readout
+    const tierHeights = [0.52, 1.04, 1.56, 2.08];
+    const stepLineMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#94A3B8',
+        transparent: true,
+        opacity: 0.42,
+      }),
+    );
+    for (const ty of tierHeights) {
+      const startX = xSlopeStart + (ty / riseY) * runX;
+      const spanW = xMax - startX;
+      if (spanW <= 0.2) continue;
+      this.addBox(spanW, 0.032, 0.025, stepLineMat, startX + spanW * 0.5, ty, zFront + 0.018);
+    }
+
+    // Subtle glowing edge rails following both front (z = -13.5) and back (z = -19.5) ramp edges
+    const frontRailMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#00E5D0',
+        transparent: true,
+        opacity: 0.86,
+      }),
+    );
+    const backRailMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#38BDF8',
+        transparent: true,
+        opacity: 0.55,
+      }),
+    );
+    const apexMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#FF4655',
+        transparent: true,
+        opacity: 0.85,
+      }),
+    );
+
+    const railGeo = this.trackGeo(new THREE.BoxGeometry(slopeLen, 0.055, 0.08));
+    const frontRail = new THREE.Mesh(railGeo, frontRailMat);
+    frontRail.rotation.z = slopeAngle;
+    frontRail.position.set(0, riseY * 0.5 + 0.015, zFront + 0.01);
+    this.arenaGroup.add(frontRail);
+
+    const backRail = new THREE.Mesh(railGeo, backRailMat);
+    backRail.rotation.z = slopeAngle;
+    backRail.position.set(0, riseY * 0.5 + 0.015, zBack - 0.01);
+    this.arenaGroup.add(backRail);
+
+    // Steel side curb trim under the glowing rails
+    const curbGeo = this.trackGeo(new THREE.BoxGeometry(slopeLen, 0.12, 0.07));
+    const frontCurb = new THREE.Mesh(curbGeo, pillarMat);
+    frontCurb.rotation.z = slopeAngle;
+    frontCurb.position.set(0, riseY * 0.5 - 0.065, zFront + 0.02);
+    this.arenaGroup.add(frontCurb);
+
+    // High-ground apex strip at top landing edge (x = +7.5..+8.2) & start strip at x = -7.5
+    this.addBox(landingW, 0.055, 0.09, apexMat, (xSlopeEnd + xMax) * 0.5, riseY + 0.015, zFront + 0.01);
+    this.addBox(0.08, 0.03, rampDepth, apexMat, xSlopeEnd, riseY + 0.01, rampCenterZ);
+    this.addBox(0.08, 0.02, rampDepth, frontRailMat, xSlopeStart, 0.015, rampCenterZ);
+  }
 }
 
 const tmpSrgb = { r: 0, g: 0, b: 0 };
@@ -1050,6 +1490,92 @@ function createIsoHexShieldTexture(size: number): THREE.CanvasTexture | null {
   ctx.strokeStyle = 'rgba(243, 232, 255, 0.95)';
   ctx.lineWidth = 10;
   ctx.strokeRect(5, 5, size - 10, size - 10);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createWindowNumberTexture(label: string, accentHex: string): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const w = 256;
+  const h = 100;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#0F1720';
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle metallic bevel panel
+  ctx.fillStyle = '#182330';
+  ctx.fillRect(6, 6, w - 12, h - 12);
+
+  // Outer border & bright accent side stripes
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, w - 8, h - 8);
+
+  ctx.fillStyle = accentHex;
+  ctx.fillRect(6, 6, 12, h - 12);
+  ctx.fillRect(w - 18, 6, 12, h - 12);
+
+  // Crisp bold stencil-like monospace index ("01".."05")
+  ctx.font = '800 58px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#F1F5F9';
+  ctx.fillText(label, w * 0.5, h * 0.54);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createSlopeDeckTexture(width: number, height: number): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  // Slate-industrial anti-slip rubberized deck base
+  ctx.fillStyle = '#2B3642';
+  ctx.fillRect(0, 0, width, height);
+
+  // Fine anti-slip cross-tread ribs along X (perpendicular to walk direction)
+  const ribSpacing = 32;
+  for (let x = 0; x < width; x += ribSpacing) {
+    ctx.fillStyle = 'rgba(12, 18, 25, 0.42)';
+    ctx.fillRect(x, 0, 6, height);
+    ctx.fillStyle = 'rgba(203, 213, 225, 0.18)';
+    ctx.fillRect(x + 6, 0, 3, height);
+  }
+
+  // Prominent primary meter-marker crossline
+  ctx.fillStyle = 'rgba(0, 229, 208, 0.32)';
+  ctx.fillRect(0, 0, 10, height);
+
+  // Subtle longitudinal center guide & grip chevron hints pointing uphill (+X)
+  ctx.fillStyle = 'rgba(226, 232, 240, 0.1)';
+  ctx.fillRect(0, height * 0.5 - 3, width, 6);
+
+  ctx.strokeStyle = 'rgba(226, 232, 240, 0.12)';
+  ctx.lineWidth = 4;
+  for (let x = 64; x < width; x += 128) {
+    ctx.beginPath();
+    ctx.moveTo(x - 16, height * 0.5 - 24);
+    ctx.lineTo(x + 8, height * 0.5);
+    ctx.lineTo(x - 16, height * 0.5 + 24);
+    ctx.stroke();
+  }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;

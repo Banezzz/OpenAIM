@@ -132,3 +132,17 @@ export function computeComplementaryHex(hex: string): string {
   const b = 255 - parseInt(clean.slice(4, 6), 16);
   return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`.toUpperCase();
 }
+
+/**
+ * Computes angular diameter in degrees of a sphere target at average distance.
+ */
+export function calcSphereAngularDiameterDeg(
+  radiusMeters: number,
+  distanceMin: number,
+  distanceMax: number,
+  sizeMultiplier = 1,
+): number {
+  const avgDist = Math.max(1, (distanceMin + distanceMax) / 2);
+  const effR = Math.max(0.02, radiusMeters * sizeMultiplier);
+  return 2 * Math.atan(effR / avgDist) * RAD_TO_DEG;
+}

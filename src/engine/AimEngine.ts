@@ -1,7 +1,13 @@
 import * as THREE from 'three';
 import { diagnoseSensitivity } from '../core/analytics';
 import { ASPECT_RATIO_VALUES, WEAPON_SPECS } from '../core/defaults';
-import { computeStereoPan, evaluateFlashDetonation } from '../core/flashMath';
+import {
+  computeStereoPan,
+  evaluateFlashDetonation,
+  FLASH_AGENT_SPECS,
+  getEnabledFlashAgents,
+  type FlashAgentSpec,
+} from '../core/flashMath';
 import {
   calcCmPer360,
   calcEdpi,
@@ -13,18 +19,26 @@ import {
 } from '../core/sensitivity';
 import type {
   AppSettings,
+  CustomAudioMap,
   EngineRunOverrides,
+  FlashAgentType,
   LiveHudSnapshot,
   PointerLockStatus,
   QuickTweak,
   RunTelemetry,
   ScenarioConfig,
+  SpawnStyle,
   WeaponId,
   WeaponSpec,
 } from '../core/types';
 import { AudioSynth } from './AudioSynth';
 import { EffectsManager } from './EffectsManager';
-import { SceneBuilder } from './SceneBuilder';
+import {
+  FIVE_WINDOW_XS,
+  getSlopeRampHeightAt,
+  HEAD_GLITCH_WALL_Y,
+  SceneBuilder,
+} from './SceneBuilder';
 import { createTarget, type TargetHandle, type TargetUserData } from './TargetFactory';
 import { TrajectoryTracker, wrapDeg } from './TrajectoryTracker';
 import { WeaponViewmodel, type WeaponSlot } from './WeaponViewmodel';
@@ -47,11 +61,14 @@ interface ActiveTarget {
   baseRadius: number;
   initialGroupScale: number;
   targetGroupScale: number;
+  smoothQuickScale: number;
+  dynamicScaleFactor: number;
   spawnSizeMult: number;
   hitFlash: number;
   spawnedAtMs: number;
   visibleAtMs: number | null;
   firstHitAtMs: number | null;
+  initialLifetimeSec: number;
   lifetimeRemainingSec: number; // <= 0 means infinite if hasLifetime is false
   hasLifetime: boolean;
 
@@ -70,6 +87,17 @@ interface ActiveTarget {
   orbitFreqY: number;
   orbitFreqZ: number;
   orbitCenterZ: number;
+  isStaticAnchor: boolean;
+
+  // Extended v3 spawn layout & mode state
+  gridCell: number; // 0..15 for grid_4x4, else -1
+  windowIndex: number; // 0..4 for five_windows, else -1
+  isRing360: boolean;
+  ringAngle: number;
+  ringRadius: number;
+  decisionRole: 'none' | 'cue' | 'match' | 'decoy';
+  colorOverrideHex: string | null;
+  popWarningActive: boolean;
 
   // Peek / Iso peek state
   peekStage: PeekStage;
@@ -100,15 +128,23 @@ interface PendingSpawn {
 }
 
 interface ActiveFlashOrb {
+  agent: FlashAgentType;
+  spawnKind: FlashAgentSpec['spawnKind'];
+  side: -1 | 1;
   group: THREE.Group;
   coreMat: THREE.MeshBasicMaterial;
   haloMesh: THREE.Mesh;
   haloMat: THREE.MeshBasicMaterial;
   startPos: THREE.Vector3;
+  midPos: THREE.Vector3;
   endPos: THREE.Vector3;
   arcHeight: number;
   elapsed: number;
   fuseSec: number;
+  bouncePlayed: boolean;
+  warningLabel: string;
+  warningColorHex: string;
+  blindTintHex: string;
 }
 
 interface CoverHitResult {
@@ -140,6 +176,12 @@ const PLAYER_RADIUS = 0.42;
 const PREAIM_BADGE_DURATION_SEC = 1.6;
 const TRACKING_AUDIO_INTERVAL_SEC = 0.14;
 const POINTER_RAW_SUPPRESS_MS = 120;
+const QUICK_MULT_MIN = 0.4;
+const QUICK_MULT_MAX = 2.2;
+const SPHERE_RADIUS_MIN = 0.05;
+const DECISION_COLOR_RED = '#FF4655' as const;
+const DECISION_COLOR_TEAL = '#00D4C0' as const;
+const UP_AXIS = new THREE.Vector3(0, 1, 0);
 
 // Controllable 2–4 shot tactical burst recoil pattern (degrees per shot at Vandal baseline kick 0.32)
 const BURST_PITCH_STEPS_DEG = [0.42, 0.72, 0.92, 0.78, 0.52, 0.36] as const;
@@ -285,6 +327,16 @@ export class AimEngine {
   private targetSeq = 0;
   private nextIsCenter = true;
   private lastPreaimLane: 'left' | 'right' | 'mid' = 'mid';
+  private lastKilledGridCell = -1;
+  private lastWindowIndex = -1;
+
+  // Decisionshot & Linetrace mode state
+  private decisionPhase: 'cue' | 'choice' = 'cue';
+  private decisionCueColor: '#FF4655' | '#00D4C0' = DECISION_COLOR_RED;
+  private readonly lineTraceGeo: THREE.CylinderGeometry;
+  private readonly lineTraceMat: THREE.MeshBasicMaterial;
+  private readonly lineTraceMesh: THREE.Mesh;
+  private readonly lineTraceAnchor = new THREE.Vector3(0, 2.0, -18);
 
   // Run scoring & telemetry counters
   private score = 0;
@@ -310,11 +362,17 @@ export class AimEngine {
   private nextFlashTimerSec = 5;
   private blindAlpha = 0;
   private blindHoldSec = 0;
+  private lastBlindTintHex = '#FFFFFF';
   private flashWarningDir: 'left' | 'right' | 'center' | null = null;
+  private flashWarningLabel: string | null = null;
+  private flashWarningColorHex: string | null = null;
   private flashFeedbackText: string | null = null;
   private flashFeedbackTimerSec = 0;
   private flashesDodged = 0;
   private flashesTotal = 0;
+  private lastFlashSide: -1 | 1 = 1;
+  private chaosForcedSide: -1 | 1 | null = null;
+  private lastFlashWasChaosDouble = false;
 
   // Reusable scratch math objects (zero allocations in hot per-frame paths)
   private readonly tmpEye = new THREE.Vector3();
@@ -340,6 +398,8 @@ export class AimEngine {
   private readonly tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly tmpAngles: YawPitchDeg = { yawDeg: 0, pitchDeg: 0 };
   private readonly tmpClosestAngles: YawPitchDeg = { yawDeg: 0, pitchDeg: 0 };
+  private readonly tmpLineDir = new THREE.Vector3();
+  private readonly tmpLineMid = new THREE.Vector3();
   private readonly tmpHitMeshes: THREE.Object3D[] = [];
 
   // Bound event listeners for clean teardown
@@ -366,7 +426,7 @@ export class AimEngine {
     this.container = container;
     this.settings = structuredClone(settings);
     this.scenario = structuredClone(scenario);
-    this.quickTweak = { ...quickTweak };
+    this.quickTweak = normalizeQuickTweak(quickTweak);
     this.callbacks = callbacks;
 
     this.tmpCoverHit = { dist: 0, point: this.tmpCoverBestPt, normal: this.tmpCoverNormal };
@@ -393,6 +453,21 @@ export class AimEngine {
 
     this.flashOrbGeo = new THREE.SphereGeometry(0.18, 16, 12);
     this.flashHaloGeo = new THREE.SphereGeometry(0.42, 16, 12);
+
+    // Reusable glowing teal laser guide cylinder for Linetrace (crisp width across Metal/ANGLE WebGL)
+    this.lineTraceGeo = new THREE.CylinderGeometry(0.022, 0.022, 1, 6, 1, true);
+    this.lineTraceMat = new THREE.MeshBasicMaterial({
+      color: '#2DD4BF',
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.lineTraceMesh = new THREE.Mesh(this.lineTraceGeo, this.lineTraceMat);
+    this.lineTraceMesh.name = 'linetrace-guide';
+    this.lineTraceMesh.visible = false;
+    this.lineTraceMesh.renderOrder = 3;
+    this.scene.add(this.lineTraceMesh);
 
     // Prepare container styling for clean pillarbox/letterbox presentation
     if (getComputedStyle(this.container).position === 'static') {
@@ -468,6 +543,10 @@ export class AimEngine {
 
     // Build initial arena + attractive live idle scene
     this.applyArenaAndSky();
+    this.viewmodel.setVisualStyles(
+      this.settings.display.weaponStyle,
+      this.settings.display.meleeStyle,
+    );
     this.syncWeaponViewmodel();
     this.recomputeMouseScale();
     this.updateViewport();
@@ -480,9 +559,15 @@ export class AimEngine {
     this.rafId = window.requestAnimationFrame(this.loop);
   }
 
+  public setCustomAudio(map: CustomAudioMap): void {
+    if (this.disposed) return;
+    this.audio.loadCustomAudioMap(map);
+  }
+
   public updateSettings(settings: AppSettings): void {
     if (this.disposed) return;
     const prevFpsCap = this.settings.display.fpsCap;
+    const prevChaos = Boolean(this.settings.flash.chaosMode);
     this.settings = structuredClone(settings);
     this.audio.updateSettings(this.settings.audio);
     this.sceneBuilder.updateColors(this.settings.scene);
@@ -490,12 +575,23 @@ export class AimEngine {
 
     for (const t of this.targets) {
       t.handle.updateSceneStyle(this.settings.scene);
+      if (t.colorOverrideHex !== null) {
+        t.handle.setColorOverride?.(t.colorOverrideHex);
+      }
     }
 
     if (this.settings.display.fpsCap !== prevFpsCap) {
       this.nextRenderTs = 0;
     }
 
+    if (this.settings.flash.chaosMode && !prevChaos && this.nextFlashTimerSec > 2.9) {
+      this.nextFlashTimerSec = randRange(1.3, 2.4);
+    }
+
+    this.viewmodel.setVisualStyles(
+      this.settings.display.weaponStyle,
+      this.settings.display.meleeStyle,
+    );
     this.syncWeaponViewmodel();
     this.recomputeMouseScale();
 
@@ -519,7 +615,7 @@ export class AimEngine {
     if (this.disposed) return;
     const prevLayout = this.sceneBuilder.getLayout();
     this.scenario = structuredClone(scenario);
-    this.quickTweak = { ...quickTweak };
+    this.quickTweak = normalizeQuickTweak(quickTweak);
 
     if (prevLayout !== this.scenario.arena) {
       this.applyArenaAndSky();
@@ -622,13 +718,14 @@ export class AimEngine {
   public updateQuickTweak(quickTweak: QuickTweak): void {
     if (this.disposed) return;
     const prevSpeedMult = Math.max(0.1, this.quickTweak.speedMultiplier || 1);
-    const nextSizeMult = clamp(quickTweak.sizeMultiplier || 1, 0.5, 2.0);
-    const nextSpeedMult = clamp(quickTweak.speedMultiplier || 1, 0.5, 2.0);
+    const nextSizeMult = clamp(quickTweak.sizeMultiplier || 1, QUICK_MULT_MIN, QUICK_MULT_MAX);
+    const nextSpeedMult = clamp(quickTweak.speedMultiplier || 1, QUICK_MULT_MIN, QUICK_MULT_MAX);
 
     this.quickTweak = {
       sizeMultiplier: nextSizeMult,
       speedMultiplier: nextSpeedMult,
       durationSec: quickTweak.durationSec,
+      forceCounterStrafe: Boolean(quickTweak.forceCounterStrafe),
     };
 
     const newDuration = this.getEffectiveDurationSec();
@@ -639,21 +736,37 @@ export class AimEngine {
     }
 
     const speedRatio = nextSpeedMult / prevSpeedMult;
+    const sqrtSpeedRatio = Math.sqrt(Math.max(0.05, speedRatio));
     const isSchulte = this.scenario.scoringMode === 'schulte';
+    const isGrid4x4 = this.getEffectiveSpawnStyle() === 'grid_4x4';
     const schulteScale = clamp(this.scenario.targetRadius * nextSizeMult, 0.45, 1.25);
     const colStep = Math.max(this.scenario.minSpacing, 1.38 * schulteScale);
     const rowStep = Math.max(this.scenario.minSpacing * 0.92, 1.28 * schulteScale);
     const schulteCenterY = Math.max(0.72 + 1.5 * rowStep, this.scenario.spawnCenterY);
 
+    const nextSphereRadius = Math.max(SPHERE_RADIUS_MIN, this.scenario.targetRadius * nextSizeMult);
+    const grid4Layout = isGrid4x4 ? this.computeGrid4x4Layout(nextSphereRadius) : null;
+
     for (const t of this.targets) {
       if (t.handle.shape === 'sphere') {
-        const effRadius = this.scenario.targetRadius * nextSizeMult;
-        t.baseRadius = effRadius;
-        t.targetGroupScale = t.initialGroupScale * (nextSizeMult / Math.max(0.01, t.spawnSizeMult));
-        const minY = effRadius + 0.45;
-        if (t.position.y < minY) {
-          t.position.y = minY;
-          t.handle.group.position.y = minY;
+        const origRadius = Math.max(SPHERE_RADIUS_MIN, this.scenario.targetRadius * t.spawnSizeMult);
+        t.baseRadius = nextSphereRadius;
+        t.targetGroupScale = t.initialGroupScale * (nextSphereRadius / origRadius);
+        if (grid4Layout && t.gridCell >= 0) {
+          const row = Math.floor(t.gridCell / 4);
+          const col = t.gridCell % 4;
+          t.position.set(
+            (col - 1.5) * grid4Layout.step,
+            grid4Layout.centerY + (1.5 - row) * grid4Layout.step,
+            grid4Layout.z,
+          );
+          t.handle.group.position.copy(t.position);
+        } else {
+          const minY = nextSphereRadius + (this.scenario.movement === 'parabolic' ? 0.35 : 0.45);
+          if (t.position.y < minY) {
+            t.position.y = minY;
+            t.handle.group.position.y = minY;
+          }
         }
       } else if (t.handle.shape === 'bot') {
         const origScale = clamp(this.scenario.targetRadius * t.spawnSizeMult, 0.45, 2.2);
@@ -673,15 +786,19 @@ export class AimEngine {
 
       if (Math.abs(speedRatio - 1) > 1e-4) {
         t.strafeSpeed *= speedRatio;
-        if (this.scenario.movement === 'floating') {
+        if (this.scenario.movement === 'floating' || this.scenario.movement === 'falling') {
           t.velocity.x *= speedRatio;
           t.velocity.y *= speedRatio;
         } else if (this.scenario.movement === 'bounce') {
           t.velocity.x *= speedRatio;
+        } else if (this.scenario.movement === 'parabolic') {
+          t.velocity.x *= speedRatio;
+          t.velocity.y *= sqrtSpeedRatio;
         }
       }
     }
 
+    this.updateLineTraceGuide();
     this.emitHud(true);
   }
 
@@ -765,6 +882,9 @@ export class AimEngine {
 
     this.clearTargets();
     this.clearActiveFlash();
+    this.scene.remove(this.lineTraceMesh);
+    this.lineTraceGeo.dispose();
+    this.lineTraceMat.dispose();
     this.flashOrbGeo.dispose();
     this.flashHaloGeo.dispose();
     this.effects.dispose();
@@ -874,6 +994,29 @@ export class AimEngine {
 
   private isScopeRequired(): boolean {
     return Boolean(this.requireScopeOverride || this.scenario.requireScope);
+  }
+
+  private isPlayerMoveAllowed(): boolean {
+    return Boolean(this.scenario.allowPlayerMove || this.quickTweak.forceCounterStrafe);
+  }
+
+  private isCounterStrafeRequired(): boolean {
+    return Boolean(this.scenario.requireCounterStrafe || this.quickTweak.forceCounterStrafe);
+  }
+
+  private getEffectiveSpawnStyle(): SpawnStyle {
+    const s = this.scenario.spawnStyle;
+    if (s && s !== 'default') return s;
+    if (this.scenario.arena === 'preaim_corridor') return 'preaim_corridor';
+    if (this.scenario.arena === 'five_windows') return 'five_windows';
+    if (this.scenario.arena === 'head_glitch') return 'head_glitch';
+    if (this.scenario.arena === 'slope_ramp') return 'slope_ramp';
+    return 'default';
+  }
+
+  private getRing360CenterZ(): number {
+    // Center player inside the 48x42m range floor (z in [-29, +11]) so full 360 rings up to 18m never clip rear wall
+    return this.scenario.arena === 'range' ? -9.0 : 0;
   }
 
   private isTacticalRecoilEnabled(): boolean {
@@ -1004,16 +1147,22 @@ export class AimEngine {
   }
 
   private resetPlayerTransform(forIdlePreview: boolean): void {
-    this.playerPos.set(0, 0, 0);
-    // Offset idle camera slightly around the center corridor cover box so preview reveals the bot lane
-    if (forIdlePreview && this.scenario.arena === 'preaim_corridor') {
+    const spawnStyle = this.getEffectiveSpawnStyle();
+    if (spawnStyle === 'ring_360') {
+      this.playerPos.set(0, 0, this.getRing360CenterZ());
+      this.yawRad = 0;
+      this.pitchRad = 0;
+    } else if (forIdlePreview && this.scenario.arena === 'preaim_corridor') {
+      // Offset idle camera slightly around the center corridor cover box so preview reveals the bot lane
       this.playerPos.set(2.15, 0, 0.2);
       this.yawRad = 0.08;
       this.pitchRad = -0.01;
     } else if (forIdlePreview && this.scenario.arena === 'peek_corner') {
+      this.playerPos.set(0, 0, 0);
       this.yawRad = -0.04;
       this.pitchRad = 0;
     } else {
+      this.playerPos.set(0, 0, 0);
       this.yawRad = 0;
       this.pitchRad = 0;
     }
@@ -1055,17 +1204,29 @@ export class AimEngine {
     this.metronomeBeatSeq = 0;
     this.nextIsCenter = true;
     this.lastPreaimLane = 'mid';
+    this.lastKilledGridCell = -1;
+    this.lastWindowIndex = -1;
+    this.decisionPhase = 'cue';
+    this.decisionCueColor = DECISION_COLOR_RED;
+    this.lineTraceAnchor.set(0, this.scenario.spawnCenterY, -Math.max(6, this.scenario.distanceMin));
+    this.lineTraceMesh.visible = false;
     this.hitMarker = { kind: 'none', seq: this.hitMarker.seq };
     this.resetRecoil();
 
     this.clearActiveFlash();
     this.blindAlpha = 0;
     this.blindHoldSec = 0;
+    this.lastBlindTintHex = this.settings.flash.darkFlash ? '#090C10' : '#FFFFFF';
     this.flashWarningDir = null;
+    this.flashWarningLabel = null;
+    this.flashWarningColorHex = null;
     this.flashFeedbackText = null;
     this.flashFeedbackTimerSec = 0;
     this.flashesDodged = 0;
     this.flashesTotal = 0;
+    this.lastFlashSide = 1;
+    this.chaosForcedSide = null;
+    this.lastFlashWasChaosDouble = false;
     this.scheduleNextFlash(true);
 
     this.tracker.reset(this.getEffectiveYawDeg(), this.getEffectivePitchDeg());
@@ -1118,7 +1279,13 @@ export class AimEngine {
       this.lastCountdownInt = cd;
       this.audio.playCountdown(false);
       // Pre-populate static preview targets softly for Schulte/static clicking so player sees layout
-      if (this.scenario.scoringMode === 'clicking' && this.scenario.spawnDelayMaxMs === 0) {
+      if (
+        this.scenario.scoringMode === 'clicking' &&
+        this.scenario.spawnDelayMaxMs === 0 &&
+        !this.scenario.growAndPop &&
+        !this.scenario.detectionMode &&
+        !this.scenario.decisionMode
+      ) {
         this.spawnInitialRunTargets(false);
       }
     } else {
@@ -1162,6 +1329,7 @@ export class AimEngine {
     this.clearTransientInputs();
     this.resetRecoil();
     this.clearActiveFlash();
+    this.lineTraceMesh.visible = false;
     this.blindAlpha = 0;
     this.flashWarningDir = null;
     this.zoomLevel = 1;
@@ -1548,7 +1716,7 @@ export class AimEngine {
 
     if (code === binds.jump) {
       e.preventDefault();
-      if (this.phase === 'running' && this.scenario.allowPlayerMove && this.playerGrounded && !e.repeat) {
+      if (this.phase === 'running' && this.isPlayerMoveAllowed() && this.playerGrounded && !e.repeat) {
         this.playerVel.y = 5.65;
         this.playerGrounded = false;
       }
@@ -1620,7 +1788,7 @@ export class AimEngine {
     this.resetRecoil();
     this.syncWeaponViewmodel();
     this.recomputeMouseScale();
-    this.audio.playWeaponSwitch();
+    this.audio.playWeaponSwitch(this.settings.display.meleeStyle);
     this.emitHud(true);
   }
 
@@ -1748,12 +1916,15 @@ export class AimEngine {
     const scaleLerp = 1 - Math.exp(-18 * dt);
     for (let i = 0; i < this.targets.length; i++) {
       const t = this.targets[i];
-      const curScale = t.handle.group.scale.x;
-      const diff = t.targetGroupScale - curScale;
+      const diff = t.targetGroupScale - t.smoothQuickScale;
       if (Math.abs(diff) > 0.001) {
-        t.handle.group.scale.setScalar(curScale + diff * scaleLerp);
-      } else if (curScale !== t.targetGroupScale) {
-        t.handle.group.scale.setScalar(t.targetGroupScale);
+        t.smoothQuickScale += diff * scaleLerp;
+      } else if (t.smoothQuickScale !== t.targetGroupScale) {
+        t.smoothQuickScale = t.targetGroupScale;
+      }
+      const combined = Math.max(0.05, t.smoothQuickScale * t.dynamicScaleFactor);
+      if (Math.abs(t.handle.group.scale.x - combined) > 0.0005) {
+        t.handle.group.scale.setScalar(combined);
       }
     }
 
@@ -2005,8 +2176,9 @@ export class AimEngine {
   private updatePlayerMovement(dt: number): number {
     const binds = this.settings.controls.keybinds;
 
+    const moveAllowed = this.isPlayerMoveAllowed();
     const crouched =
-      this.scenario.allowPlayerMove &&
+      moveAllowed &&
       (this.settings.controls.crouchMode === 'toggle'
         ? this.crouchToggled
         : this.pressedKeys.has(binds.crouch));
@@ -2014,7 +2186,7 @@ export class AimEngine {
     const targetEyeY = crouched ? CROUCH_EYE_Y : STAND_EYE_Y;
     this.currentEyeY += (targetEyeY - this.currentEyeY) * (1 - Math.exp(-15 * dt));
 
-    if (!this.scenario.allowPlayerMove) {
+    if (!moveAllowed) {
       this.playerVel.set(0, 0, 0);
       this.playerPos.y = 0;
       this.playerGrounded = true;
@@ -2088,9 +2260,17 @@ export class AimEngine {
     this.playerPos.z += this.playerVel.z * dt;
 
     // Arena boundary clamp keeping player inside the tactical engagement zone
-    const xBound = this.scenario.arena === 'preaim_corridor' ? 7.2 : 11.5;
-    const zMin = this.scenario.arena === 'preaim_corridor' ? -7.2 : -6.2;
-    const zMax = 4.6;
+    const isRing360 = this.getEffectiveSpawnStyle() === 'ring_360';
+    let xBound = this.scenario.arena === 'preaim_corridor' ? 7.2 : 11.5;
+    let zMin = this.scenario.arena === 'preaim_corridor' ? -7.2 : -6.2;
+    let zMax = 4.6;
+    if (isRing360) {
+      const centerZ = this.getRing360CenterZ();
+      const maxOffset = clamp(this.scenario.distanceMin - 4.5, 2.0, 5.5);
+      xBound = maxOffset;
+      zMin = centerZ - maxOffset;
+      zMax = centerZ + maxOffset;
+    }
 
     if (this.playerPos.x < -xBound) {
       this.playerPos.x = -xBound;
@@ -2162,11 +2342,19 @@ export class AimEngine {
       if (!isInitialClick || now - this.lastFireMs < 320) return;
       this.lastFireMs = now;
       this.viewmodel.triggerRecoil(0.5, true);
-      this.audio.playWeaponSwitch();
+      this.audio.playWeaponSwitch(this.settings.display.meleeStyle);
       return;
     }
 
     const weapon = this.getActiveWeapon();
+    if (this.scenario.detectionMode) {
+      if (!isInitialClick) return;
+      if (now - this.lastFireMs < weapon.fireRateMs) return;
+      this.lastFireMs = now;
+      this.handleDetectionClick(weapon, now);
+      return;
+    }
+
     if (!isInitialClick && !weapon.automatic) return;
     if (now - this.lastFireMs < weapon.fireRateMs) return;
     this.lastFireMs = now;
@@ -2182,14 +2370,15 @@ export class AimEngine {
     // Counter-strafe evaluation
     const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
     const cleanShot = horizSpeed <= COUNTER_STRAFE_THRESHOLD && this.playerGrounded;
-    if (this.scenario.requireCounterStrafe) {
+    const requireCounterStrafe = this.isCounterStrafeRequired();
+    if (requireCounterStrafe) {
       this.csTotalShots += 1;
       if (cleanShot) this.csCleanShots += 1;
     }
 
     // Compute shot spread angle (degrees)
     let spreadDeg = 0;
-    if (this.scenario.requireCounterStrafe && !cleanShot) {
+    if (requireCounterStrafe && !cleanShot) {
       const moveRatio = clamp((horizSpeed - COUNTER_STRAFE_THRESHOLD) / 4.65, 0.25, 1.15);
       spreadDeg += weapon.moveSpreadDeg * moveRatio;
       if (!this.playerGrounded) spreadDeg += weapon.moveSpreadDeg * 0.65;
@@ -2309,14 +2498,109 @@ export class AimEngine {
     this.emitHud(true, now);
   }
 
+  private handleDetectionClick(weapon: WeaponSpec, now: number): void {
+    const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
+    const cleanShot = horizSpeed <= COUNTER_STRAFE_THRESHOLD && this.playerGrounded;
+    if (this.isCounterStrafeRequired()) {
+      this.csTotalShots += 1;
+      if (cleanShot) this.csCleanShots += 1;
+    }
+
+    // False start: clicked while waiting for center orb to appear
+    if (this.targets.length === 0) {
+      this.audio.playError();
+      this.shots += 1;
+      this.streak = 0;
+      this.killStreak = 0;
+      this.score = Math.max(0, this.score - 25);
+      const minMs = Math.max(250, this.scenario.spawnDelayMinMs || 800);
+      const maxMs = Math.max(minMs, this.scenario.spawnDelayMaxMs || 2600);
+      this.pendingSpawns = [{ delaySec: (randRange(minMs, maxMs) + 600) / 1000 }];
+      this.emitHud(true, now);
+      return;
+    }
+
+    // Pure visual reaction benchmark: any LMB click while orb is visible counts as a clean hit
+    const target = this.targets[0];
+    this.applyCameraTransform(this.idleTimeSec);
+    this.camera.updateMatrixWorld();
+    const shotYawDeg = this.getEffectiveYawDeg();
+    const shotPitchDeg = this.getEffectivePitchDeg();
+    const eye = this.getEyePosition(this.tmpEye);
+    const muzzleWorld = this.viewmodel.getMuzzleWorldPosition(this.camera, this.tmpMuzzle);
+
+    this.audio.playGunshot(weapon.soundProfile);
+    this.viewmodel.triggerRecoil(weapon.recoilKick, false);
+    this.fireErrorNorm = Math.min(1, this.fireErrorNorm + 0.35 + weapon.recoilKick * 0.45);
+    if (this.settings.training.showTracers) {
+      this.effects.spawnTracer(muzzleWorld, target.position);
+    }
+
+    const rtMs = Math.max(1, this.runClockMs - target.spawnedAtMs);
+    this.shots += 1;
+    this.hits += 1;
+    this.kills += 1;
+    this.streak += 1;
+    this.killStreak += 1;
+    this.maxStreak = Math.max(this.maxStreak, this.streak);
+
+    this.tracker.recordReaction(rtMs);
+    this.tracker.recordTtk(rtMs);
+
+    const aimPt = target.handle.getAimPointWorld(this.tmpAimPt, false);
+    worldPointToYawPitchDegInto(eye, aimPt, this.tmpAngles);
+    const dist = Math.max(1, eye.distanceTo(aimPt));
+    this.tracker.recordShot({
+      yawDeg: shotYawDeg,
+      pitchDeg: shotPitchDeg,
+      targetYawDeg: this.tmpAngles.yawDeg,
+      targetPitchDeg: this.tmpAngles.pitchDeg,
+      hit: true,
+      headshot: false,
+      isKill: true,
+      targetRadiusDeg: this.computeTargetRadiusDeg(target, false, dist),
+    });
+
+    const speedBonus = Math.round(clamp((650 - rtMs) / 4, 0, 120));
+    this.score += 140 + speedBonus;
+    this.triggerHitMarker('kill');
+    const pan = computeStereoPan(eye, this.yawRad, target.position);
+    this.audio.playHit(true, true, { pan, comboStreak: this.killStreak });
+
+    if (this.settings.training.showKillParticles) {
+      this.effects.spawnKillBurst(target.position, this.getEffectiveHitColor(), 14, true);
+    }
+
+    this.removeTarget(target);
+
+    if (
+      !this.isFreeplayActive() &&
+      this.scenario.totalTargetsLimit &&
+      this.kills >= this.scenario.totalTargetsLimit
+    ) {
+      this.finishRun(0);
+      return;
+    }
+
+    const minMs = Math.max(250, this.scenario.spawnDelayMinMs || 800);
+    const maxMs = Math.max(minMs, this.scenario.spawnDelayMaxMs || 2600);
+    this.pendingSpawns = [{ delaySec: randRange(minMs, maxMs) / 1000 }];
+
+    if (this.phase === 'running') {
+      this.applyShotRecoilKick(weapon);
+    }
+    this.emitHud(true, now);
+  }
+
   private computeTargetRadiusDeg(target: ActiveTarget, isHeadAim: boolean, dist: number): number {
     const safeDist = Math.max(1, dist);
+    const dynScale = Math.max(0.1, target.dynamicScaleFactor);
     if (target.handle.shape === 'bot') {
       const botScale = clamp(this.scenario.targetRadius * this.quickTweak.sizeMultiplier, 0.45, 2.2);
-      const radiusM = (isHeadAim ? 0.15 : 0.24) * botScale;
+      const radiusM = (isHeadAim ? 0.15 : 0.24) * botScale * dynScale;
       return Math.atan2(radiusM, safeDist) * RAD_TO_DEG;
     }
-    return Math.atan2(target.baseRadius, safeDist) * RAD_TO_DEG;
+    return Math.atan2(target.baseRadius * dynScale, safeDist) * RAD_TO_DEG;
   }
 
   private processTargetShotHit(
@@ -2390,6 +2674,102 @@ export class AimEngine {
         this.audio.playError();
         this.effects.spawnDecal(hitPoint, hitNormal, this.settings.display.missDecal);
       }
+      return;
+    }
+
+    // Dual-color Decisionshot handling (cue -> 2-target match/decoy choice)
+    if (this.scenario.decisionMode && target.decisionRole !== 'none') {
+      const aimPt = target.handle.getAimPointWorld(this.tmpAimPt, false);
+      worldPointToYawPitchDegInto(eye, aimPt, this.tmpAngles);
+      const dist = Math.max(1, eye.distanceTo(aimPt));
+
+      if (target.decisionRole === 'cue') {
+        this.hits += 1;
+        this.score += 40;
+        this.triggerHitMarker('body');
+        this.audio.playHit(false, false, { pan, comboStreak: Math.max(1, this.streak) });
+        this.effects.spawnDecal(hitPoint, hitNormal, this.settings.display.hitDecal);
+        if (this.settings.training.showKillParticles) {
+          this.effects.spawnKillBurst(target.position, this.decisionCueColor, 8, false);
+        }
+        this.tracker.recordShot({
+          yawDeg: shotYawDeg,
+          pitchDeg: shotPitchDeg,
+          targetYawDeg: this.tmpAngles.yawDeg,
+          targetPitchDeg: this.tmpAngles.pitchDeg,
+          hit: true,
+          headshot: false,
+          isKill: false,
+          targetRadiusDeg: this.computeTargetRadiusDeg(target, false, dist),
+        });
+        this.clearTargets();
+        this.spawnDecisionChoice(false);
+        return;
+      }
+
+      if (target.decisionRole === 'match') {
+        this.hits += 1;
+        this.kills += 1;
+        this.streak += 1;
+        this.killStreak += 1;
+        this.maxStreak = Math.max(this.maxStreak, this.streak);
+        const rtMs = Math.max(0, runNow - (target.visibleAtMs ?? target.spawnedAtMs));
+        this.tracker.recordReaction(rtMs);
+        this.tracker.recordTtk(rtMs);
+        this.score += 180 + Math.min(60, this.streak * 6);
+        this.triggerHitMarker('kill');
+        this.audio.playHit(false, true, { pan, comboStreak: this.killStreak });
+        this.effects.spawnDecal(hitPoint, hitNormal, this.settings.display.hitDecal);
+        if (this.settings.training.showKillParticles) {
+          this.effects.spawnKillBurst(target.position, this.decisionCueColor, 14, false);
+        }
+        this.tracker.recordShot({
+          yawDeg: shotYawDeg,
+          pitchDeg: shotPitchDeg,
+          targetYawDeg: this.tmpAngles.yawDeg,
+          targetPitchDeg: this.tmpAngles.pitchDeg,
+          hit: true,
+          headshot: false,
+          isKill: true,
+          targetRadiusDeg: this.computeTargetRadiusDeg(target, false, dist),
+        });
+        this.clearTargets();
+        if (
+          !this.isFreeplayActive() &&
+          this.scenario.totalTargetsLimit &&
+          this.kills >= this.scenario.totalTargetsLimit
+        ) {
+          this.finishRun(0);
+          return;
+        }
+        this.spawnDecisionCue(false);
+        return;
+      }
+
+      // Wrong decoy color clicked
+      this.audio.playError();
+      this.score = Math.max(0, this.score - 100);
+      this.streak = 0;
+      this.killStreak = 0;
+      this.effects.spawnDecal(hitPoint, hitNormal, this.settings.display.missDecal);
+      const matchTarget = this.targets.find((t) => t.decisionRole === 'match');
+      if (matchTarget) {
+        const matchPt = matchTarget.handle.getAimPointWorld(this.tmpAimPt, false);
+        worldPointToYawPitchDegInto(eye, matchPt, this.tmpAngles);
+        const matchDist = Math.max(1, eye.distanceTo(matchPt));
+        this.tracker.recordShot({
+          yawDeg: shotYawDeg,
+          pitchDeg: shotPitchDeg,
+          targetYawDeg: this.tmpAngles.yawDeg,
+          targetPitchDeg: this.tmpAngles.pitchDeg,
+          hit: false,
+          headshot: false,
+          isKill: false,
+          targetRadiusDeg: this.computeTargetRadiusDeg(matchTarget, false, matchDist),
+        });
+      }
+      this.clearTargets();
+      this.spawnDecisionCue(false);
       return;
     }
 
@@ -2482,6 +2862,10 @@ export class AimEngine {
           isHead ? 16 : 12,
           isHead,
         );
+      }
+
+      if (this.scenario.lineTraceGuide) {
+        this.lineTraceAnchor.copy(target.position);
       }
 
       this.removeTarget(target);
@@ -2696,7 +3080,7 @@ export class AimEngine {
   }
 
   // =========================================================================
-  // Target Spawning & 10 Movement Patterns
+  // Target Spawning & 13 Movement Patterns
   // =========================================================================
 
   private spawnIdlePreviewTargets(): void {
@@ -2705,10 +3089,24 @@ export class AimEngine {
       this.spawnSchulteGrid();
       return;
     }
+    if (this.scenario.decisionMode) {
+      this.spawnDecisionCue(true);
+      this.spawnDecisionChoice(true);
+      this.decisionPhase = 'cue';
+      return;
+    }
+    if (this.scenario.lineTraceGuide) {
+      this.lineTraceAnchor.set(
+        -2.6,
+        this.scenario.spawnCenterY,
+        -Math.max(6, this.scenario.distanceMin),
+      );
+    }
     const count = Math.max(1, Math.min(this.scenario.targetCount, 8));
     for (let i = 0; i < count; i++) {
       this.spawnSingleTarget(true);
     }
+    this.updateLineTraceGuide();
   }
 
   private spawnInitialRunTargets(allowDelays: boolean): void {
@@ -2717,7 +3115,37 @@ export class AimEngine {
       this.spawnSchulteGrid();
       return;
     }
+    if (this.scenario.decisionMode) {
+      this.spawnDecisionCue(false);
+      return;
+    }
+    if (this.scenario.detectionMode) {
+      const minMs = Math.max(250, this.scenario.spawnDelayMinMs || 800);
+      const maxMs = Math.max(minMs, this.scenario.spawnDelayMaxMs || 2600);
+      this.pendingSpawns.push({ delaySec: randRange(minMs, maxMs) / 1000 });
+      return;
+    }
+
     const count = Math.max(1, this.scenario.targetCount);
+    if (allowDelays && this.scenario.growAndPop && count > 1) {
+      // Stagger wave timers so Multishot spheres arrive continuously rather than popping in sync
+      this.spawnSingleTarget(false);
+      const lifeSec = this.scenario.targetLifetimeSec > 0 ? this.scenario.targetLifetimeSec : 2.2;
+      const baseStep = clamp(lifeSec / (count + 0.8), 0.18, 0.55);
+      const minStep = this.scenario.spawnDelayMinMs > 0
+        ? Math.min(baseStep, this.scenario.spawnDelayMinMs / 1000)
+        : baseStep * 0.72;
+      const maxStep = this.scenario.spawnDelayMaxMs > 0
+        ? Math.max(minStep + 0.06, Math.min(baseStep * 1.35, this.scenario.spawnDelayMaxMs / 1000))
+        : baseStep * 1.18;
+      let accumDelaySec = 0;
+      for (let i = 1; i < count; i++) {
+        accumDelaySec += randRange(minStep, maxStep);
+        this.pendingSpawns.push({ delaySec: accumDelaySec });
+      }
+      return;
+    }
+
     for (let i = 0; i < count; i++) {
       if (allowDelays && this.scenario.spawnDelayMaxMs > 0) {
         const delayMs =
@@ -2739,12 +3167,160 @@ export class AimEngine {
       // Briefly pulse up the player-side hex barrier between attack rounds
       this.setIsoPlayerShield(false, true);
     }
+    if (this.scenario.detectionMode) {
+      const minMs = Math.max(250, this.scenario.spawnDelayMinMs || 800);
+      const maxMs = Math.max(minMs, this.scenario.spawnDelayMaxMs || 2600);
+      this.pendingSpawns.push({ delaySec: randRange(minMs, maxMs) / 1000 });
+      return;
+    }
     if (this.scenario.spawnDelayMaxMs > 0) {
       const delayMs = randRange(this.scenario.spawnDelayMinMs, this.scenario.spawnDelayMaxMs);
       this.pendingSpawns.push({ delaySec: delayMs / 1000 });
     } else {
       this.spawnSingleTarget(false);
     }
+  }
+
+  private spawnDecisionCue(forIdlePreview: boolean): void {
+    this.decisionPhase = 'cue';
+    this.decisionCueColor = Math.random() < 0.5 ? DECISION_COLOR_RED : DECISION_COLOR_TEAL;
+    const z = -Math.max(6, this.scenario.distanceMin);
+    this.spawnDecisionSphere(0, this.scenario.spawnCenterY, z, this.decisionCueColor, 'cue', forIdlePreview);
+    if (!forIdlePreview && this.phase === 'running') {
+      this.tracker.setAnchor(this.getEffectiveYawDeg(), this.getEffectivePitchDeg());
+    }
+  }
+
+  private spawnDecisionChoice(forIdlePreview: boolean): void {
+    this.decisionPhase = 'choice';
+    const decoyColor =
+      this.decisionCueColor === DECISION_COLOR_RED ? DECISION_COLOR_TEAL : DECISION_COLOR_RED;
+    const matchOnLeft = forIdlePreview ? true : Math.random() < 0.5;
+    const z = -Math.max(6, this.scenario.distanceMin);
+    const sizeMult = clamp(this.quickTweak.sizeMultiplier || 1, QUICK_MULT_MIN, QUICK_MULT_MAX);
+    const effRadius = Math.max(SPHERE_RADIUS_MIN, this.scenario.targetRadius * sizeMult);
+    const minY = effRadius + 0.45;
+    const maxY = 9.0;
+    const halfH = Math.min(1.15, Math.max(0, this.scenario.spawnHeight * 0.35));
+
+    const leftX = forIdlePreview ? -3.3 : -randRange(2.0, 5.5);
+    const rightX = forIdlePreview ? 3.3 : randRange(2.0, 5.5);
+    const leftY = forIdlePreview
+      ? this.scenario.spawnCenterY
+      : clamp(this.scenario.spawnCenterY + randRange(-halfH, halfH), minY, maxY);
+    const rightY = forIdlePreview
+      ? this.scenario.spawnCenterY
+      : clamp(this.scenario.spawnCenterY + randRange(-halfH, halfH), minY, maxY);
+
+    this.spawnDecisionSphere(
+      leftX,
+      leftY,
+      z,
+      matchOnLeft ? this.decisionCueColor : decoyColor,
+      matchOnLeft ? 'match' : 'decoy',
+      forIdlePreview,
+    );
+    this.spawnDecisionSphere(
+      rightX,
+      rightY,
+      z,
+      matchOnLeft ? decoyColor : this.decisionCueColor,
+      matchOnLeft ? 'decoy' : 'match',
+      forIdlePreview,
+    );
+
+    if (!forIdlePreview && this.phase === 'running') {
+      this.tracker.setAnchor(this.getEffectiveYawDeg(), this.getEffectivePitchDeg());
+    }
+  }
+
+  private spawnDecisionSphere(
+    x: number,
+    y: number,
+    z: number,
+    colorHex: '#FF4655' | '#00D4C0',
+    role: 'cue' | 'match' | 'decoy',
+    forIdlePreview: boolean,
+  ): void {
+    const id = `t-${++this.targetSeq}`;
+    const sizeMult = clamp(this.quickTweak.sizeMultiplier || 1, QUICK_MULT_MIN, QUICK_MULT_MAX);
+    const effRadius = Math.max(SPHERE_RADIUS_MIN, this.scenario.targetRadius * sizeMult);
+
+    const handle = createTarget({
+      targetId: id,
+      shape: 'sphere',
+      radius: effRadius,
+      maxHp: 1,
+      sceneSettings: this.settings.scene,
+    });
+    handle.setColorOverride?.(colorHex);
+    handle.group.position.set(x, y, z);
+    this.targetsGroup.add(handle.group);
+    handle.group.updateMatrixWorld();
+
+    const initialGroupScale = handle.group.scale.x || 1;
+    const runNow = this.runClockMs;
+    const hasLifetime = !forIdlePreview && role !== 'cue' && this.scenario.targetLifetimeSec > 0;
+
+    this.targets.push({
+      id,
+      handle,
+      position: new THREE.Vector3(x, y, z),
+      velocity: new THREE.Vector3(),
+      hp: 1,
+      maxHp: 1,
+      baseRadius: effRadius,
+      initialGroupScale,
+      targetGroupScale: initialGroupScale,
+      smoothQuickScale: initialGroupScale,
+      dynamicScaleFactor: 1,
+      spawnSizeMult: sizeMult,
+      hitFlash: 0,
+      spawnedAtMs: runNow,
+      visibleAtMs: runNow,
+      firstHitAtMs: null,
+      initialLifetimeSec: this.scenario.targetLifetimeSec,
+      lifetimeRemainingSec: this.scenario.targetLifetimeSec,
+      hasLifetime,
+      strafeDir: 1,
+      strafeSpeed: 0,
+      strafeTimer: 0,
+      pauseTimer: 0,
+      stridePhase: 0,
+      smoothLeanRad: 0,
+      footstepAccumDist: 0,
+      verticalVel: 0,
+      jumpTimer: 0,
+      orbitPhase: 0,
+      orbitFreqX: 1,
+      orbitFreqY: 1,
+      orbitFreqZ: 1,
+      orbitCenterZ: z,
+      isStaticAnchor: role === 'cue',
+      gridCell: -1,
+      windowIndex: -1,
+      isRing360: false,
+      ringAngle: 0,
+      ringRadius: Math.abs(z),
+      decisionRole: role,
+      colorOverrideHex: colorHex,
+      popWarningActive: false,
+      peekStage: 'holding',
+      peekSide: 1,
+      peekHideX: x,
+      peekTargetX: x,
+      peekHoldTimer: 0,
+      gridNumber: -1,
+      gridRow: -1,
+      gridCol: -1,
+      gridCleared: false,
+      gridErrorTimer: 0,
+      wasOccluded: false,
+      preaimMeasured: true,
+      prevYawDeg: 0,
+      prevPitchDeg: 0,
+      hasPrevAngles: false,
+    });
   }
 
   private spawnSchulteGrid(): void {
@@ -2756,7 +3332,7 @@ export class AimEngine {
       numbers[j] = tmp;
     }
 
-    const sizeMult = clamp(this.quickTweak.sizeMultiplier || 1, 0.5, 2.0);
+    const sizeMult = clamp(this.quickTweak.sizeMultiplier || 1, QUICK_MULT_MIN, QUICK_MULT_MAX);
     const scale = clamp(this.scenario.targetRadius * sizeMult, 0.45, 1.25);
     const colStep = Math.max(this.scenario.minSpacing, 1.38 * scale);
     const rowStep = Math.max(this.scenario.minSpacing * 0.92, 1.28 * scale);
@@ -2795,11 +3371,14 @@ export class AimEngine {
         baseRadius: 0.6 * scale,
         initialGroupScale,
         targetGroupScale: initialGroupScale,
+        smoothQuickScale: initialGroupScale,
+        dynamicScaleFactor: 1,
         spawnSizeMult: sizeMult,
         hitFlash: 0,
         spawnedAtMs: runNow,
         visibleAtMs: runNow,
         firstHitAtMs: null,
+        initialLifetimeSec: 0,
         lifetimeRemainingSec: 0,
         hasLifetime: false,
         strafeDir: 1,
@@ -2816,6 +3395,15 @@ export class AimEngine {
         orbitFreqY: 1,
         orbitFreqZ: 1,
         orbitCenterZ: z,
+        isStaticAnchor: false,
+        gridCell: -1,
+        windowIndex: -1,
+        isRing360: false,
+        ringAngle: 0,
+        ringRadius: Math.abs(z),
+        decisionRole: 'none',
+        colorOverrideHex: null,
+        popWarningActive: false,
         peekStage: 'holding',
         peekSide: 1,
         peekHideX: x,
@@ -2837,10 +3425,14 @@ export class AimEngine {
 
   private spawnSingleTarget(forIdlePreview: boolean): void {
     const id = `t-${++this.targetSeq}`;
-    const sizeMult = clamp(this.quickTweak.sizeMultiplier || 1, 0.5, 2.0);
-    const effRadius = this.scenario.targetRadius * sizeMult;
+    const sizeMult = clamp(this.quickTweak.sizeMultiplier || 1, QUICK_MULT_MIN, QUICK_MULT_MAX);
+    const isBot = this.scenario.targetShape === 'bot';
+    const effRadius =
+      this.scenario.targetShape === 'sphere'
+        ? Math.max(SPHERE_RADIUS_MIN, this.scenario.targetRadius * sizeMult)
+        : this.scenario.targetRadius * sizeMult;
     const maxHp = Math.max(1, this.scenario.targetHp);
-    const speedMult = clamp(this.quickTweak.speedMultiplier || 1, 0.5, 2.0);
+    const speedMult = clamp(this.quickTweak.speedMultiplier || 1, QUICK_MULT_MIN, QUICK_MULT_MAX);
 
     const handle = createTarget({
       targetId: id,
@@ -2851,7 +3443,6 @@ export class AimEngine {
     });
     const initialGroupScale = handle.group.scale.x || 1;
 
-    const isBot = this.scenario.targetShape === 'bot';
     const distMin = Math.max(6, this.scenario.distanceMin);
     const distMax = Math.max(distMin, this.scenario.distanceMax);
     const baseZ = -randRange(distMin, distMax);
@@ -2867,10 +3458,15 @@ export class AimEngine {
     let peekHideX = 0;
     let peekTargetX = 0;
     let peekHoldTimer = 0;
+    let isStaticAnchor = false;
+    let gridCell = -1;
+    let windowIndex = -1;
+    let isRing360 = false;
+    let ringAngle = 0;
+    let ringRadius = (distMin + distMax) * 0.5;
 
     const move = this.scenario.movement;
-    const isPreaimSpawn =
-      this.scenario.spawnStyle === 'preaim_corridor' || this.scenario.arena === 'preaim_corridor';
+    const spawnStyle = this.getEffectiveSpawnStyle();
 
     if (move === 'peek') {
       // angle-hold / jiggle-peek: emerges from behind peek_corner wall (x in [-11.6, -0.6], z = -14.5)
@@ -2912,36 +3508,106 @@ export class AimEngine {
         peekStage = 'peeking_out';
       }
       peekHoldTimer = Math.max(0.55, this.scenario.targetLifetimeSec * 0.75 || 1.3);
-    } else if (isPreaimSpawn) {
+    } else if (spawnStyle === 'preaim_corridor') {
       const eye = this.getEyePosition(this.tmpEye);
       const spot = this.pickPreaimSpot(eye, forIdlePreview);
       x = spot.x;
       z = spot.z;
       y = 0;
-    } else if (move === 'center_return') {
+    } else if (spawnStyle === 'grid_4x4') {
+      const layout = this.computeGrid4x4Layout(effRadius);
+      gridCell = this.pickGrid4x4Cell();
+      const row = Math.floor(gridCell / 4);
+      const col = gridCell % 4;
+      x = (col - 1.5) * layout.step;
+      y = layout.centerY + (1.5 - row) * layout.step;
+      z = layout.z;
+    } else if (spawnStyle === 'ring_360') {
+      isRing360 = true;
+      const centerZ = this.getRing360CenterZ();
+      const maxSafeRadius = this.scenario.arena === 'range' ? 18.5 : 9.5;
+      ringRadius = clamp(randRange(distMin, distMax), 6, maxSafeRadius);
+      if (forIdlePreview) {
+        const idx = this.targets.length;
+        const previewOffsets = [0, -0.45, 0.45, -0.85, 0.85];
+        ringAngle = previewOffsets[idx % previewOffsets.length];
+      } else {
+        ringAngle = this.pickRing360Angle(ringRadius, isBot ? 1.5 : effRadius * 3);
+      }
+      x = -Math.sin(ringAngle) * ringRadius;
+      z = centerZ - Math.cos(ringAngle) * ringRadius;
+      y = isBot ? 0 : this.scenario.spawnCenterY;
+    } else if (spawnStyle === 'five_windows') {
+      windowIndex = this.pickFiveWindowIndex(forIdlePreview);
+      x = FIVE_WINDOW_XS[windowIndex];
+      z = -20.0;
+      y = isBot ? 0 : clamp(this.scenario.spawnCenterY, 1.15, 1.95);
+    } else if (spawnStyle === 'head_glitch') {
+      const hgHalfW = Math.min(halfW, 6.8);
+      const picked = this.pickSpacedHorizontalX(hgHalfW, isBot, effRadius);
+      x = picked;
+      z = -17.0;
+      y = isBot ? 0 : Math.max(HEAD_GLITCH_WALL_Y + effRadius * 0.45, this.scenario.spawnCenterY);
+    } else if (spawnStyle === 'slope_ramp') {
+      const slopeHalfW = Math.min(halfW, 6.4);
+      const picked = this.pickSpacedSlopePosition(slopeHalfW, isBot, effRadius);
+      x = picked.x;
+      z = picked.z;
+      const rampY = getSlopeRampHeightAt(x);
+      y = isBot ? rampY : rampY + Math.max(effRadius + 0.45, 1.35);
+    } else if (move === 'center_return' || move === 'motion_return') {
       z = -((distMin + distMax) * 0.5);
       if (this.nextIsCenter || forIdlePreview) {
         x = 0;
         y = isBot ? 0 : this.scenario.spawnCenterY;
+        isStaticAnchor = true;
       } else {
         const picked = this.pickSpacedPosition(halfW, halfH, isBot, effRadius, distMin, distMax, true);
         x = picked.x;
         y = picked.y;
         z = picked.z;
+        isStaticAnchor = move === 'center_return';
       }
       if (!forIdlePreview) this.nextIsCenter = !this.nextIsCenter;
     } else if (move === 'orbit') {
       x = 0;
       y = isBot ? 0 : this.scenario.spawnCenterY;
       z = -((distMin + distMax) * 0.5);
+    } else if (move === 'falling') {
+      x = forIdlePreview ? 0 : randRange(-halfW * 0.85, halfW * 0.85);
+      y = forIdlePreview ? randRange(3.6, 4.8) : randRange(5.8, 6.8);
+      z = -randRange(distMin, distMax);
+    } else if (this.scenario.lineTraceGuide && forIdlePreview) {
+      x = 2.6;
+      y = this.scenario.spawnCenterY + 0.55;
+      z = -distMin;
     } else {
-      const picked = this.pickSpacedPosition(halfW, halfH, isBot, effRadius, distMin, distMax, false);
+      const picked = this.pickSpacedPosition(
+        halfW,
+        halfH,
+        isBot,
+        effRadius,
+        distMin,
+        distMax,
+        false,
+        this.scenario.lineTraceGuide ? this.lineTraceAnchor : null,
+      );
       x = picked.x;
-      y = picked.y;
+      y = move === 'parabolic'
+        ? clamp(picked.y, effRadius + 0.35, forIdlePreview ? 4.6 : 4.2)
+        : picked.y;
       z = picked.z;
     }
 
+    const hasLifetime =
+      !forIdlePreview &&
+      this.scenario.targetLifetimeSec > 0 &&
+      move !== 'peek' &&
+      move !== 'iso_peek';
+    const startDynScale = hasLifetime && this.scenario.growAndPop ? 0.42 : 1;
+
     handle.group.position.set(x, y, z);
+    handle.group.scale.setScalar(initialGroupScale * startDynScale);
     if (isBot) {
       handle.group.rotation.y = Math.atan2(this.playerPos.x - x, this.playerPos.z - z);
     }
@@ -2953,8 +3619,21 @@ export class AimEngine {
       handle.updateOutlineDistance?.(eye.distanceTo(handle.group.position));
     }
 
-    const speed = randRange(this.scenario.speedMin, this.scenario.speedMax) * speedMult;
-    const strafeDir = Math.random() < 0.5 ? -1 : 1;
+    // Play subtle stereo spawn footstep cue for 360 surround & five-window sniper peeks
+    if (!forIdlePreview && this.phase === 'running' && (isRing360 || spawnStyle === 'five_windows')) {
+      const spawnPan = computeStereoPan(eye, this.yawRad, handle.group.position);
+      this.audio.playBotFootstep({ pan: spawnPan, distanceAtten: isRing360 ? 0.85 : 0.6 });
+    }
+
+    const speed = isStaticAnchor ? 0 : randRange(this.scenario.speedMin, this.scenario.speedMax) * speedMult;
+    const strafeDir =
+      (move === 'falling' || (move === 'motion_return' && !isStaticAnchor)) && Math.abs(x) > 0.4
+        ? x > 0
+          ? -1
+          : 1
+        : Math.random() < 0.5
+          ? -1
+          : 1;
     const velocity = new THREE.Vector3();
     if (move === 'floating' || move === 'bounce') {
       const angle = Math.random() * Math.PI * 2;
@@ -2963,16 +3642,16 @@ export class AimEngine {
         move === 'bounce' ? randRange(1.2, 3.0) : Math.sin(angle) * speed * 0.65,
         0,
       );
+    } else if (move === 'parabolic') {
+      velocity.set(strafeDir * speed, randRange(5.5, 9.2) * Math.sqrt(speedMult), 0);
+    } else if (move === 'falling') {
+      velocity.set(strafeDir * speed, -0.6 * speedMult, 0);
+    } else if (move === 'motion_return' && !isStaticAnchor) {
+      velocity.set(strafeDir * speed, 0, 0);
     }
 
     const occluded = this.isTargetOccludedFromEye(eye, handle);
     const runNow = this.runClockMs;
-
-    const hasLifetime =
-      !forIdlePreview &&
-      this.scenario.targetLifetimeSec > 0 &&
-      move !== 'peek' &&
-      move !== 'iso_peek';
 
     const botScale = clamp(effRadius, 0.45, 2.2);
     this.targets.push({
@@ -2985,11 +3664,14 @@ export class AimEngine {
       baseRadius: isBot ? 0.22 * botScale : effRadius,
       initialGroupScale,
       targetGroupScale: initialGroupScale,
+      smoothQuickScale: initialGroupScale,
+      dynamicScaleFactor: startDynScale,
       spawnSizeMult: sizeMult,
       hitFlash: 0,
       spawnedAtMs: runNow,
       visibleAtMs: occluded ? null : runNow,
       firstHitAtMs: null,
+      initialLifetimeSec: this.scenario.targetLifetimeSec,
       lifetimeRemainingSec: this.scenario.targetLifetimeSec,
       hasLifetime,
       strafeDir,
@@ -3009,6 +3691,15 @@ export class AimEngine {
       orbitFreqY: randRange(1.15, 1.55),
       orbitFreqZ: randRange(0.45, 0.7),
       orbitCenterZ: -((distMin + distMax) * 0.5),
+      isStaticAnchor,
+      gridCell,
+      windowIndex,
+      isRing360,
+      ringAngle,
+      ringRadius,
+      decisionRole: 'none',
+      colorOverrideHex: null,
+      popWarningActive: false,
       peekStage,
       peekSide,
       peekHideX,
@@ -3026,10 +3717,155 @@ export class AimEngine {
       hasPrevAngles: false,
     });
 
+    this.updateLineTraceGuide();
+
     // For single-target scenarios, anchor the flick segment right when the lone target spawns visibly
     if (!forIdlePreview && this.phase === 'running' && this.targets.length === 1 && !occluded) {
       this.tracker.setAnchor(this.getEffectiveYawDeg(), this.getEffectivePitchDeg());
     }
+  }
+
+  private computeGrid4x4Layout(effRadius: number): { step: number; centerY: number; z: number } {
+    const step = effRadius > 0.38 ? Math.max(1.05, effRadius * 2.76) : 1.05;
+    const minCenterY = effRadius + 0.45 + 1.5 * step;
+    const centerY = Math.max(minCenterY, this.scenario.spawnCenterY);
+    const z = -Math.max(6, this.scenario.distanceMin);
+    return { step, centerY, z };
+  }
+
+  private pickGrid4x4Cell(): number {
+    const occupied = new Set<number>();
+    for (let i = 0; i < this.targets.length; i++) {
+      if (this.targets[i].gridCell >= 0) occupied.add(this.targets[i].gridCell);
+    }
+    const fresh: number[] = [];
+    const fallback: number[] = [];
+    for (let c = 0; c < 16; c++) {
+      if (occupied.has(c)) continue;
+      fallback.push(c);
+      if (c !== this.lastKilledGridCell) fresh.push(c);
+    }
+    const pool = fresh.length > 0 ? fresh : fallback;
+    if (pool.length === 0) return Math.floor(Math.random() * 16);
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  private pickRing360Angle(radius: number, minArcSpace: number): number {
+    const minAngleDiff = Math.max(0.28, minArcSpace / Math.max(2, radius));
+    let bestAngle = this.yawRad + (Math.random() < 0.5 ? -1 : 1) * randRange(45, 175) * DEG_TO_RAD;
+    let bestClearance = -1;
+
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const sign = Math.random() < 0.5 ? -1 : 1;
+      const offsetRad = randRange(45, 175) * DEG_TO_RAD;
+      const candidate = this.yawRad + sign * offsetRad;
+      let clearance = Math.PI;
+      for (let i = 0; i < this.targets.length; i++) {
+        const other = this.targets[i];
+        if (!other.isRing360) continue;
+        const diff = Math.abs(wrapDeg((candidate - other.ringAngle) * RAD_TO_DEG)) * DEG_TO_RAD;
+        if (diff < clearance) clearance = diff;
+      }
+      if (clearance >= minAngleDiff) return candidate;
+      if (clearance > bestClearance) {
+        bestClearance = clearance;
+        bestAngle = candidate;
+      }
+    }
+    return bestAngle;
+  }
+
+  private pickFiveWindowIndex(forIdlePreview: boolean): number {
+    if (forIdlePreview) {
+      const order = [2, 1, 3, 0, 4];
+      return order[this.targets.length % order.length];
+    }
+    const occupied = new Set<number>();
+    for (let i = 0; i < this.targets.length; i++) {
+      if (this.targets[i].windowIndex >= 0) occupied.add(this.targets[i].windowIndex);
+    }
+    const fresh: number[] = [];
+    const fallback: number[] = [];
+    for (let i = 0; i < FIVE_WINDOW_XS.length; i++) {
+      if (occupied.has(i)) continue;
+      fallback.push(i);
+      if (i !== this.lastWindowIndex) fresh.push(i);
+    }
+    const pool = fresh.length > 0 ? fresh : fallback;
+    const chosen =
+      pool.length > 0
+        ? pool[Math.floor(Math.random() * pool.length)]
+        : Math.floor(Math.random() * FIVE_WINDOW_XS.length);
+    this.lastWindowIndex = chosen;
+    return chosen;
+  }
+
+  private pickSpacedHorizontalX(halfW: number, isBot: boolean, effRadius: number): number {
+    const minSpace = Math.max(this.scenario.minSpacing, isBot ? 1.15 * effRadius : effRadius * 2.4);
+    let bestX = 0;
+    let bestClearance = -1;
+    for (let attempt = 0; attempt < 24; attempt++) {
+      const cx = randRange(-halfW, halfW);
+      let clearance = 999;
+      for (let i = 0; i < this.targets.length; i++) {
+        const d = Math.abs(cx - this.targets[i].position.x);
+        if (d < clearance) clearance = d;
+      }
+      if (clearance >= minSpace) return cx;
+      if (clearance > bestClearance) {
+        bestClearance = clearance;
+        bestX = cx;
+      }
+    }
+    return bestX;
+  }
+
+  private pickSpacedSlopePosition(
+    halfW: number,
+    isBot: boolean,
+    effRadius: number,
+  ): { x: number; z: number } {
+    const minSpace = Math.max(this.scenario.minSpacing, isBot ? 1.2 * effRadius : effRadius * 2.4);
+    let bestX = 0;
+    let bestZ = -16.6;
+    let bestClearance = -1;
+    for (let attempt = 0; attempt < 28; attempt++) {
+      const cx = randRange(-halfW, halfW);
+      const cz = randRange(-17.8, -15.4);
+      let clearance = 999;
+      for (let i = 0; i < this.targets.length; i++) {
+        const other = this.targets[i];
+        const d = Math.hypot(cx - other.position.x, cz - other.position.z);
+        if (d < clearance) clearance = d;
+      }
+      if (clearance >= minSpace) return { x: cx, z: cz };
+      if (clearance > bestClearance) {
+        bestClearance = clearance;
+        bestX = cx;
+        bestZ = cz;
+      }
+    }
+    return { x: bestX, z: bestZ };
+  }
+
+  private updateLineTraceGuide(): void {
+    if (!this.scenario.lineTraceGuide || this.targets.length === 0 || this.phase === 'finished') {
+      this.lineTraceMesh.visible = false;
+      return;
+    }
+    const target = this.targets[0];
+    this.tmpLineDir.subVectors(target.position, this.lineTraceAnchor);
+    const len = this.tmpLineDir.length();
+    if (len < 0.05) {
+      this.lineTraceMesh.visible = false;
+      return;
+    }
+    this.tmpLineMid.addVectors(this.lineTraceAnchor, target.position).multiplyScalar(0.5);
+    this.tmpLineDir.divideScalar(len);
+    this.lineTraceMesh.position.copy(this.tmpLineMid);
+    this.lineTraceMesh.scale.set(1, len, 1);
+    this.lineTraceMesh.quaternion.setFromUnitVectors(UP_AXIS, this.tmpLineDir);
+    this.lineTraceMesh.visible = true;
   }
 
   private pickPreaimSpot(
@@ -3069,6 +3905,7 @@ export class AimEngine {
     distMin: number,
     distMax: number,
     avoidCenter: boolean,
+    avoidPoint: THREE.Vector3 | null = null,
   ): THREE.Vector3 {
     const minSpace = Math.max(this.scenario.minSpacing, isBot ? 1.15 * effRadius : effRadius * 2.4);
     const minY = isBot ? 0 : Math.max(effRadius + 0.45, this.scenario.spawnCenterY - halfH);
@@ -3084,10 +3921,16 @@ export class AimEngine {
 
       if (avoidCenter) {
         const distFromCenter = Math.hypot(cx, cy - this.scenario.spawnCenterY);
-        if (distFromCenter < Math.max(2.0, minSpace)) continue;
+        const maxReach = Math.hypot(halfW, halfH);
+        const minCenterDist = Math.min(Math.max(2.0, minSpace), Math.max(minSpace, maxReach * 0.52));
+        if (distFromCenter < minCenterDist) continue;
       }
 
       let clearance = 999;
+      if (avoidPoint) {
+        const da = Math.hypot(cx - avoidPoint.x, cy - avoidPoint.y, cz - avoidPoint.z);
+        if (da < clearance) clearance = da;
+      }
       for (const other of this.targets) {
         const d = Math.hypot(cx - other.position.x, cy - other.position.y, cz - other.position.z);
         if (d < clearance) clearance = d;
@@ -3107,20 +3950,50 @@ export class AimEngine {
 
   private updateIdleTargets(dt: number): void {
     const move = this.scenario.movement;
+    const spawnStyle = this.getEffectiveSpawnStyle();
+    const isHeadGlitch = spawnStyle === 'head_glitch';
+    const isSlopeRamp = spawnStyle === 'slope_ramp';
     const eye = this.getEyePosition(this.tmpEye);
     for (let i = 0; i < this.targets.length; i++) {
       const t = this.targets[i];
-      if (t.handle.shape === 'sphere' && move !== 'static' && move !== 'center_return') {
+      if (
+        t.handle.shape === 'sphere' &&
+        move !== 'static' &&
+        move !== 'center_return' &&
+        !this.scenario.decisionMode
+      ) {
         t.orbitPhase += dt * 0.9;
         t.handle.group.position.x = t.position.x + Math.sin(t.orbitPhase + i) * 0.55;
-        t.handle.group.position.y = t.position.y + Math.cos(t.orbitPhase * 1.3 + i) * 0.25;
+        t.handle.group.position.y = Math.max(
+          t.baseRadius + 0.35,
+          t.position.y + Math.cos(t.orbitPhase * 1.3 + i) * (move === 'parabolic' || move === 'falling' ? 0.45 : 0.25),
+        );
       } else if (t.handle.shape === 'bot') {
         t.stridePhase += dt * 1.6;
         if (move === 'strafe' || move === 'erratic' || move === 'kinetic') {
-          const offset = Math.sin(this.idleTimeSec * 0.85 + i * 1.7) * 1.1;
-          const vel = Math.cos(this.idleTimeSec * 0.85 + i * 1.7) * 0.85 * 1.1;
-          t.handle.group.position.x = t.position.x + offset;
-          t.handle.setStride(this.idleTimeSec * 4.2 + i, 0.35, clamp(-vel * 0.04, -0.1, 0.1));
+          if (t.isRing360) {
+            const angOff = Math.sin(this.idleTimeSec * 0.85 + i * 1.7) * 0.1;
+            const angVel = Math.cos(this.idleTimeSec * 0.85 + i * 1.7) * 0.085 * t.ringRadius;
+            const a = t.ringAngle + angOff;
+            t.handle.group.position.x = -Math.sin(a) * t.ringRadius;
+            t.handle.group.position.z = this.getRing360CenterZ() - Math.cos(a) * t.ringRadius;
+            t.handle.group.rotation.y = Math.atan2(
+              this.playerPos.x - t.handle.group.position.x,
+              this.playerPos.z - t.handle.group.position.z,
+            );
+            t.handle.setStride(this.idleTimeSec * 4.2 + i, 0.35, clamp(-angVel * 0.04, -0.1, 0.1));
+          } else {
+            const offset = Math.sin(this.idleTimeSec * 0.85 + i * 1.7) * 1.1;
+            const vel = Math.cos(this.idleTimeSec * 0.85 + i * 1.7) * 0.85 * 1.1;
+            let nextX = t.position.x + offset;
+            if (isHeadGlitch) nextX = clamp(nextX, -6.8, 6.8);
+            else if (isSlopeRamp) nextX = clamp(nextX, -6.4, 6.4);
+            t.handle.group.position.x = nextX;
+            if (isSlopeRamp) {
+              t.handle.group.position.y = getSlopeRampHeightAt(nextX);
+            }
+            t.handle.setStride(this.idleTimeSec * 4.2 + i, 0.35, clamp(-vel * 0.04, -0.1, 0.1));
+          }
         } else {
           t.handle.setStride(t.stridePhase, 0.04, 0);
         }
@@ -3131,9 +4004,17 @@ export class AimEngine {
 
   private updateActiveTargets(dt: number, now: number): void {
     const move = this.scenario.movement;
+    const spawnStyle = this.getEffectiveSpawnStyle();
+    const isHeadGlitch = spawnStyle === 'head_glitch';
+    const isSlopeRamp = spawnStyle === 'slope_ramp';
     const halfW = Math.max(1.0, this.scenario.spawnWidth * 0.5);
+    const latHalfW = isHeadGlitch
+      ? Math.min(halfW, 6.8)
+      : isSlopeRamp
+        ? Math.min(halfW, 6.4)
+        : halfW;
     const halfH = Math.max(0.2, this.scenario.spawnHeight * 0.5);
-    const speedMult = clamp(this.quickTweak.speedMultiplier || 1, 0.5, 2.0);
+    const speedMult = clamp(this.quickTweak.speedMultiplier || 1, QUICK_MULT_MIN, QUICK_MULT_MAX);
     const hitColor = this.getEffectiveHitColor();
     const baseColor = this.settings.scene.targetColor;
     const eye = this.getEyePosition(this.tmpEye);
@@ -3169,6 +4050,28 @@ export class AimEngine {
         case 'center_return':
           break;
 
+        case 'motion_return': {
+          if (t.isStaticAnchor) break;
+          t.strafeTimer -= dt;
+          if (t.strafeTimer <= 0) {
+            t.strafeDir *= -1;
+            t.strafeSpeed = randRange(this.scenario.speedMin, this.scenario.speedMax) * speedMult;
+            t.strafeTimer = randRange(
+              Math.max(0.45, this.scenario.strafeIntervalMin),
+              Math.max(0.85, this.scenario.strafeIntervalMax),
+            );
+          }
+          t.position.x += t.strafeDir * t.strafeSpeed * dt;
+          if (t.position.x > latHalfW) {
+            t.position.x = latHalfW;
+            t.strafeDir = -1;
+          } else if (t.position.x < -latHalfW) {
+            t.position.x = -latHalfW;
+            t.strafeDir = 1;
+          }
+          break;
+        }
+
         case 'strafe': {
           if (t.pauseTimer > 0) {
             t.pauseTimer -= dt;
@@ -3187,13 +4090,20 @@ export class AimEngine {
               t.pauseTimer = randRange(0.12, 0.24);
             }
           }
-          t.position.x += t.strafeDir * t.strafeSpeed * dt;
-          if (t.position.x > halfW) {
-            t.position.x = halfW;
-            t.strafeDir = -1;
-          } else if (t.position.x < -halfW) {
-            t.position.x = -halfW;
-            t.strafeDir = 1;
+          if (t.isRing360) {
+            const angularSpeed = t.strafeSpeed / Math.max(2, t.ringRadius);
+            t.ringAngle += t.strafeDir * angularSpeed * dt;
+            t.position.x = -Math.sin(t.ringAngle) * t.ringRadius;
+            t.position.z = this.getRing360CenterZ() - Math.cos(t.ringAngle) * t.ringRadius;
+          } else {
+            t.position.x += t.strafeDir * t.strafeSpeed * dt;
+            if (t.position.x > latHalfW) {
+              t.position.x = latHalfW;
+              t.strafeDir = -1;
+            } else if (t.position.x < -latHalfW) {
+              t.position.x = -latHalfW;
+              t.strafeDir = 1;
+            }
           }
           break;
         }
@@ -3211,15 +4121,21 @@ export class AimEngine {
           }
           const targetVx = t.strafeDir * t.strafeSpeed;
           t.velocity.x = moveToward(t.velocity.x, targetVx, 58 * dt);
-          t.position.x += t.velocity.x * dt;
-          if (t.position.x > halfW) {
-            t.position.x = halfW;
-            t.strafeDir = -1;
-            t.velocity.x = -Math.abs(t.velocity.x);
-          } else if (t.position.x < -halfW) {
-            t.position.x = -halfW;
-            t.strafeDir = 1;
-            t.velocity.x = Math.abs(t.velocity.x);
+          if (t.isRing360) {
+            t.ringAngle += (t.velocity.x / Math.max(2, t.ringRadius)) * dt;
+            t.position.x = -Math.sin(t.ringAngle) * t.ringRadius;
+            t.position.z = this.getRing360CenterZ() - Math.cos(t.ringAngle) * t.ringRadius;
+          } else {
+            t.position.x += t.velocity.x * dt;
+            if (t.position.x > latHalfW) {
+              t.position.x = latHalfW;
+              t.strafeDir = -1;
+              t.velocity.x = -Math.abs(t.velocity.x);
+            } else if (t.position.x < -latHalfW) {
+              t.position.x = -latHalfW;
+              t.strafeDir = 1;
+              t.velocity.x = Math.abs(t.velocity.x);
+            }
           }
           break;
         }
@@ -3240,32 +4156,37 @@ export class AimEngine {
           const wave = 0.5 + 0.5 * Math.sin(t.orbitPhase * 1.35);
           const surgeSpeed = minS + (maxS - minS) * wave;
           t.position.x += t.strafeDir * surgeSpeed * dt;
-          if (t.position.x > halfW) {
-            t.position.x = halfW;
+          if (t.position.x > latHalfW) {
+            t.position.x = latHalfW;
             t.strafeDir = -1;
-          } else if (t.position.x < -halfW) {
-            t.position.x = -halfW;
+          } else if (t.position.x < -latHalfW) {
+            t.position.x = -latHalfW;
             t.strafeDir = 1;
           }
 
-          const depthSpan = Math.max(0, (this.scenario.distanceMax - this.scenario.distanceMin) * 0.45);
-          if (depthSpan > 0.05) {
-            t.position.z = t.orbitCenterZ + Math.sin(t.orbitPhase * 0.65) * depthSpan;
+          if (!isHeadGlitch && !isSlopeRamp) {
+            const depthSpan = Math.max(0, (this.scenario.distanceMax - this.scenario.distanceMin) * 0.45);
+            if (depthSpan > 0.05) {
+              t.position.z = t.orbitCenterZ + Math.sin(t.orbitPhase * 0.65) * depthSpan;
+            }
           }
 
-          // Occasional jump arc
+          // Occasional jump arc relative to active ground height (supports slope ramp)
+          const baseGroundY = isSlopeRamp ? getSlopeRampHeightAt(t.position.x) : 0;
           t.jumpTimer -= dt;
-          if (t.jumpTimer <= 0 && t.position.y <= 0.001) {
+          if (t.jumpTimer <= 0 && t.position.y <= baseGroundY + 0.001) {
             t.verticalVel = randRange(4.8, 6.2);
             t.jumpTimer = randRange(1.8, 3.6);
           }
-          if (t.position.y > 0 || t.verticalVel > 0) {
+          if (t.position.y > baseGroundY || t.verticalVel > 0) {
             t.verticalVel -= 15.5 * dt;
             t.position.y += t.verticalVel * dt;
-            if (t.position.y < 0) {
-              t.position.y = 0;
+            if (t.position.y < baseGroundY) {
+              t.position.y = baseGroundY;
               t.verticalVel = 0;
             }
+          } else {
+            t.position.y = baseGroundY;
           }
           break;
         }
@@ -3348,6 +4269,70 @@ export class AimEngine {
           break;
         }
 
+        case 'parabolic': {
+          // Aimlabs Popcorn: energetic gravity arcs bouncing cleanly off floor & lateral walls
+          const minY = t.baseRadius + 0.35;
+          const maxY = 10.8;
+          t.velocity.y -= 11.2 * speedMult * dt;
+          t.position.x += t.velocity.x * dt;
+          t.position.y += t.velocity.y * dt;
+
+          if (t.position.x > halfW) {
+            t.position.x = halfW;
+            t.velocity.x = -Math.abs(t.velocity.x);
+          } else if (t.position.x < -halfW) {
+            t.position.x = -halfW;
+            t.velocity.x = Math.abs(t.velocity.x);
+          }
+          if (t.position.y <= minY) {
+            t.position.y = minY;
+            t.velocity.y = randRange(6.2, 9.6) * Math.sqrt(speedMult);
+          } else if (t.position.y >= maxY) {
+            t.position.y = maxY;
+            t.velocity.y = -Math.abs(t.velocity.y) * 0.55;
+          }
+          break;
+        }
+
+        case 'falling': {
+          // High-altitude gravity drop-track with smooth capped terminal speed & high re-drop
+          const floorY = Math.max(0.65, t.baseRadius + 0.35);
+          const maxFallSpeed = 7.2 * speedMult;
+          t.velocity.y = Math.max(-maxFallSpeed, t.velocity.y - 4.8 * speedMult * dt);
+          t.position.x += t.velocity.x * dt;
+          t.position.y += t.velocity.y * dt;
+
+          if (t.position.x > halfW) {
+            t.position.x = halfW;
+            t.velocity.x = -Math.abs(t.velocity.x);
+          } else if (t.position.x < -halfW) {
+            t.position.x = -halfW;
+            t.velocity.x = Math.abs(t.velocity.x);
+          }
+          if (t.position.y <= floorY) {
+            const distMin = Math.max(6, this.scenario.distanceMin);
+            const distMax = Math.max(distMin, this.scenario.distanceMax);
+            t.position.x = randRange(-halfW * 0.85, halfW * 0.85);
+            t.position.y = 6.2;
+            t.position.z = -randRange(distMin, distMax);
+            const nextSpeed = randRange(this.scenario.speedMin, this.scenario.speedMax) * speedMult;
+            const nextDir =
+              Math.abs(t.position.x) > 0.4
+                ? t.position.x > 0
+                  ? -1
+                  : 1
+                : Math.random() < 0.5
+                  ? -1
+                  : 1;
+            t.strafeDir = nextDir;
+            t.velocity.set(nextDir * nextSpeed, -0.6 * speedMult, 0);
+            t.hasPrevAngles = false;
+            const pan = computeStereoPan(eye, this.yawRad, t.position);
+            this.audio.playBotFootstep({ pan, distanceAtten: 0.42 });
+          }
+          break;
+        }
+
         case 'peek':
         case 'iso_peek': {
           const step = Math.max(1.2, t.strafeSpeed) * dt;
@@ -3375,6 +4360,11 @@ export class AimEngine {
         }
       }
 
+      // Keep bots moving on slope_ramp flush with the inclined deck
+      if (isSlopeRamp && isBot && move !== 'kinetic') {
+        t.position.y = getSlopeRampHeightAt(t.position.x);
+      }
+
       // Sync mesh transform, distance-aware bot outline, lateral strafe lean, and peek footsteps
       t.handle.group.position.copy(t.position);
       if (isBot) {
@@ -3389,6 +4379,8 @@ export class AimEngine {
         const moveDz = t.position.z - prevZ;
         const movedDist = Math.hypot(moveDx, moveDz);
         const instSpeed = dt > 1e-4 ? movedDist / dt : 0;
+        const groundY = isSlopeRamp ? getSlopeRampHeightAt(t.position.x) : 0;
+        const botGrounded = t.position.y <= groundY + 0.05;
 
         // Compute horizontal strafe lean relative to bot's facing right axis
         const fwdLen = Math.max(1e-4, Math.hypot(toPlayerX, toPlayerZ));
@@ -3396,12 +4388,12 @@ export class AimEngine {
         const botRightZ = -toPlayerX / fwdLen;
         const latVel = dt > 1e-4 ? (moveDx * botRightX + moveDz * botRightZ) / dt : 0;
         const targetLean =
-          instSpeed > 0.25 && t.position.y <= 0.05
+          instSpeed > 0.25 && botGrounded
             ? clamp((-latVel / 5.4) * 0.11, -0.14, 0.14)
             : 0;
         t.smoothLeanRad += (targetLean - t.smoothLeanRad) * leanLerp;
 
-        if (instSpeed > 0.25 && t.position.y <= 0.05) {
+        if (instSpeed > 0.25 && botGrounded) {
           t.stridePhase += dt * (4.5 + instSpeed * 1.65);
           t.handle.setStride(t.stridePhase, clamp(instSpeed / 5.4, 0, 1), t.smoothLeanRad);
 
@@ -3441,23 +4433,79 @@ export class AimEngine {
       }
       t.wasOccluded = nowOccluded;
 
-      // Finite despawn lifetime (e.g., reaction-single, quick-scope)
+      // Finite despawn lifetime + declarative shrink/grow-and-pop modulation
       if (t.hasLifetime) {
         t.lifetimeRemainingSec -= dt;
         if (t.lifetimeRemainingSec <= 0) {
           this.streak = 0;
+          if (this.scenario.decisionMode && t.decisionRole !== 'none') {
+            this.audio.playError();
+            this.clearTargets();
+            this.spawnDecisionCue(false);
+            break;
+          }
+          if (this.scenario.growAndPop) {
+            this.audio.playError();
+          }
           this.removeTarget(t);
           this.scheduleReplacementSpawn();
+          continue;
+        }
+
+        if (t.initialLifetimeSec > 0) {
+          const ageSec = Math.max(0, t.initialLifetimeSec - t.lifetimeRemainingSec);
+          const lifeFrac = clamp(ageSec / t.initialLifetimeSec, 0, 1);
+
+          if (this.scenario.growAndPop) {
+            if (lifeFrac <= 0.75) {
+              t.dynamicScaleFactor = 0.42 + (1.12 - 0.42) * (lifeFrac / 0.75);
+            } else {
+              const tail = (lifeFrac - 0.75) / 0.25;
+              t.dynamicScaleFactor = 1.12 + Math.sin(tail * Math.PI * 3) * 0.045;
+            }
+            t.handle.group.scale.setScalar(
+              Math.max(0.05, t.smoothQuickScale * t.dynamicScaleFactor),
+            );
+
+            if (lifeFrac >= 0.85) {
+              const pulse = 0.5 + 0.5 * Math.sin(ageSec * 36);
+              const warnHex = pulse > 0.35 ? '#FF2E3B' : null;
+              t.colorOverrideHex = warnHex;
+              t.handle.setColorOverride?.(warnHex);
+              t.handle.setHitFlash(pulse * 0.45, '#FF2E3B', baseColor);
+              t.popWarningActive = true;
+            } else if (t.popWarningActive) {
+              t.colorOverrideHex = null;
+              t.handle.setColorOverride?.(null);
+              t.handle.setHitFlash(0, hitColor, baseColor);
+              t.popWarningActive = false;
+            }
+          } else if (this.scenario.shrinkOverLifetime) {
+            t.dynamicScaleFactor = 1.0 - lifeFrac * 0.56; // 1.0x -> 0.44x
+            t.handle.group.scale.setScalar(
+              Math.max(0.05, t.smoothQuickScale * t.dynamicScaleFactor),
+            );
+          }
         }
       }
+    }
+
+    if (this.scenario.lineTraceGuide) {
+      this.updateLineTraceGuide();
     }
   }
 
   private removeTarget(target: ActiveTarget): void {
+    if (target.gridCell >= 0) {
+      this.lastKilledGridCell = target.gridCell;
+    }
     const idx = this.targets.indexOf(target);
     if (idx !== -1) this.targets.splice(idx, 1);
     this.targetsGroup.remove(target.handle.group);
     target.handle.dispose();
+    if (this.scenario.lineTraceGuide && this.targets.length === 0) {
+      this.lineTraceMesh.visible = false;
+    }
   }
 
   private clearTargets(): void {
@@ -3467,6 +4515,9 @@ export class AimEngine {
     }
     this.targets = [];
     this.pendingSpawns = [];
+    this.lastKilledGridCell = -1;
+    this.lastWindowIndex = -1;
+    this.lineTraceMesh.visible = false;
   }
 
   private findClosestTargetForTrajectory(): ActiveTarget | null {
@@ -3474,6 +4525,11 @@ export class AimEngine {
 
     if (this.scenario.scoringMode === 'schulte') {
       return this.targets.find((t) => t.gridNumber === this.schulteNext && !t.gridCleared) ?? null;
+    }
+
+    if (this.scenario.decisionMode && this.decisionPhase === 'choice') {
+      const match = this.targets.find((t) => t.decisionRole === 'match');
+      if (match) return match;
     }
 
     const eye = this.getEyePosition(this.tmpEye);
@@ -3502,10 +4558,30 @@ export class AimEngine {
   }
 
   // =========================================================================
-  // Flash-Dodge Subsystem (背闪模式)
+  // 6-Agent Flash-Dodge Subsystem + Chaos Mode (背闪模式 / 耍起模式)
   // =========================================================================
 
   private scheduleNextFlash(isFirst: boolean): void {
+    if (this.settings.flash.chaosMode) {
+      if (isFirst) {
+        this.chaosForcedSide = null;
+        this.lastFlashWasChaosDouble = false;
+        this.nextFlashTimerSec = randRange(1.1, 1.7);
+        return;
+      }
+      // Occasional rapid 0.85s follow-up double flash from the opposite side
+      if (!this.lastFlashWasChaosDouble && Math.random() < 0.32) {
+        this.chaosForcedSide = this.lastFlashSide === -1 ? 1 : -1;
+        this.nextFlashTimerSec = 0.85;
+        return;
+      }
+      this.chaosForcedSide = null;
+      this.nextFlashTimerSec = randRange(1.3, 2.9);
+      return;
+    }
+
+    this.chaosForcedSide = null;
+    this.lastFlashWasChaosDouble = false;
     const minS = Math.max(1.5, this.settings.flash.intervalMinSec);
     const maxS = Math.max(minS, this.settings.flash.intervalMaxSec);
     const base = randRange(minS, maxS);
@@ -3547,21 +4623,111 @@ export class AimEngine {
     const orb = this.activeFlash;
     orb.elapsed += dt;
     const u = clamp(orb.elapsed / orb.fuseSec, 0, 1);
+    const eye = this.getEyePosition(this.tmpEye);
 
-    // Smooth parabolic throw trajectory
-    orb.group.position.lerpVectors(orb.startPos, orb.endPos, 1 - Math.pow(1 - u, 2));
-    orb.group.position.y += Math.sin(u * Math.PI) * orb.arcHeight;
+    // Distinctive per-agent 3D flight trajectory
+    switch (orb.spawnKind) {
+      case 'curve_side': {
+        // Phoenix: rapid horizontal curved snap along quadratic Bezier
+        const s = 1 - Math.pow(1 - u, 2.35);
+        const inv = 1 - s;
+        orb.group.position.set(
+          inv * inv * orb.startPos.x + 2 * inv * s * orb.midPos.x + s * s * orb.endPos.x,
+          inv * inv * orb.startPos.y + 2 * inv * s * orb.midPos.y + s * s * orb.endPos.y,
+          inv * inv * orb.startPos.z + 2 * inv * s * orb.midPos.z + s * s * orb.endPos.z,
+        );
+        break;
+      }
 
-    // Rapid bright charging pulse right before detonation
-    const pulse = 1 + Math.sin(orb.elapsed * (18 + u * 28)) * 0.25 + u * 0.55;
+      case 'wall_charge': {
+        // Breach: fixed pulsing seismic charge on wall ahead/side with tight jitter before pop
+        const jitter = Math.sin(orb.elapsed * 58) * 0.035 * u;
+        orb.group.position.set(
+          orb.endPos.x + jitter,
+          orb.endPos.y + Math.cos(orb.elapsed * 46) * 0.025 * u,
+          orb.endPos.z,
+        );
+        break;
+      }
+
+      case 'bounce_orb': {
+        // Yoru: drops and bounces once at t ~= 0.35 with crystalline bounce cue
+        const bounceU = 0.35;
+        if (u < bounceU) {
+          const seg = u / bounceU;
+          orb.group.position.lerpVectors(orb.startPos, orb.midPos, seg);
+          orb.group.position.y += Math.sin(seg * Math.PI) * 0.35;
+        } else {
+          if (!orb.bouncePlayed) {
+            orb.bouncePlayed = true;
+            const bouncePan = computeStereoPan(eye, this.yawRad, orb.midPos);
+            this.audio.playFlashBounce({ pan: bouncePan }, 'yoru');
+          }
+          const seg = (u - bounceU) / (1 - bounceU);
+          const eased = 1 - Math.pow(1 - seg, 1.75);
+          orb.group.position.lerpVectors(orb.midPos, orb.endPos, eased);
+          orb.group.position.y += Math.sin(seg * Math.PI) * orb.arcHeight;
+        }
+        break;
+      }
+
+      case 'sky_hawk': {
+        // Skye: emerald hawk gliding forward & downward from upper left/right sky
+        const inv = 1 - u;
+        orb.group.position.set(
+          inv * inv * orb.startPos.x + 2 * inv * u * orb.midPos.x + u * u * orb.endPos.x,
+          inv * inv * orb.startPos.y +
+            2 * inv * u * orb.midPos.y +
+            u * u * orb.endPos.y +
+            Math.sin(u * Math.PI * 3) * 0.16 * (1 - u),
+          inv * inv * orb.startPos.z + 2 * inv * u * orb.midPos.z + u * u * orb.endPos.z,
+        );
+        break;
+      }
+
+      case 'high_pop': {
+        // KAY/O: parabolic high lob slowing cleanly near apex
+        const s = 1 - Math.pow(1 - u, 2.3);
+        orb.group.position.lerpVectors(orb.startPos, orb.endPos, s);
+        orb.group.position.y += Math.sin(u * Math.PI) * orb.arcHeight;
+        break;
+      }
+
+      case 'cs2_lob': {
+        // CS2: high lob with crisp metallic mid-air/floor bounce ping at t ~= 0.42
+        const bounceU = 0.42;
+        if (u < bounceU) {
+          const seg = u / bounceU;
+          orb.group.position.lerpVectors(orb.startPos, orb.midPos, seg);
+          orb.group.position.y += Math.sin(seg * Math.PI) * 1.35;
+        } else {
+          if (!orb.bouncePlayed) {
+            orb.bouncePlayed = true;
+            const bouncePan = computeStereoPan(eye, this.yawRad, orb.midPos);
+            this.audio.playFlashBounce({ pan: bouncePan }, 'cs2');
+          }
+          const seg = (u - bounceU) / (1 - bounceU);
+          const eased = 1 - Math.pow(1 - seg, 1.95);
+          orb.group.position.lerpVectors(orb.midPos, orb.endPos, eased);
+          orb.group.position.y += Math.sin(seg * Math.PI) * orb.arcHeight;
+        }
+        break;
+      }
+    }
+
+    // Rapid bright charging pulse right before detonation (extra expanding ring feel for wall_charge)
+    const pulse =
+      orb.spawnKind === 'wall_charge'
+        ? 0.72 + u * 2.15 + Math.sin(orb.elapsed * (24 + u * 34)) * 0.24
+        : 1 + Math.sin(orb.elapsed * (18 + u * 28)) * 0.25 + u * 0.6;
     orb.haloMesh.scale.setScalar(pulse);
-    orb.haloMat.opacity = 0.45 + u * 0.48;
+    orb.haloMat.opacity = 0.45 + u * 0.5;
 
     // Update directional warning indicator relative to current camera heading
     this.flashWarningDir = this.computeFlashWarningDir(orb.group.position);
 
     if (orb.elapsed >= orb.fuseSec) {
-      this.detonateFlashOrb(orb.group.position);
+      this.detonateFlashOrb(orb);
       this.clearActiveFlash();
       this.flashWarningDir = null;
       this.scheduleNextFlash(false);
@@ -3570,47 +4736,106 @@ export class AimEngine {
   }
 
   private spawnFlashOrb(): void {
-    const types = this.settings.flash.flashTypes;
-    const enabled: Array<'popLeftRight' | 'highSky' | 'peekCorner'> = [];
-    if (types.popLeftRight) enabled.push('popLeftRight');
-    if (types.highSky) enabled.push('highSky');
-    if (types.peekCorner) enabled.push('peekCorner');
-    const chosen =
-      enabled.length > 0 ? enabled[Math.floor(Math.random() * enabled.length)] : 'popLeftRight';
+    const enabledAgents = getEnabledFlashAgents(this.settings.flash);
+    const agent = enabledAgents[Math.floor(Math.random() * enabledAgents.length)];
+    const spec = FLASH_AGENT_SPECS[agent];
+
+    const side: -1 | 1 =
+      this.chaosForcedSide !== null
+        ? this.chaosForcedSide
+        : this.scenario.arena === 'peek_corner' && Math.random() < 0.6
+          ? -1
+          : Math.random() < 0.5
+            ? -1
+            : 1;
+    this.lastFlashWasChaosDouble = this.chaosForcedSide !== null;
+    this.chaosForcedSide = null;
+    this.lastFlashSide = side;
 
     const px = this.playerPos.x;
     const pz = this.playerPos.z;
+    const useHeadingBasis = this.getEffectiveSpawnStyle() === 'ring_360';
+    const fwdX = useHeadingBasis ? -Math.sin(this.yawRad) : 0;
+    const fwdZ = useHeadingBasis ? -Math.cos(this.yawRad) : -1;
+    const rightX = useHeadingBasis ? Math.cos(this.yawRad) : 1;
+    const rightZ = useHeadingBasis ? -Math.sin(this.yawRad) : 0;
+
+    const placeRel = (lateral: number, height: number, forwardDist: number, out: THREE.Vector3) =>
+      out.set(
+        px + rightX * lateral + fwdX * forwardDist,
+        height,
+        pz + rightZ * lateral + fwdZ * forwardDist,
+      );
+
     const startPos = new THREE.Vector3();
+    const midPos = new THREE.Vector3();
     const endPos = new THREE.Vector3();
     let arcHeight = 0.9;
 
-    if (chosen === 'popLeftRight') {
-      const side = Math.random() < 0.5 ? -1 : 1;
-      startPos.set(px + side * 11.5, 1.8, pz - randRange(8.5, 11.5));
-      endPos.set(px + side * randRange(4.8, 7.6), randRange(2.3, 3.6), pz - randRange(7.5, 10.5));
-      arcHeight = 1.1;
-    } else if (chosen === 'highSky') {
-      const ox = randRange(-3.2, 3.2);
-      startPos.set(px + ox * 1.4, 2.2, pz - 15.5);
-      endPos.set(px + ox, randRange(5.8, 7.4), pz - randRange(9.5, 12.0));
-      arcHeight = 2.0;
-    } else {
-      const side = this.scenario.arena === 'peek_corner' ? -1 : Math.random() < 0.5 ? -1 : 1;
-      startPos.set(px + side * 4.2, 1.7, pz - 14.2);
-      endPos.set(px + side * randRange(0.9, 2.6), randRange(2.0, 2.8), pz - randRange(11.0, 13.0));
-      arcHeight = 0.65;
+    switch (spec.spawnKind) {
+      case 'curve_side':
+        placeRel(side * 10.4, randRange(1.6, 2.1), randRange(10.5, 13.0), startPos);
+        placeRel(side * 8.4, randRange(2.1, 2.6), randRange(6.8, 8.6), midPos);
+        placeRel(side * randRange(2.3, 4.6), randRange(2.0, 2.8), randRange(7.4, 9.6), endPos);
+        arcHeight = 0;
+        break;
+
+      case 'wall_charge': {
+        const wallLat = side * randRange(2.6, 6.2);
+        const wallDist = this.scenario.arena === 'peek_corner' ? 13.9 : randRange(11.5, 14.2);
+        const wallY = randRange(2.0, 3.0);
+        placeRel(wallLat, wallY, wallDist, startPos);
+        midPos.copy(startPos);
+        endPos.copy(startPos);
+        arcHeight = 0;
+        break;
+      }
+
+      case 'bounce_orb':
+        placeRel(side * 9.8, randRange(2.6, 3.4), randRange(12.8, 14.8), startPos);
+        placeRel(side * randRange(6.2, 8.0), 0.38, randRange(9.6, 11.6), midPos);
+        placeRel(side * randRange(2.8, 5.2), randRange(2.2, 3.1), randRange(8.0, 10.2), endPos);
+        arcHeight = 0.85;
+        break;
+
+      case 'sky_hawk':
+        placeRel(side * randRange(7.4, 10.4), randRange(6.2, 7.6), randRange(15.5, 18.0), startPos);
+        placeRel(side * randRange(4.0, 6.2), randRange(4.8, 5.7), randRange(11.8, 13.8), midPos);
+        placeRel(side * randRange(1.4, 3.8), randRange(3.1, 4.2), randRange(8.4, 10.5), endPos);
+        arcHeight = 0;
+        break;
+
+      case 'high_pop':
+        placeRel(side * randRange(3.2, 5.8), 1.9, randRange(14.8, 17.2), startPos);
+        placeRel(side * randRange(0.8, 3.4), randRange(5.2, 6.6), randRange(9.2, 11.6), endPos);
+        midPos.addVectors(startPos, endPos).multiplyScalar(0.5);
+        arcHeight = 2.35;
+        break;
+
+      case 'cs2_lob':
+        placeRel(side * randRange(6.8, 9.4), 2.3, randRange(15.0, 17.5), startPos);
+        placeRel(side * randRange(4.4, 6.5), 0.35, randRange(11.4, 13.4), midPos);
+        placeRel(side * randRange(1.8, 4.4), randRange(4.0, 5.4), randRange(8.6, 10.8), endPos);
+        arcHeight = 1.15;
+        break;
     }
+
+    const userFuse = clamp(this.settings.flash.fuseTimeSec || 0.72, 0.3, 2.5);
+    const fuseSec =
+      this.settings.flash.frequencyPreset === 'custom'
+        ? clamp(spec.defaultFuseSec * (userFuse / 0.72), 0.32, 2.5)
+        : spec.defaultFuseSec;
 
     const group = new THREE.Group();
     group.position.copy(startPos);
 
-    const coreMat = new THREE.MeshBasicMaterial({ color: '#FFFFFF' });
+    const coreMat = new THREE.MeshBasicMaterial({ color: spec.orbColorHex });
     const coreMesh = new THREE.Mesh(this.flashOrbGeo, coreMat);
 
     const haloMat = new THREE.MeshBasicMaterial({
-      color: this.settings.flash.darkFlash ? '#C4B5FD' : '#FEF08A',
+      color: spec.haloColorHex,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.58,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
@@ -3620,21 +4845,31 @@ export class AimEngine {
     this.flashGroup.add(group);
 
     this.activeFlash = {
+      agent,
+      spawnKind: spec.spawnKind,
+      side,
       group,
       coreMat,
       haloMesh,
       haloMat,
       startPos,
+      midPos,
       endPos,
       arcHeight,
       elapsed: 0,
-      fuseSec: clamp(this.settings.flash.fuseTimeSec, 0.3, 2.5),
+      fuseSec,
+      bouncePlayed: false,
+      warningLabel: spec.shortName,
+      warningColorHex: spec.orbColorHex,
+      blindTintHex: spec.blindTintHex,
     };
 
     this.flashWarningDir = this.computeFlashWarningDir(endPos);
+    this.flashWarningLabel = spec.shortName;
+    this.flashWarningColorHex = spec.orbColorHex;
     const eye = this.getEyePosition(this.tmpEye);
     const throwPan = computeStereoPan(eye, this.yawRad, startPos);
-    this.audio.playFlashThrow({ pan: throwPan });
+    this.audio.playFlashThrow({ pan: throwPan }, agent, this.settings.audio.flashSoundStyle);
     this.emitHud(true);
   }
 
@@ -3650,7 +4885,8 @@ export class AimEngine {
     return 'center';
   }
 
-  private detonateFlashOrb(orbPos: THREE.Vector3): void {
+  private detonateFlashOrb(orb: ActiveFlashOrb): void {
+    const orbPos = orb.group.position;
     const eye = this.getEyePosition(this.tmpEye);
     const occluded = this.isPointOccludedFromEye(eye, orbPos, true);
     const evaluation = evaluateFlashDetonation({
@@ -3661,6 +4897,7 @@ export class AimEngine {
     });
 
     this.flashesTotal += 1;
+    this.lastBlindTintHex = this.settings.flash.darkFlash ? '#090C10' : orb.blindTintHex;
 
     switch (evaluation.outcome) {
       case 'occluded':
@@ -3683,7 +4920,7 @@ export class AimEngine {
         this.blindHoldSec = Math.max(this.blindHoldSec, evaluation.holdSec);
         this.flashFeedbackText = '部分致盲';
         this.flashFeedbackTimerSec = 1.35;
-        this.audio.playFlashPop(evaluation.blindRatio, { pan: evaluation.pan });
+        this.audio.playFlashPop(evaluation.blindRatio, { pan: evaluation.pan }, orb.agent);
         break;
 
       case 'blind':
@@ -3691,17 +4928,47 @@ export class AimEngine {
         this.blindHoldSec = Math.max(this.blindHoldSec, evaluation.holdSec);
         this.flashFeedbackText = '全白致盲！';
         this.flashFeedbackTimerSec = 1.45;
-        this.audio.playFlashPop(evaluation.blindRatio, { pan: evaluation.pan });
+        this.audio.playFlashPop(evaluation.blindRatio, { pan: evaluation.pan }, orb.agent);
         break;
     }
   }
 
   private clearActiveFlash(): void {
+    this.flashWarningLabel = null;
+    this.flashWarningColorHex = null;
     if (!this.activeFlash) return;
     this.flashGroup.remove(this.activeFlash.group);
     this.activeFlash.coreMat.dispose();
     this.activeFlash.haloMat.dispose();
     this.activeFlash = null;
+  }
+
+  private computeRing360OffscreenDir(): 'left' | 'right' | 'behind' | null {
+    if (this.phase !== 'running' || this.targets.length === 0) return null;
+    const eye = this.getEyePosition(this.tmpEye);
+    const curYawDeg = this.getEffectiveYawDeg();
+    const halfFovDeg = Math.max(10, this.actualHfovDeg * 0.5);
+
+    let closestRelDeg: number | null = null;
+    let closestAbsDeg = Infinity;
+    for (let i = 0; i < this.targets.length; i++) {
+      const t = this.targets[i];
+      if (!t.handle.group.visible) continue;
+      const aimPt = t.handle.getAimPointWorld(this.tmpAuxPt, t.handle.shape === 'bot');
+      worldPointToYawPitchDegInto(eye, aimPt, this.tmpClosestAngles);
+      const relDeg = wrapDeg(this.tmpClosestAngles.yawDeg - curYawDeg);
+      const absDeg = Math.abs(relDeg);
+      if (absDeg < closestAbsDeg) {
+        closestAbsDeg = absDeg;
+        closestRelDeg = relDeg;
+      }
+    }
+
+    if (closestRelDeg === null) return null;
+    if (closestAbsDeg > 125) return 'behind';
+    if (closestRelDeg > halfFovDeg) return 'left';
+    if (closestRelDeg < -halfFovDeg) return 'right';
+    return null;
   }
 
   // =========================================================================
@@ -3778,7 +5045,10 @@ export class AimEngine {
       activeSlot: this.activeSlot,
       flashState: {
         blindAlpha: clamp(this.blindAlpha, 0, 1),
+        blindTintHex: this.settings.flash.darkFlash ? '#090C10' : this.lastBlindTintHex,
         warningDir: this.flashWarningDir,
+        warningLabel: this.flashWarningLabel,
+        warningColorHex: this.flashWarningColorHex,
         feedbackText: this.flashFeedbackText,
         dodged: this.flashesDodged,
         total: this.flashesTotal,
@@ -3786,6 +5056,13 @@ export class AimEngine {
       hitMarker: { ...this.hitMarker },
       schulteNext: this.scenario.scoringMode === 'schulte' ? this.schulteNext : undefined,
       preaimLastErrorDeg: this.scenario.measurePreaim ? this.preaimLastErrorDeg : undefined,
+      offscreenDir:
+        this.getEffectiveSpawnStyle() === 'ring_360' ? this.computeRing360OffscreenDir() : null,
+      decisionCueHex:
+        this.scenario.decisionMode && this.phase === 'running' ? this.decisionCueColor : null,
+      detectionWaiting: this.scenario.detectionMode
+        ? this.phase === 'running' && this.targets.length === 0
+        : false,
       moveErrorNorm: this.moveErrorNorm,
       fireErrorNorm: this.fireErrorNorm,
     };
@@ -3817,7 +5094,7 @@ export class AimEngine {
 
     const summary = this.tracker.getSummary(isTracking);
     const counterStrafeRate =
-      this.scenario.requireCounterStrafe && this.csTotalShots > 0
+      (this.isCounterStrafeRequired() || this.csTotalShots > 0) && this.csTotalShots > 0
         ? clamp(this.csCleanShots / this.csTotalShots, 0, 1)
         : 1;
 
@@ -3935,6 +5212,15 @@ function moveToward(current: number, target: number, maxDelta: number): number {
 function randRange(min: number, max: number): number {
   if (max <= min) return min;
   return min + Math.random() * (max - min);
+}
+
+function normalizeQuickTweak(qt: QuickTweak): QuickTweak {
+  return {
+    sizeMultiplier: clamp(qt.sizeMultiplier || 1, QUICK_MULT_MIN, QUICK_MULT_MAX),
+    speedMultiplier: clamp(qt.speedMultiplier || 1, QUICK_MULT_MIN, QUICK_MULT_MAX),
+    durationSec: qt.durationSec,
+    forceCounterStrafe: Boolean(qt.forceCounterStrafe),
+  };
 }
 
 function clamp(v: number, min: number, max: number): number {

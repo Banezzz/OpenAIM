@@ -8,8 +8,8 @@ import type {
 
 const MODE_DRILLS: Record<TunerMode, string[]> = {
   basic: ['four-target', 'bot-tracking', 'single-chain', 'three-target', 'center-return'],
-  sniper: ['quick-scope', 'angle-hold', 'quick-scope', 'center-return', 'quick-scope'],
-  micro: ['three-target-micro', 'six-target', 'headshot-line', 'three-target', 'reactive-track'],
+  sniper: ['quick-scope', 'sniper-hold', 'sniper-flick', 'sniper-micro', 'five-window-sniper'],
+  micro: ['three-target-micro', 'six-target', 'micro-track', 'headshot-line', 'al-microshot'],
 };
 
 const INITIAL_SPREAD: Record<TunerMode, number> = {

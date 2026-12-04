@@ -25,6 +25,9 @@ const VALID_ARENAS: Set<ArenaLayout> = new Set([
   'peek_corner',
   'iso_duel',
   'preaim_corridor',
+  'five_windows',
+  'head_glitch',
+  'slope_ramp',
 ]);
 const VALID_SHAPES: Set<TargetShape> = new Set(['sphere', 'bot', 'grid_number']);
 const VALID_MOVEMENTS: Set<MovementPattern> = new Set([
@@ -36,14 +39,22 @@ const VALID_MOVEMENTS: Set<MovementPattern> = new Set([
   'floating',
   'peek',
   'center_return',
+  'motion_return',
   'iso_peek',
   'bounce',
+  'parabolic',
+  'falling',
 ]);
 const VALID_SPAWN_STYLES: Set<SpawnStyle> = new Set([
   'default',
   'preaim_corridor',
   'peek_corner',
   'iso_duel',
+  'grid_4x4',
+  'ring_360',
+  'five_windows',
+  'head_glitch',
+  'slope_ramp',
 ]);
 const VALID_TAGS: Set<ScenarioTag> = new Set([
   '定位',
@@ -55,6 +66,8 @@ const VALID_TAGS: Set<ScenarioTag> = new Set([
   '架枪',
   '狙击',
   '专注',
+  '360°',
+  'AimLab',
   '自定义',
 ]);
 const VALID_WEAPONS: Set<WeaponId> = new Set([
@@ -133,6 +146,12 @@ export function sanitizeSharedScenario(raw: unknown): ScenarioConfig | null {
       typeof r.botCounterStrafePause === 'boolean' ? r.botCounterStrafePause : undefined,
     enableRecoilPattern:
       typeof r.enableRecoilPattern === 'boolean' ? r.enableRecoilPattern : undefined,
+    shrinkOverLifetime:
+      typeof r.shrinkOverLifetime === 'boolean' ? r.shrinkOverLifetime : undefined,
+    growAndPop: typeof r.growAndPop === 'boolean' ? r.growAndPop : undefined,
+    decisionMode: typeof r.decisionMode === 'boolean' ? r.decisionMode : undefined,
+    detectionMode: typeof r.detectionMode === 'boolean' ? r.detectionMode : undefined,
+    lineTraceGuide: typeof r.lineTraceGuide === 'boolean' ? r.lineTraceGuide : undefined,
     recommendedBpm:
       typeof r.recommendedBpm === 'number' && Number.isFinite(r.recommendedBpm)
         ? Math.round(clampNum(r.recommendedBpm, 110, 60, 220))
@@ -141,7 +160,7 @@ export function sanitizeSharedScenario(raw: unknown): ScenarioConfig | null {
       ? (r.targetShape as TargetShape)
       : base.targetShape,
     targetCount: Math.round(clampNum(r.targetCount, base.targetCount, 1, 25)),
-    targetRadius: clampNum(r.targetRadius, base.targetRadius, 0.08, 2.5),
+    targetRadius: clampNum(r.targetRadius, base.targetRadius, 0.05, 2.5),
     targetHp: Math.round(clampNum(r.targetHp, base.targetHp, 1, 99999)),
     headshotOnly: Boolean(r.headshotOnly),
     distanceMin: distMin,

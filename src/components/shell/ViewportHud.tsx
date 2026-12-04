@@ -13,6 +13,7 @@ import { GAME_PRESETS, WEAPON_SPECS } from '../../core/defaults';
 import type { HudStore } from '../../core/hudStore';
 import { formatDurationClock, formatKeyCode } from '../../core/keyLabels';
 import {
+  calcSphereAngularDiameterDeg,
   computeActualFov,
   formatSens,
   getActiveSens,
@@ -28,8 +29,20 @@ import type {
 } from '../../core/types';
 import { CrosshairOverlay } from '../common/CrosshairOverlay';
 
+const SPHERE_SIZE_PRESETS = [0.7, 1.0, 1.25, 1.5] as const;
+
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
+}
+
+function hexToRgba(hex: string | null | undefined, alpha: number): string | null {
+  if (!hex) return null;
+  const clean = hex.trim().replace('#', '');
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return null;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
 export interface ViewportHudProps {
@@ -37,6 +50,7 @@ export interface ViewportHudProps {
   scenario: ScenarioConfig;
   settings: AppSettings;
   quickTweak: QuickTweak;
+  onUpdateQuickTweak?: (patch: Partial<QuickTweak>) => void;
   isFullscreen: boolean;
   comprehensive: ComprehensiveSessionState;
   activePlaylist: ActivePlaylistRun | null;
@@ -58,6 +72,7 @@ export function ViewportHud({
   scenario,
   settings,
   quickTweak,
+  onUpdateQuickTweak,
   isFullscreen,
   comprehensive,
   activePlaylist,
@@ -206,20 +221,185 @@ export function ViewportHud({
     settings.training.metronomeEnabled && hud.phase === 'running';
   const metronomeBpm = Math.round(settings.training.metronomeBpm);
 
-  const isTweakModified =
+  const isForceStrafeActive =
+    !scenario.requireCounterStrafe && Boolean(quickTweak.forceCounterStrafe);
+  const isScaleTweakModified =
     Math.abs(quickTweak.sizeMultiplier - 1) > 0.001 ||
     Math.abs(quickTweak.speedMultiplier - 1) > 0.001;
+  const isCounterStrafeEnabled =
+    scenario.requireCounterStrafe || Boolean(quickTweak.forceCounterStrafe);
+  const showCounterStrafeBar =
+    (scenario.allowPlayerMove || Boolean(quickTweak.forceCounterStrafe)) &&
+    hud.phase === 'running';
+  const showDecisionCue =
+    hud.phase === 'running' &&
+    Boolean(scenario.decisionMode) &&
+    Boolean(hud.decisionCueHex);
+  const sphereAngDeg =
+    scenario.targetShape === 'sphere'
+      ? calcSphereAngularDiameterDeg(
+          scenario.targetRadius,
+          scenario.distanceMin,
+          scenario.distanceMax,
+          quickTweak.sizeMultiplier,
+        )
+      : 0;
 
   const restartKey = formatKeyCode(settings.controls.keybinds.restart);
   const moveKeys = `${formatKeyCode(settings.controls.keybinds.forward)}${formatKeyCode(settings.controls.keybinds.left)}${formatKeyCode(settings.controls.keybinds.backward)}${formatKeyCode(settings.controls.keybinds.right)}`;
 
   const speedPct = clamp((hud.playerSpeed / 6.2) * 100, 0, 100);
   const warningDir = hud.flashState.warningDir;
+  const warningHex = hud.flashState.warningColorHex ?? '#FFD666';
+  const warningGlowStrong = hexToRgba(warningHex, 0.52) ?? 'rgba(255, 214, 102, 0.52)';
+  const warningGlowMid = hexToRgba(warningHex, 0.22) ?? 'rgba(255, 255, 255, 0.22)';
+  const warningPillBg = hexToRgba(warningHex, 0.24) ?? 'rgba(245, 158, 11, 0.25)';
+  const warningPillBorder = hexToRgba(warningHex, 0.78) ?? 'rgba(252, 211, 77, 0.75)';
+  const warningPillGlow = hexToRgba(warningHex, 0.35) ?? 'rgba(245, 158, 11, 0.35)';
+  const rawWarningLabel = hud.flashState.warningLabel?.trim() || null;
+  const warningHasArrow =
+    rawWarningLabel !== null &&
+    (rawWarningLabel.includes('◀') ||
+      rawWarningLabel.includes('▶') ||
+      rawWarningLabel.includes('▲'));
+  const warningText = rawWarningLabel
+    ? warningHasArrow
+      ? rawWarningLabel
+      : warningDir === 'left'
+        ? `◀ ${rawWarningLabel}`
+        : warningDir === 'right'
+          ? `${rawWarningLabel} ▶`
+          : `▲ ${rawWarningLabel}`
+    : warningDir === 'left'
+      ? '◀ 左侧闪光 · 快背身!'
+      : warningDir === 'right'
+        ? '右侧闪光 · 快背身! ▶'
+        : '▲ 高闪预警 · 快背身!';
   const blindAlpha = clamp(hud.flashState.blindAlpha, 0, 1);
+  const blindCurtainColor = settings.flash.darkFlash
+    ? '#090C10'
+    : hud.flashState.blindTintHex || '#FFFFFF';
   const flashFeedback = hud.flashState.feedbackText;
   const flashFeedbackSuccess =
     flashFeedback !== null &&
     (flashFeedback.includes('✓') || flashFeedback.includes('成功') || flashFeedback.includes('背闪'));
+
+  const preStartQuickBar =
+    !isTunerTrial && !isComprehensivePending && !isPlaylistPending ? (
+      <div className="pointer-events-auto mt-4 flex flex-wrap items-center justify-center gap-1.5">
+        {scenario.targetShape === 'sphere' && (
+          <div className="flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-white/16 bg-[#0B1118]/74 px-3 py-1.5 text-[11px] shadow-lg backdrop-blur-md">
+            <span className="font-semibold text-slate-200">球大小</span>
+            <span
+              className="font-mono-num rounded bg-teal-500/18 px-1.5 py-0.5 text-[10px] font-bold leading-none text-teal-200"
+              title="按当前平均距离与倍率计算的实时球体角直径"
+            >
+              {sphereAngDeg.toFixed(2)}°
+            </span>
+            <span className="h-3 w-[1px] bg-white/14" />
+            <div className="flex items-center gap-1">
+              {SPHERE_SIZE_PRESETS.map((preset) => {
+                const isPresetActive = Math.abs(quickTweak.sizeMultiplier - preset) < 0.005;
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    disabled={!onUpdateQuickTweak}
+                    onClick={() => onUpdateQuickTweak?.({ sizeMultiplier: preset })}
+                    className="font-mono-num cursor-pointer rounded-full border px-1.5 py-0.5 text-[10px] font-bold leading-none transition-colors disabled:cursor-not-allowed disabled:opacity-60"
+                    style={
+                      isPresetActive
+                        ? {
+                            backgroundColor: 'rgba(0, 185, 170, 0.28)',
+                            borderColor: 'rgba(45, 212, 191, 0.85)',
+                            color: '#CCFBF1',
+                          }
+                        : {
+                            backgroundColor: 'rgba(255, 255, 255, 0.06)',
+                            borderColor: 'rgba(255, 255, 255, 0.14)',
+                            color: '#CBD5E1',
+                          }
+                    }
+                  >
+                    {preset}×
+                  </button>
+                );
+              })}
+            </div>
+            <input
+              type="range"
+              aria-label="球大小倍率"
+              disabled={!onUpdateQuickTweak}
+              min={0.4}
+              max={2.2}
+              step={0.05}
+              value={quickTweak.sizeMultiplier}
+              onChange={(e) =>
+                onUpdateQuickTweak?.({ sizeMultiplier: Number(e.target.value) })
+              }
+              style={{ width: 74 }}
+              className="ms-slider shrink-0 disabled:cursor-not-allowed disabled:opacity-60"
+            />
+            <span
+              className="font-mono-num min-w-[36px] text-right text-[10.5px] font-bold"
+              style={{
+                color:
+                  Math.abs(quickTweak.sizeMultiplier - 1) > 0.001 ? '#FF808B' : '#F1F5F9',
+              }}
+            >
+              {quickTweak.sizeMultiplier.toFixed(2)}×
+            </span>
+          </div>
+        )}
+
+        <button
+          type="button"
+          disabled={scenario.requireCounterStrafe || !onUpdateQuickTweak}
+          onClick={() => {
+            if (!scenario.requireCounterStrafe) {
+              onUpdateQuickTweak?.({
+                forceCounterStrafe: !quickTweak.forceCounterStrafe,
+              });
+            }
+          }}
+          title={
+            scenario.requireCounterStrafe
+              ? '该项目原生已开启急停模式'
+              : '开局前快速切换 WASD 移动与急停扩散'
+          }
+          className="inline-flex h-[30px] cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[11px] font-semibold shadow-lg backdrop-blur-md transition-colors disabled:cursor-default"
+          style={
+            isCounterStrafeEnabled
+              ? {
+                  backgroundColor: 'rgba(0, 185, 170, 0.22)',
+                  borderColor: 'rgba(45, 212, 191, 0.72)',
+                  color: '#CCFBF1',
+                }
+              : {
+                  backgroundColor: 'rgba(11, 17, 24, 0.74)',
+                  borderColor: 'rgba(255, 255, 255, 0.16)',
+                  color: '#CBD5E1',
+                }
+          }
+        >
+          <span
+            className="h-1.5 w-1.5 rounded-full"
+            style={{
+              backgroundColor: isCounterStrafeEnabled ? '#2DD4BF' : '#64748B',
+              boxShadow: isCounterStrafeEnabled
+                ? '0 0 6px rgba(45, 212, 191, 0.85)'
+                : 'none',
+            }}
+          />
+          <span>
+            急停: {isCounterStrafeEnabled ? '开' : '关'}
+          </span>
+          {scenario.requireCounterStrafe && (
+            <span className="text-[9.5px] font-medium text-teal-200/75">原生</span>
+          )}
+        </button>
+      </div>
+    ) : null;
 
   return (
     <div
@@ -257,8 +437,7 @@ export function ViewportHud({
             <div
               className="absolute inset-y-0 left-0 w-36 animate-pulse"
               style={{
-                background:
-                  'linear-gradient(90deg, rgba(255, 214, 102, 0.52) 0%, rgba(255, 255, 255, 0.22) 45%, transparent 100%)',
+                background: `linear-gradient(90deg, ${warningGlowStrong} 0%, ${warningGlowMid} 45%, transparent 100%)`,
               }}
             />
           )}
@@ -266,8 +445,7 @@ export function ViewportHud({
             <div
               className="absolute inset-y-0 right-0 w-36 animate-pulse"
               style={{
-                background:
-                  'linear-gradient(270deg, rgba(255, 214, 102, 0.52) 0%, rgba(255, 255, 255, 0.22) 45%, transparent 100%)',
+                background: `linear-gradient(270deg, ${warningGlowStrong} 0%, ${warningGlowMid} 45%, transparent 100%)`,
               }}
             />
           )}
@@ -275,29 +453,38 @@ export function ViewportHud({
             <div
               className="absolute inset-x-0 top-0 h-36 animate-pulse"
               style={{
-                background:
-                  'linear-gradient(180deg, rgba(255, 224, 130, 0.56) 0%, rgba(255, 255, 255, 0.2) 52%, transparent 100%)',
+                background: `linear-gradient(180deg, ${warningGlowStrong} 0%, ${warningGlowMid} 52%, transparent 100%)`,
               }}
             />
           )}
           <div className="absolute left-1/2 top-24 -translate-x-1/2">
-            <div className="rounded-full border border-amber-300/70 bg-amber-500/25 px-3.5 py-1 text-xs font-bold tracking-wide text-amber-100 shadow-lg backdrop-blur-sm">
-              {warningDir === 'left'
-                ? '◀ 左侧闪光 · 快背身!'
-                : warningDir === 'right'
-                  ? '右侧闪光 · 快背身! ▶'
-                  : '▲ 高闪预警 · 快背身!'}
+            <div
+              className="inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1 text-xs font-bold tracking-wide text-white shadow-lg backdrop-blur-sm"
+              style={{
+                backgroundColor: warningPillBg,
+                borderColor: warningPillBorder,
+                boxShadow: `0 4px 18px ${warningPillGlow}`,
+              }}
+            >
+              <span
+                className="h-2 w-2 shrink-0 rounded-full"
+                style={{
+                  backgroundColor: warningHex,
+                  boxShadow: `0 0 8px ${warningHex}`,
+                }}
+              />
+              <span>{warningText}</span>
             </div>
           </div>
         </div>
       )}
 
-      {/* Flashbang blind curtain (eye-safe dark flash option supported) */}
+      {/* Flashbang blind curtain (agent tint supported; eye-safe dark flash preserved) */}
       {blindAlpha > 0.005 && (
         <div
           className="pointer-events-none absolute inset-0 z-30"
           style={{
-            backgroundColor: settings.flash.darkFlash ? '#090C10' : '#F8FAFC',
+            backgroundColor: blindCurtainColor,
             opacity: blindAlpha,
           }}
         />
@@ -432,8 +619,8 @@ export function ViewportHud({
           )}
         </div>
 
-        {/* Top-center: Active session banner & Pointer Lock recovery pill */}
-        {(sessionBannerText || showPointerLockRecovery) && (
+        {/* Top-center: Active session banner, Pointer Lock recovery & Decisionshot cue */}
+        {(sessionBannerText || showPointerLockRecovery || showDecisionCue) && (
           <div className="pointer-events-none flex min-w-0 flex-col items-center gap-1.5">
             {sessionBannerText && (
               <div className="pointer-events-auto flex max-w-[420px] items-center gap-2 rounded-full border border-white/15 bg-[#0B1118]/85 px-3.5 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur-md">
@@ -482,6 +669,26 @@ export function ViewportHud({
                     ? '鼠标锁定被浏览器拦截 · 点击靶场画面重试'
                     : '点击靶场画面锁定鼠标开始瞄准'}
                 </span>
+              </div>
+            )}
+
+            {showDecisionCue && hud.decisionCueHex && (
+              <div
+                className="pointer-events-none flex items-center gap-2 rounded-full border bg-[#0A0F15]/84 px-3.5 py-1.5 text-xs font-bold tracking-wide text-white shadow-lg backdrop-blur-md"
+                style={{
+                  borderColor:
+                    hexToRgba(hud.decisionCueHex, 0.78) ?? hud.decisionCueHex,
+                  boxShadow: `0 0 18px ${hexToRgba(hud.decisionCueHex, 0.34) ?? 'rgba(0, 212, 192, 0.3)'}`,
+                }}
+              >
+                <span
+                  className="h-3 w-3 shrink-0 rounded-full ring-2 ring-white/50"
+                  style={{
+                    backgroundColor: hud.decisionCueHex,
+                    boxShadow: `0 0 10px ${hud.decisionCueHex}`,
+                  }}
+                />
+                <span>击破同色目标</span>
               </div>
             )}
           </div>
@@ -609,8 +816,61 @@ export function ViewportHud({
         </div>
       )}
 
-      {/* Counter-strafe velocity gauge (bottom-center during movement drills) */}
-      {scenario.allowPlayerMove && hud.phase === 'running' && (
+      {/* 360° off-screen target radar chevrons */}
+      {hud.phase === 'running' && hud.offscreenDir === 'left' && (
+        <div className="pointer-events-none absolute left-4 top-1/2 z-[25] -translate-y-1/2">
+          <div
+            className="animate-pulse rounded-full border border-[#FF4655]/75 bg-[#0A0F15]/78 px-3 py-1.5 text-xs font-bold tracking-wide text-[#FFE4E6] backdrop-blur-sm"
+            style={{ boxShadow: '0 0 18px rgba(255, 70, 85, 0.38)' }}
+          >
+            ◀ 左侧目标
+          </div>
+        </div>
+      )}
+      {hud.phase === 'running' && hud.offscreenDir === 'right' && (
+        <div className="pointer-events-none absolute right-4 top-1/2 z-[25] -translate-y-1/2">
+          <div
+            className="animate-pulse rounded-full border border-[#FF4655]/75 bg-[#0A0F15]/78 px-3 py-1.5 text-xs font-bold tracking-wide text-[#FFE4E6] backdrop-blur-sm"
+            style={{ boxShadow: '0 0 18px rgba(255, 70, 85, 0.38)' }}
+          >
+            右侧目标 ▶
+          </div>
+        </div>
+      )}
+      {hud.phase === 'running' && hud.offscreenDir === 'behind' && (
+        <div
+          className="pointer-events-none absolute left-1/2 z-[25] -translate-x-1/2"
+          style={{ bottom: showCounterStrafeBar ? '104px' : '48px' }}
+        >
+          <div
+            className="animate-pulse whitespace-nowrap rounded-full border border-teal-400/75 bg-[#0A0F15]/82 px-3.5 py-1.5 text-xs font-bold tracking-wide text-teal-100 backdrop-blur-sm"
+            style={{ boxShadow: '0 0 18px rgba(45, 212, 191, 0.35)' }}
+          >
+            ⟲ 目标在身后 (180°)
+          </div>
+        </div>
+      )}
+
+      {/* Detection mode pure-reaction waiting / go cue */}
+      {hud.phase === 'running' && scenario.detectionMode && (
+        <div className="pointer-events-none absolute left-1/2 top-[64%] z-30 -translate-x-1/2">
+          {hud.detectionWaiting ? (
+            <div className="whitespace-nowrap rounded-full border border-white/10 bg-[#0A0F15]/58 px-3.5 py-1 text-[11.5px] font-medium tracking-wide text-slate-300/90 backdrop-blur-xs">
+              保持专注 · 目标亮起瞬间点击任意左键（勿抢跑）
+            </div>
+          ) : (
+            <div
+              className="rounded-full border border-teal-300/85 bg-teal-500/30 px-4 py-1 text-sm font-extrabold tracking-[0.12em] text-teal-50 shadow-lg backdrop-blur-sm"
+              style={{ boxShadow: '0 0 20px rgba(45, 212, 191, 0.5)' }}
+            >
+              点！
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Counter-strafe velocity gauge (bottom-center during movement or forced counter-strafe drills) */}
+      {showCounterStrafeBar && (
         <div className="pointer-events-none absolute bottom-10 left-1/2 z-30 w-56 -translate-x-1/2">
           <div className="rounded-lg border border-white/10 bg-[#0A0F15]/78 px-3 py-2 backdrop-blur-xs">
             <div className="mb-1 flex items-center justify-between text-[10px] font-bold">
@@ -660,7 +920,7 @@ export function ViewportHud({
       {/* Idle tactical start overlay matching mslab.gg */}
       {hud.phase === 'idle' && (
         <div className="pointer-events-none absolute inset-0 z-[25] flex flex-col items-center justify-center bg-gradient-to-b from-[#0A0F15]/25 via-[#0A0F15]/48 to-[#0A0F15]/35 px-6 text-center">
-          <div className="flex max-w-lg flex-col items-center">
+          <div className="flex max-w-xl flex-col items-center">
             {isTunerTrial ? (
               <>
                 <span
@@ -719,7 +979,8 @@ export function ViewportHud({
                       ? '依次完成四目标、人物跟枪、三目标、单球连击和反应单球。系统将综合分析点击精度、持续追踪、连续定位与视觉反应，完成后给出灵敏度建议。'
                       : scenario.description}
                 </p>
-                <div className="pointer-events-auto mt-6 flex flex-wrap items-center justify-center gap-3">
+                {preStartQuickBar}
+                <div className="pointer-events-auto mt-5 flex flex-wrap items-center justify-center gap-3">
                   <button
                     type="button"
                     onClick={isComprehensivePending ? handleContinueSession : onStartSingle}
@@ -763,7 +1024,8 @@ export function ViewportHud({
                     ? `上一项「${activePlaylist.expandedQueue[activePlaylist.currentIndex]?.label ?? scenario.name}」已完成，点击下方按钮继续下一项训练。`
                     : scenario.description}
                 </p>
-                <div className="pointer-events-auto mt-6 flex flex-wrap items-center justify-center gap-3">
+                {preStartQuickBar}
+                <div className="pointer-events-auto mt-5 flex flex-wrap items-center justify-center gap-3">
                   <button
                     type="button"
                     onClick={isPlaylistPending ? handleContinueSession : onStartSingle}
@@ -795,9 +1057,14 @@ export function ViewportHud({
                   >
                     {scenario.tags.join(' · ')}
                   </span>
-                  {isTweakModified && (
+                  {isScaleTweakModified && (
                     <span className="font-mono-num rounded-full border border-amber-400/45 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
                       微调 {quickTweak.sizeMultiplier.toFixed(2)}× / {quickTweak.speedMultiplier.toFixed(2)}×
+                    </span>
+                  )}
+                  {isForceStrafeActive && (
+                    <span className="rounded-full border border-teal-400/50 bg-teal-500/15 px-2 py-0.5 text-[10px] font-semibold text-teal-200">
+                      强制急停
                     </span>
                   )}
                   {settings.flash.enabled && (
@@ -814,8 +1081,10 @@ export function ViewportHud({
                   {scenario.description}
                 </p>
 
+                {preStartQuickBar}
+
                 {/* Primary & secondary CTAs */}
-                <div className="pointer-events-auto mt-6 flex flex-wrap items-center justify-center gap-3">
+                <div className="pointer-events-auto mt-5 flex flex-wrap items-center justify-center gap-3">
                   <button
                     type="button"
                     onClick={onStartSingle}

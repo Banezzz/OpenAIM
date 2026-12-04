@@ -1,5 +1,12 @@
 import { DEFAULT_SETTINGS } from './defaults';
-import type { AppSettings, RunTelemetry, ScenarioConfig, TrainingPlaylist } from './types';
+import type {
+  AppSettings,
+  CustomAudioMap,
+  QuickTweak,
+  RunTelemetry,
+  ScenarioConfig,
+  TrainingPlaylist,
+} from './types';
 
 const KEYS = {
   settings: 'mslab_local_settings_v1',
@@ -8,6 +15,8 @@ const KEYS = {
   customPlaylists: 'mslab_local_custom_playlists_v1',
   favorites: 'mslab_local_favorites_v1',
   recent: 'mslab_local_recent_v1',
+  scenarioTweaks: 'mslab_local_scenario_tweaks_v1',
+  customAudio: 'mslab_local_custom_audio_v1',
 } as const;
 
 export const MAX_HISTORY_RUNS = 300;
@@ -215,6 +224,52 @@ export function loadRecent(): string[] {
 
 export function saveRecent(ids: string[]): StorageWriteResult {
   return writeJson(KEYS.recent, ids.slice(0, 12));
+}
+
+export function loadScenarioTweaks(): Record<string, QuickTweak> {
+  const raw = readJson<unknown>(KEYS.scenarioTweaks, {});
+  if (!isPlainObject(raw)) return {};
+  const out: Record<string, QuickTweak> = {};
+  for (const [id, val] of Object.entries(raw)) {
+    if (!isPlainObject(val)) continue;
+    const size = typeof val.sizeMultiplier === 'number' && Number.isFinite(val.sizeMultiplier)
+      ? Math.max(0.4, Math.min(2.2, val.sizeMultiplier))
+      : 1;
+    const speed = typeof val.speedMultiplier === 'number' && Number.isFinite(val.speedMultiplier)
+      ? Math.max(0.4, Math.min(2.2, val.speedMultiplier))
+      : 1;
+    const dur = typeof val.durationSec === 'number' && Number.isFinite(val.durationSec)
+      ? Math.max(10, Math.min(300, Math.round(val.durationSec)))
+      : 30;
+    out[id] = {
+      sizeMultiplier: size,
+      speedMultiplier: speed,
+      durationSec: dur,
+      forceCounterStrafe: typeof val.forceCounterStrafe === 'boolean' ? val.forceCounterStrafe : undefined,
+    };
+  }
+  return out;
+}
+
+export function saveScenarioTweaks(map: Record<string, QuickTweak>): StorageWriteResult {
+  return writeJson(KEYS.scenarioTweaks, map);
+}
+
+export function loadCustomAudio(): CustomAudioMap {
+  const raw = readJson<unknown>(KEYS.customAudio, {});
+  if (!isPlainObject(raw)) return {};
+  const out: CustomAudioMap = {};
+  for (const key of ['gunshot', 'hit', 'headshot', 'kill', 'flash'] as const) {
+    const val = raw[key];
+    if (typeof val === 'string' && val.startsWith('data:audio/') && val.length <= 900_000) {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+export function saveCustomAudio(map: CustomAudioMap): StorageWriteResult {
+  return writeJson(KEYS.customAudio, map);
 }
 
 export interface FullBackupBundle {

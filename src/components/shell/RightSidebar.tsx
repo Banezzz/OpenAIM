@@ -11,6 +11,7 @@ import {
 import {
   calcCmPer360,
   calcEdpi,
+  calcSphereAngularDiameterDeg,
   formatSens,
   getActiveSens,
   getYawForGame,
@@ -92,9 +93,22 @@ export const RightSidebar = React.memo(function RightSidebar({
   const edpi = calcEdpi(activeSens, settings.game.dpi);
   const cm360 = calcCmPer360(activeSens, settings.game.dpi, yaw);
 
+  const isNativeCounterStrafe = activeScenario.requireCounterStrafe;
+  const isForceCounterStrafe =
+    !isNativeCounterStrafe && Boolean(quickTweak.forceCounterStrafe);
   const isTweakModified =
     Math.abs(quickTweak.sizeMultiplier - 1) > 0.001 ||
-    Math.abs(quickTweak.speedMultiplier - 1) > 0.001;
+    Math.abs(quickTweak.speedMultiplier - 1) > 0.001 ||
+    isForceCounterStrafe;
+  const sphereAngDeg =
+    activeScenario.targetShape === 'sphere'
+      ? calcSphereAngularDiameterDeg(
+          activeScenario.targetRadius,
+          activeScenario.distanceMin,
+          activeScenario.distanceMax,
+          quickTweak.sizeMultiplier,
+        )
+      : null;
 
   const nudgeSens = (next: number): void => {
     const clamped = Number(Math.min(50, Math.max(0.005, next)).toFixed(3));
@@ -378,12 +392,21 @@ export const RightSidebar = React.memo(function RightSidebar({
               }}
             >
               {quickTweak.sizeMultiplier.toFixed(2)}×
+              {sphereAngDeg !== null && (
+                <span
+                  className="ml-1 font-semibold"
+                  style={{ color: 'var(--accent-teal)' }}
+                  title="当前球体实时角直径"
+                >
+                  ({sphereAngDeg.toFixed(2)}°)
+                </span>
+              )}
             </span>
           </div>
           <input
             type="range"
-            min={0.5}
-            max={2.0}
+            min={0.4}
+            max={2.2}
             step={0.05}
             value={quickTweak.sizeMultiplier}
             onChange={(e) => onUpdateQuickTweak({ sizeMultiplier: Number(e.target.value) })}
@@ -409,14 +432,91 @@ export const RightSidebar = React.memo(function RightSidebar({
           </div>
           <input
             type="range"
-            min={0.5}
-            max={2.0}
+            min={0.4}
+            max={2.2}
             step={0.05}
             value={quickTweak.speedMultiplier}
             onChange={(e) => onUpdateQuickTweak({ speedMultiplier: Number(e.target.value) })}
             className="ms-slider"
           />
         </label>
+
+        {/* 1-click force counter-strafe toggle */}
+        <div
+          className="flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5"
+          style={{
+            backgroundColor:
+              isNativeCounterStrafe || isForceCounterStrafe
+                ? 'var(--accent-teal-soft)'
+                : 'var(--bg-panel)',
+            borderColor:
+              isNativeCounterStrafe || isForceCounterStrafe
+                ? 'var(--accent-teal)'
+                : 'var(--border-main)',
+          }}
+          title={
+            isNativeCounterStrafe
+              ? '该项目原生开启 WASD 移动与急停弹道扩散'
+              : '为任意训练项目一键开启 WASD 自由移动与真实跑打扩散'
+          }
+        >
+          <span
+            className="text-[11px] font-medium"
+            style={{ color: 'var(--text-primary)' }}
+          >
+            强制急停模式
+          </span>
+          {isNativeCounterStrafe ? (
+            <span
+              className="rounded px-1.5 py-0.5 text-[9.5px] font-semibold leading-none"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                color: 'var(--accent-teal)',
+              }}
+            >
+              原生已开启
+            </span>
+          ) : (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isForceCounterStrafe}
+              aria-label="强制急停模式"
+              onClick={() =>
+                onUpdateQuickTweak({ forceCounterStrafe: !isForceCounterStrafe })
+              }
+              className="relative h-5 w-9 shrink-0 cursor-pointer rounded-full transition-colors"
+              style={{
+                backgroundColor: isForceCounterStrafe
+                  ? 'var(--accent-teal)'
+                  : 'var(--border-strong)',
+              }}
+            >
+              <span
+                className="absolute top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform"
+                style={{
+                  left: '2px',
+                  transform: isForceCounterStrafe
+                    ? 'translateX(16px)'
+                    : 'translateX(0)',
+                }}
+              />
+            </button>
+          )}
+        </div>
+
+        {isTweakModified && (
+          <div
+            className="flex items-center gap-1 px-0.5 text-[10px]"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            <span
+              className="h-1.5 w-1.5 shrink-0 rounded-full"
+              style={{ backgroundColor: 'var(--accent-teal)' }}
+            />
+            <span>参数自动按项目记忆</span>
+          </div>
+        )}
 
         {/* Scenario editor quick buttons */}
         <div className="grid grid-cols-2 gap-1.5 pt-0.5">

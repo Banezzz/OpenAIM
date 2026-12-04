@@ -12,7 +12,16 @@ import {
   Volume2,
 } from 'lucide-react';
 import { DEFAULT_SETTINGS } from '../../../core/defaults';
-import type { AppSettings, HitSoundPreset } from '../../../core/types';
+import type {
+  AppSettings,
+  CustomAudioMap,
+  CustomAudioSlot,
+  FlashAgentType,
+  FlashSoundStyle,
+  GunSoundStyle,
+  HitSoundPreset,
+  MeleeWeaponStyle,
+} from '../../../core/types';
 import { ModalShell } from '../../common/ModalShell';
 import { AudioTab, DisplayTab } from './DisplayAudioTabs';
 import { ControlsTab, GameTab, TrainingTab } from './GameControlsTabs';
@@ -36,9 +45,17 @@ export interface SettingsModalProps {
   onResetAllData: () => void;
   onOpenConverter: () => void;
   onTestSound: (
-    kind: 'gunshot' | 'hit' | 'headshot' | 'kill' | 'flash' | 'dodge',
+    kind: 'gunshot' | 'hit' | 'headshot' | 'kill' | 'flash' | 'dodge' | 'switch',
     preset?: HitSoundPreset,
+    opts?: {
+      gunStyle?: GunSoundStyle;
+      flashAgent?: FlashAgentType;
+      flashStyle?: FlashSoundStyle;
+      meleeStyle?: MeleeWeaponStyle;
+    },
   ) => void;
+  customAudio?: CustomAudioMap;
+  onUpdateCustomAudio?: (slot: CustomAudioSlot, dataUrl: string | null) => void;
 }
 
 const TAB_ITEMS: Array<{
@@ -70,6 +87,8 @@ function SettingsModalInner({
   onResetAllData,
   onOpenConverter,
   onTestSound,
+  customAudio,
+  onUpdateCustomAudio,
 }: SettingsModalProps): React.ReactElement {
   const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
   const [draft, setDraft] = useState<AppSettings>(() => structuredClone(settings));
@@ -286,12 +305,15 @@ function SettingsModalInner({
               activeGame={draft.game.activeGame}
               customHfov={draft.game.customHfov}
               onChange={(display) => setDraft((prev) => ({ ...prev, display }))}
+              onTestSound={onTestSound}
             />
           )}
           {activeTab === 'audio' && (
             <AudioTab
               audio={draft.audio}
+              customAudio={customAudio}
               onChange={(audio) => setDraft((prev) => ({ ...prev, audio }))}
+              onUpdateCustomAudio={onUpdateCustomAudio}
               onTestSound={onTestSound}
             />
           )}

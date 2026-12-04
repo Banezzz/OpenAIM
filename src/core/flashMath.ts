@@ -1,3 +1,105 @@
+import type { FlashAgentType, FlashFrequencyPreset, FlashModeSettings } from './types';
+
+export interface FlashAgentSpec {
+  id: FlashAgentType;
+  name: string;
+  shortName: string;
+  subtitle: string;
+  orbColorHex: string;
+  haloColorHex: string;
+  blindTintHex: string;
+  defaultFuseSec: number;
+  spawnKind: 'curve_side' | 'wall_charge' | 'bounce_orb' | 'sky_hawk' | 'high_pop' | 'cs2_lob';
+  isOriginalMslab?: boolean;
+}
+
+export const FLASH_AGENT_SPECS: Record<FlashAgentType, FlashAgentSpec> = {
+  phoenix: {
+    id: 'phoenix',
+    name: '火男闪光',
+    shortName: '火男弯闪',
+    subtitle: '贴墙急弯甩出 · 极短引信 0.50s',
+    orbColorHex: '#FFB703',
+    haloColorHex: '#FF6B00',
+    blindTintHex: '#FFF1CC',
+    defaultFuseSec: 0.5,
+    spawnKind: 'curve_side',
+    isOriginalMslab: true,
+  },
+  breach: {
+    id: 'breach',
+    name: '铁臂闪光',
+    shortName: '铁臂穿墙',
+    subtitle: '墙面钻鸣蓄力 · 橙绿震荡 0.65s',
+    orbColorHex: '#D9FF3F',
+    haloColorHex: '#FF7B00',
+    blindTintHex: '#F3FFE0',
+    defaultFuseSec: 0.65,
+    spawnKind: 'wall_charge',
+    isOriginalMslab: true,
+  },
+  yoru: {
+    id: 'yoru',
+    name: '夜露闪光',
+    shortName: '夜露反弹',
+    subtitle: '撞墙反弹叮嗡 · 幽蓝裂隙 0.62s',
+    orbColorHex: '#4CC9F0',
+    haloColorHex: '#4361EE',
+    blindTintHex: '#E0F2FF',
+    defaultFuseSec: 0.62,
+    spawnKind: 'bounce_orb',
+    isOriginalMslab: true,
+  },
+  skye: {
+    id: 'skye',
+    name: '斯凯飞鹰',
+    shortName: '斯凯鹰闪',
+    subtitle: '翠绿光鹰俯冲 · 鹰鸣蓄力 0.82s',
+    orbColorHex: '#34D399',
+    haloColorHex: '#059669',
+    blindTintHex: '#E2FFF4',
+    defaultFuseSec: 0.82,
+    spawnKind: 'sky_hawk',
+  },
+  kayo: {
+    id: 'kayo',
+    name: 'K/O 瞬爆',
+    shortName: 'K/O 高抛',
+    subtitle: '高抛战术闪雷 · 电子滴声 0.78s',
+    orbColorHex: '#7DD3FC',
+    haloColorHex: '#38BDF8',
+    blindTintHex: '#EFF8FF',
+    defaultFuseSec: 0.78,
+    spawnKind: 'high_pop',
+  },
+  cs2: {
+    id: 'cs2',
+    name: 'CS2 闪光弹',
+    shortName: 'CS2 震撼',
+    subtitle: '金属弹跳叮当 · 经典白闪 0.92s',
+    orbColorHex: '#F8FAFC',
+    haloColorHex: '#CBD5E1',
+    blindTintHex: '#FFFFFF',
+    defaultFuseSec: 0.92,
+    spawnKind: 'cs2_lob',
+  },
+};
+
+export const FLASH_FREQUENCY_PRESETS: Record<
+  Exclude<FlashFrequencyPreset, 'custom'>,
+  { label: string; minSec: number; maxSec: number; hint: string }
+> = {
+  easy: { label: '简单', minSec: 9.0, maxSec: 15.0, hint: '9–15s · 轻松适应' },
+  medium: { label: '中等', minSec: 5.2, maxSec: 10.0, hint: '5–10s · 实战节奏' },
+  expert: { label: '专家', minSec: 2.8, maxSec: 5.8, hint: '2.8–5.8s · 高压背闪' },
+};
+
+export function getEnabledFlashAgents(flash: FlashModeSettings): FlashAgentType[] {
+  const keys = Object.keys(FLASH_AGENT_SPECS) as FlashAgentType[];
+  const enabled = keys.filter((k) => Boolean(flash.agentFlashes?.[k]));
+  return enabled.length > 0 ? enabled : ['phoenix', 'breach', 'yoru'];
+}
+
 export interface Vec3Like {
   x: number;
   y: number;
