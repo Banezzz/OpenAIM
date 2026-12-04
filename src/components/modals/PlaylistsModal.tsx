@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatDurationClock } from '../../core/keyLabels';
-import type { PlaylistItem, ScenarioConfig, TrainingPlaylist } from '../../core/types';
+import type { PlaylistItem, PlaylistTier, ScenarioConfig, TrainingPlaylist } from '../../core/types';
 import { ModalShell } from '../common/ModalShell';
 import { PlaylistArtwork } from '../common/PlaylistArtwork';
 import { ScenarioIcon } from '../common/ScenarioIcon';
@@ -33,6 +33,42 @@ export interface PlaylistsModalProps {
 }
 
 type IllustrationKind = TrainingPlaylist['illustration'];
+type PlaylistFilterTab = 'all' | PlaylistTier | 'custom';
+
+const PLAYLIST_TIER_TABS: Array<{ id: PlaylistFilterTab; label: string }> = [
+  { id: 'all', label: '全部' },
+  { id: 'beginner', label: '新手入门' },
+  { id: 'intermediate', label: '进阶突破' },
+  { id: 'advanced', label: '高手精修' },
+  { id: 'aimlab', label: 'AimLab 经典' },
+  { id: 'specialty', label: '专项训练' },
+  { id: 'custom', label: '自建' },
+];
+
+function getRankBadgeClass(tier?: PlaylistTier, builtIn = true): string {
+  if (!builtIn) {
+    return 'bg-[var(--accent-teal-soft)] text-[var(--accent-teal)] border-[var(--accent-teal)]/35';
+  }
+  switch (tier) {
+    case 'beginner':
+      return 'bg-emerald-500/14 text-emerald-500 border-emerald-500/35';
+    case 'intermediate':
+      return 'bg-sky-500/14 text-sky-500 border-sky-500/35';
+    case 'advanced':
+      return 'bg-[var(--accent-red-soft)] text-[var(--accent-red)] border-[var(--accent-red-border)]';
+    case 'aimlab':
+      return 'bg-[var(--bg-dark)] text-[#5EEAD4] border-[#00B9AA]/45';
+    case 'specialty':
+    default:
+      return 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] border-[var(--border-main)]';
+  }
+}
+
+function matchesPlaylistTab(pl: TrainingPlaylist, tab: PlaylistFilterTab): boolean {
+  if (tab === 'all') return true;
+  if (tab === 'custom') return !pl.builtIn;
+  return pl.builtIn && pl.tier === tab;
+}
 
 const ILLUSTRATION_OPTIONS: Array<{ kind: IllustrationKind; label: string }> = [
   { kind: 'comprehensive', label: '综合' },
@@ -114,6 +150,7 @@ export function PlaylistsModal({
   onSaveCustomPlaylist,
   onDeleteCustomPlaylist,
 }: PlaylistsModalProps): React.ReactElement | null {
+  const [tierFilter, setTierFilter] = useState<PlaylistFilterTab>('all');
   const [selectedId, setSelectedId] = useState<string>('');
   const [builderOpen, setBuilderOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -132,14 +169,45 @@ export function PlaylistsModal({
 
   const scenarioMap = useMemo(() => new Map(scenarios.map((s) => [s.id, s])), [scenarios]);
 
-  // Keep selectedId valid whenever playlists change or modal opens
+  const tierCounts = useMemo(() => {
+    const counts: Record<PlaylistFilterTab, number> = {
+      all: playlists.length,
+      beginner: 0,
+      intermediate: 0,
+      advanced: 0,
+      aimlab: 0,
+      specialty: 0,
+      custom: 0,
+    };
+    for (const pl of playlists) {
+      if (!pl.builtIn) {
+        counts.custom += 1;
+      } else if (pl.tier) {
+        counts[pl.tier] += 1;
+      }
+    }
+    return counts;
+  }, [playlists]);
+
+  const filteredPlaylists = useMemo(
+    () => playlists.filter((pl) => matchesPlaylistTab(pl, tierFilter)),
+    [playlists, tierFilter],
+  );
+
+  // Keep selectedId valid within the active filter whenever playlists, tab, or modal open state changes
   useEffect(() => {
     if (!open) return;
     setConfirmDeleteId(null);
-    if (playlists.length > 0 && !playlists.some((p) => p.id === selectedId)) {
+    if (filteredPlaylists.length > 0 && !filteredPlaylists.some((p) => p.id === selectedId)) {
+      setSelectedId(filteredPlaylists[0].id);
+    } else if (
+      filteredPlaylists.length === 0 &&
+      playlists.length > 0 &&
+      !playlists.some((p) => p.id === selectedId)
+    ) {
       setSelectedId(playlists[0].id);
     }
-  }, [open, playlists, selectedId]);
+  }, [open, filteredPlaylists, playlists, selectedId]);
 
   useEffect(() => {
     if (!open) {
@@ -150,8 +218,13 @@ export function PlaylistsModal({
   }, [open]);
 
   const selectedPlaylist = useMemo(
-    () => playlists.find((p) => p.id === selectedId) ?? playlists[0] ?? null,
-    [playlists, selectedId],
+    () =>
+      filteredPlaylists.find((p) => p.id === selectedId) ??
+      filteredPlaylists[0] ??
+      playlists.find((p) => p.id === selectedId) ??
+      playlists[0] ??
+      null,
+    [filteredPlaylists, playlists, selectedId],
   );
 
   const filteredScenarios = useMemo(() => {
@@ -282,6 +355,9 @@ export function PlaylistsModal({
     const built = buildPlaylistFromDraft();
     if (!built) return;
     onSaveCustomPlaylist(built);
+    if (tierFilter !== 'all' && tierFilter !== 'custom') {
+      setTierFilter('custom');
+    }
     setSelectedId(built.id);
     setBuilderOpen(false);
     setNotice({ kind: 'ok', text: `已保存清单「${built.name}」。` });
@@ -368,6 +444,9 @@ export function PlaylistsModal({
       }
 
       if (lastImported) {
+        if (tierFilter !== 'all' && tierFilter !== 'custom') {
+          setTierFilter('custom');
+        }
         setSelectedId(lastImported.id);
       }
       setBuilderOpen(false);
@@ -517,53 +596,132 @@ export function PlaylistsModal({
 
       {!builderOpen ? (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          {/* Left 4-column scrollable grid of playlist cards */}
-          <div className="ms-scroll max-h-[60vh] overflow-y-auto pr-1 lg:col-span-8">
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
-              {playlists.map((pl) => {
-                const isSelected = selectedPlaylist?.id === pl.id;
+          {/* Left tier filter bar + 4-column scrollable grid of playlist cards */}
+          <div className="flex max-h-[60vh] flex-col gap-2.5 lg:col-span-8">
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+              {PLAYLIST_TIER_TABS.map((tab) => {
+                const active = tierFilter === tab.id;
+                const isAimLab = tab.id === 'aimlab';
+                const count = tierCounts[tab.id];
                 return (
                   <button
-                    key={pl.id}
+                    key={tab.id}
                     type="button"
                     onClick={() => {
-                      setSelectedId(pl.id);
+                      setTierFilter(tab.id);
                       setConfirmDeleteId(null);
                     }}
-                    className="group relative flex cursor-pointer flex-col overflow-hidden rounded-xl border text-left transition-all duration-150"
-                    style={{
-                      background: isSelected ? 'var(--bg-card-hover)' : 'var(--bg-card)',
-                      borderColor: isSelected ? 'var(--accent-red)' : 'var(--border-main)',
-                      boxShadow: isSelected
-                        ? '0 0 0 1px var(--accent-red), 0 8px 20px rgba(255, 70, 85, 0.14)'
-                        : 'var(--shadow-card)',
-                    }}
+                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-semibold transition ${
+                      isAimLab
+                        ? active
+                          ? 'border-[#00B9AA] bg-[var(--bg-dark)] text-[#5EEAD4] ring-1 ring-[#00B9AA]/40 shadow-xs'
+                          : 'border-[var(--accent-teal)]/35 bg-[var(--accent-teal-soft)]/55 text-[var(--accent-teal)] hover:border-[var(--accent-teal)]'
+                        : active
+                          ? 'border-[var(--bg-dark)] bg-[var(--bg-dark)] text-white shadow-xs'
+                          : 'border-[var(--border-main)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                    }`}
                   >
-                    <div className="relative aspect-[16/10] w-full overflow-hidden border-b border-[var(--border-main)] bg-[var(--bg-subtle)]">
-                      <PlaylistArtwork
-                        kind={pl.illustration}
-                        className="h-full w-full rounded-none border-0 transition-transform duration-200 group-hover:scale-[1.03]"
-                      />
-                      {!pl.builtIn && (
-                        <span className="absolute top-1.5 left-1.5 rounded-md bg-[var(--accent-teal)] px-1.5 py-0.5 text-[9px] font-bold text-white shadow-xs">
-                          自建
-                        </span>
-                      )}
-                      {isSelected && (
-                        <span className="absolute top-1.5 right-1.5 h-2.5 w-2.5 rounded-full bg-[var(--accent-red)] ring-2 ring-white" />
-                      )}
-                    </div>
-                    <div className="flex flex-1 flex-col justify-between p-2.5">
-                      <div className="truncate text-[13px] font-bold text-[var(--text-primary)]">
-                        {pl.name}
-                      </div>
-                      <div className="mt-0.5 line-clamp-1 text-[11px] text-[var(--text-muted)]">
-                        {pl.subtitle}
-                      </div>
-                    </div>
+                    <span>{tab.label}</span>
+                    <span
+                      className={`font-mono-num rounded-full px-1.5 py-0 text-[10px] font-bold ${
+                        active
+                          ? isAimLab
+                            ? 'bg-white/12 text-[#5EEAD4]'
+                            : 'bg-white/15 text-white/90'
+                          : 'bg-[var(--bg-subtle)] text-[var(--text-muted)]'
+                      }`}
+                    >
+                      {count}
+                    </span>
                   </button>
                 );
               })}
+            </div>
+
+            <div className="ms-scroll min-h-0 flex-1 overflow-y-auto pr-1">
+              {filteredPlaylists.length === 0 ? (
+                <div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-card)] py-14 text-center">
+                  <div className="text-xs font-bold text-[var(--text-primary)]">
+                    {tierFilter === 'custom' ? '还没有自建训练清单' : '当前分段暂无训练清单'}
+                  </div>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    {tierFilter === 'custom'
+                      ? '点击下方按钮创建专属热身清单，或从内置模板复制修改。'
+                      : '可切换其他阶段标签查看全部清单。'}
+                  </p>
+                  {tierFilter === 'custom' ? (
+                    <button
+                      type="button"
+                      onClick={openNewBuilder}
+                      className="ms-btn-primary mt-1 inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      新建清单
+                    </button>
+                  ) : null}
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+                  {filteredPlaylists.map((pl) => {
+                    const isSelected = selectedPlaylist?.id === pl.id;
+                    return (
+                      <button
+                        key={pl.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedId(pl.id);
+                          setConfirmDeleteId(null);
+                        }}
+                        className="group relative flex cursor-pointer flex-col overflow-hidden rounded-xl border text-left transition-all duration-150"
+                        style={{
+                          background: isSelected ? 'var(--bg-card-hover)' : 'var(--bg-card)',
+                          borderColor: isSelected ? 'var(--accent-red)' : 'var(--border-main)',
+                          boxShadow: isSelected
+                            ? '0 0 0 1px var(--accent-red), 0 8px 20px rgba(255, 70, 85, 0.14)'
+                            : 'var(--shadow-card)',
+                        }}
+                      >
+                        <div className="relative aspect-[16/10] w-full overflow-hidden border-b border-[var(--border-main)] bg-[var(--bg-subtle)]">
+                          <PlaylistArtwork
+                            kind={pl.illustration}
+                            className="h-full w-full rounded-none border-0 transition-transform duration-200 group-hover:scale-[1.03]"
+                          />
+                          {!pl.builtIn && (
+                            <span className="absolute top-1.5 left-1.5 rounded-md bg-[var(--accent-teal)] px-1.5 py-0.5 text-[9px] font-bold text-white shadow-xs">
+                              自建
+                            </span>
+                          )}
+                          {isSelected && (
+                            <span className="absolute top-1.5 right-1.5 h-2.5 w-2.5 rounded-full bg-[var(--accent-red)] ring-2 ring-white" />
+                          )}
+                        </div>
+                        <div className="flex flex-1 flex-col justify-between gap-1.5 p-2.5">
+                          <div>
+                            <div className="truncate text-[13px] font-bold text-[var(--text-primary)]">
+                              {pl.name}
+                            </div>
+                            <div className="mt-0.5 line-clamp-1 text-[11px] text-[var(--text-muted)]">
+                              {pl.subtitle}
+                            </div>
+                          </div>
+                          {pl.rankHint ? (
+                            <div className="flex items-center">
+                              <span
+                                className={`max-w-full truncate rounded-full border px-1.5 py-0.5 text-[9.5px] font-semibold leading-none ${getRankBadgeClass(
+                                  pl.tier,
+                                  pl.builtIn,
+                                )}`}
+                              >
+                                {pl.rankHint}
+                              </span>
+                            </div>
+                          ) : null}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
 
@@ -574,13 +732,20 @@ export function PlaylistsModal({
                 <div className="relative aspect-[2/1] w-full shrink-0 overflow-hidden border-b border-[var(--border-main)] bg-[var(--bg-subtle)]">
                   <PlaylistArtwork kind={selectedPlaylist.illustration} className="h-full w-full rounded-none border-0" />
                   <div className="absolute inset-x-0 bottom-0 flex items-end justify-between bg-gradient-to-t from-black/65 via-black/25 to-transparent p-3">
-                    <div>
-                      {!selectedPlaylist.builtIn && (
-                        <span className="mb-1 inline-block rounded bg-[var(--accent-teal)] px-1.5 py-0.5 text-[9px] font-bold text-white">
-                          自建清单
-                        </span>
-                      )}
-                      <h3 className="text-base leading-tight font-extrabold text-white">
+                    <div className="min-w-0">
+                      <div className="mb-1 flex flex-wrap items-center gap-1.5">
+                        {!selectedPlaylist.builtIn && (
+                          <span className="inline-block rounded bg-[var(--accent-teal)] px-1.5 py-0.5 text-[9px] font-bold text-white">
+                            自建清单
+                          </span>
+                        )}
+                        {selectedPlaylist.rankHint && (
+                          <span className="inline-block rounded-full border border-white/30 bg-black/50 px-2 py-0.5 text-[9.5px] font-semibold text-white backdrop-blur-xs">
+                            {selectedPlaylist.rankHint}
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="truncate text-base leading-tight font-extrabold text-white">
                         {selectedPlaylist.name}
                       </h3>
                     </div>
