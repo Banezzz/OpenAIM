@@ -212,6 +212,46 @@ export function DisplayTab({
           })}
         </div>
 
+        <div className="flex items-center justify-between gap-3 pt-2 border-t border-[var(--border-main)]">
+          <div className="min-w-0">
+            <div className="text-xs font-bold text-[var(--text-primary)]">
+              界面语言 (Interface Language)
+            </div>
+            <div className="text-[10px] text-[var(--text-muted)]">
+              OpenAim · 简体中文 / English
+            </div>
+          </div>
+          <div
+            className="flex shrink-0 items-center rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] p-0.5"
+            role="group"
+            aria-label="界面语言 (Interface Language)"
+          >
+            {(
+              [
+                { id: 'zh-CN', label: '简体中文' },
+                { id: 'en-US', label: 'English' },
+              ] as const
+            ).map((opt) => {
+              const active = (display.language === 'en-US' ? 'en-US' : 'zh-CN') === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onChange({ ...display, language: opt.id })}
+                  className={`cursor-pointer rounded-md px-3 py-1 text-xs font-semibold whitespace-nowrap transition ${
+                    active
+                      ? 'bg-[var(--bg-card)] text-[var(--accent-red)] shadow-sm'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-x-5 pt-2 border-t border-[var(--border-main)]">
           <ToggleRow
             label="持枪反转（左手）"
