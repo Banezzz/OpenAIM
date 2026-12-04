@@ -414,13 +414,43 @@ describe('analytics & data integrity', () => {
     expect(csv).toContain('four-target');
   });
 
-  it('has unique built-in scenario IDs (>= 28) and valid playlist references', () => {
+  it('has unique built-in scenario IDs (>= 66), crisp single-sphere angular sizes, and valid playlist references', () => {
     const ids = new Set(BUILTIN_SCENARIOS.map((s) => s.id));
-    expect(BUILTIN_SCENARIOS.length).toBeGreaterThanOrEqual(28);
+    expect(BUILTIN_SCENARIOS.length).toBeGreaterThanOrEqual(66);
     expect(ids.size).toBe(BUILTIN_SCENARIOS.length);
+
+    // Ensure single-sphere precision drills stay realistically small (< 1.25 deg angular diameter)
+    for (const id of [
+      'single-chain',
+      'reaction-single',
+      'reaction-single-micro',
+      'center-return',
+      'two-target',
+      'six-target',
+      'three-target-micro',
+      'al-microshot',
+      'al-spidershot',
+      'al-reflexshot',
+      'al-linetrace',
+    ]) {
+      const scen = BUILTIN_SCENARIOS.find((s) => s.id === id);
+      expect(scen, `missing ${id}`).toBeDefined();
+      const dAvg = (scen!.distanceMin + scen!.distanceMax) / 2;
+      const angDeg = (2 * Math.atan(scen!.targetRadius / dAvg) * 180) / Math.PI;
+      expect(angDeg, `${id} too large: ${angDeg.toFixed(2)}°`).toBeLessThan(1.25);
+    }
+
+    // Ensure all AimLab classics exist
+    const aimlabCount = BUILTIN_SCENARIOS.filter((s) => s.tags.includes('AimLab')).length;
+    expect(aimlabCount).toBeGreaterThanOrEqual(12);
+
+    // Ensure 20+ curated tiered playlists all point to valid scenarios
+    expect(BUILTIN_PLAYLISTS.length).toBeGreaterThanOrEqual(22);
     for (const pl of BUILTIN_PLAYLISTS) {
       for (const item of pl.items) {
-        expect(ids.has(item.scenarioId)).toBe(true);
+        expect(ids.has(item.scenarioId), `broken playlist ${pl.id} -> ${item.scenarioId}`).toBe(
+          true,
+        );
       }
     }
   });
