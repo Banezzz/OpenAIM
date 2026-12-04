@@ -14,6 +14,8 @@ export function diagnoseSensitivity(params: {
   undershootRate: number;
   pathEfficiency: number;
   durationSec: number;
+  pathSampleCount?: number;
+  trackingSampleSec?: number;
 }): SensitivityDiagnosis {
   const {
     currentSens,
@@ -25,14 +27,25 @@ export function diagnoseSensitivity(params: {
     undershootRate,
     pathEfficiency,
     durationSec,
+    pathSampleCount,
+    trackingSampleSec,
   } = params;
 
   const isTracking = scoringMode === 'tracking';
-  if ((!isTracking && shots < 6) || (isTracking && durationSec < 5)) {
+  const hasTrackingDirectionEvidence =
+    trackingSampleSec !== undefined
+      ? trackingSampleSec >= 2.0 || (trackingPct >= 15 && durationSec >= 5)
+      : trackingPct > 0 || overshootRate > 0 || undershootRate > 0;
+  if (
+    (!isTracking && shots < 6) ||
+    (isTracking && (durationSec < 5 || !hasTrackingDirectionEvidence))
+  ) {
     return {
       verdict: 'insufficient_data',
       headline: '样本偏少，暂不调整',
-      detail: '本轮有效样本不足，建议完成至少 15–30 秒完整训练后再参考灵敏度建议。',
+      detail: isTracking
+        ? '本轮未采集到足够的有效跟枪追踪样本，请保持准星主动跟随目标至少 15 秒后再参考建议。'
+        : '本轮有效样本不足，建议完成至少 15–30 秒完整训练后再参考灵敏度建议。',
       suggestedMultiplier: 1,
       suggestedSens: currentSens,
       confidence: 0.15,
@@ -40,7 +53,8 @@ export function diagnoseSensitivity(params: {
   }
 
   const bias = overshootRate - undershootRate; // positive -> overshooting (too fast), negative -> undershooting (too slow)
-  const efficiencyPenalty = Math.max(0, 0.86 - pathEfficiency);
+  const hasPathEvidence = pathSampleCount === undefined || pathSampleCount > 0;
+  const efficiencyPenalty = hasPathEvidence ? Math.max(0, 0.86 - pathEfficiency) : 0;
 
   if (isTracking) {
     if (overshootRate > 0.56 && trackingPct < 68) {
@@ -63,6 +77,16 @@ export function diagnoseSensitivity(params: {
         suggestedMultiplier: mult,
         suggestedSens: roundSens(currentSens * mult),
         confidence: clamp(0.45 + (undershootRate - 0.5), 0.4, 0.85),
+      };
+    }
+    if (trackingPct < 8) {
+      return {
+        verdict: 'insufficient_data',
+        headline: '有效贴靶偏低，暂不调整',
+        detail: `本轮贴靶率仅 ${trackingPct.toFixed(1)}%，过冲与欠冲方向样本参考度有限，建议先熟悉目标横移节奏再重测。`,
+        suggestedMultiplier: 1,
+        suggestedSens: roundSens(currentSens),
+        confidence: 0.2,
       };
     }
     return {
