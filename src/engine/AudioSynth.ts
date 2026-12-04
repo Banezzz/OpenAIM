@@ -1,4 +1,4 @@
-import type { AudioSettings, HitSoundPreset, WeaponSpec } from '../core/types';
+import type { AudioSettings, AudioSpatialOptions, HitSoundPreset, WeaponSpec } from '../core/types';
 
 type GunshotProfile = WeaponSpec['soundProfile'];
 type TestSoundKind = 'gunshot' | 'hit' | 'headshot' | 'kill' | 'flash' | 'dodge';
@@ -17,6 +17,7 @@ export class AudioSynth {
   private masterGain: GainNode | null = null;
   private compressor: DynamicsCompressorNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private readonly spatialRefCounts = new WeakMap<AudioNode, number>();
   private disposed = false;
 
   constructor(settings: AudioSettings) {
@@ -300,8 +301,188 @@ export class AudioSynth {
     }
   }
 
-  public playHit(isHead: boolean, isKill: boolean): void {
-    this.playHitWithPreset(isHead, isKill, this.settings.hitSoundPreset, false);
+  public playHit(isHead: boolean, isKill: boolean, opts?: AudioSpatialOptions): void {
+    this.playHitWithPreset(isHead, isKill, this.settings.hitSoundPreset, false, opts);
+  }
+
+  public playTrackingTick(isHead = false, opts?: AudioSpatialOptions): void {
+    const vol = this.channelGain(this.settings.hitKill) * 0.22 * this.resolveDistanceAtten(opts);
+    if (vol <= 0.0005) return;
+    const ctx = this.getReadyContext();
+    if (!ctx || !this.masterGain) return;
+
+    const now = ctx.currentTime;
+    const jitter = 0.985 + Math.random() * 0.03;
+    const destination = this.createSpatialDestination(ctx, opts);
+
+    // Gentle muted pulse designed to stay ear-friendly during prolonged tracking
+    this.playTone(ctx, now, {
+      type: 'sine',
+      freqStart: (isHead ? 980 : 620) * jitter,
+      freqEnd: (isHead ? 880 : 540) * jitter,
+      duration: 0.038,
+      gain: vol * 0.62,
+      attack: 0.004,
+      pitchDecay: 0.03,
+      lowpassHz: isHead ? 2600 : 1500,
+      destination,
+    });
+    if (isHead) {
+      this.playTone(ctx, now + 0.002, {
+        type: 'sine',
+        freqStart: 1960 * jitter,
+        freqEnd: 1760 * jitter,
+        duration: 0.042,
+        gain: vol * 0.24,
+        attack: 0.004,
+        pitchDecay: 0.032,
+        destination,
+      });
+    }
+    this.releaseUnusedSpatial(destination);
+  }
+
+  public playIsoShield(lowering: boolean): void {
+    const vol = this.channelGain(this.settings.uiCues);
+    if (vol <= 0.0005) return;
+    const ctx = this.getReadyContext();
+    if (!ctx || !this.masterGain) return;
+
+    const now = ctx.currentTime;
+    if (lowering) {
+      // Sleek sci-fi violet energy hum sweep dropping down
+      this.playTone(ctx, now, {
+        type: 'triangle',
+        freqStart: 420,
+        freqEnd: 118,
+        duration: 0.34,
+        gain: vol * 0.24,
+        attack: 0.01,
+        pitchDecay: 0.28,
+        lowpassHz: 1100,
+      });
+      this.playTone(ctx, now, {
+        type: 'sine',
+        freqStart: 630,
+        freqEnd: 177,
+        duration: 0.26,
+        gain: vol * 0.14,
+        attack: 0.008,
+        pitchDecay: 0.22,
+      });
+      this.playNoiseBurst(ctx, now, {
+        duration: 0.24,
+        filterType: 'bandpass',
+        freqStart: 1800,
+        freqEnd: 420,
+        q: 2.8,
+        gain: vol * 0.1,
+        decay: 0.2,
+      });
+    } else {
+      // Subtle upward energy charge sweep when raising
+      this.playTone(ctx, now, {
+        type: 'triangle',
+        freqStart: 140,
+        freqEnd: 390,
+        duration: 0.3,
+        gain: vol * 0.2,
+        attack: 0.016,
+        pitchDecay: 0.24,
+        lowpassHz: 1200,
+      });
+      this.playTone(ctx, now, {
+        type: 'sine',
+        freqStart: 280,
+        freqEnd: 585,
+        duration: 0.28,
+        gain: vol * 0.12,
+        attack: 0.02,
+        pitchDecay: 0.22,
+      });
+      this.playTone(ctx, now + 0.22, {
+        type: 'sine',
+        freqStart: 780,
+        freqEnd: 780,
+        duration: 0.09,
+        gain: vol * 0.1,
+        attack: 0.006,
+      });
+    }
+  }
+
+  public playBotFootstep(opts?: AudioSpatialOptions): void {
+    const vol = this.channelGain(this.settings.footsteps) * this.resolveDistanceAtten(opts);
+    if (vol <= 0.0005) return;
+    const ctx = this.getReadyContext();
+    if (!ctx || !this.masterGain) return;
+
+    const now = ctx.currentTime;
+    const jitter = 0.88 + Math.random() * 0.24;
+    const destination = this.createSpatialDestination(ctx, opts);
+
+    // Soft spatialized concrete boot scuff for audible peeks behind cover
+    this.playNoiseBurst(ctx, now, {
+      duration: 0.062,
+      filterType: 'bandpass',
+      freqStart: 980 * jitter,
+      freqEnd: 380,
+      q: 1.45,
+      gain: vol * 0.22,
+      decay: 0.042,
+      destination,
+    });
+    this.playTone(ctx, now, {
+      type: 'sine',
+      freqStart: 135 * jitter,
+      freqEnd: 54,
+      duration: 0.048,
+      gain: vol * 0.14,
+      pitchDecay: 0.028,
+      destination,
+    });
+    this.playNoiseBurst(ctx, now + 0.008, {
+      duration: 0.03,
+      filterType: 'highpass',
+      freqStart: 1600,
+      freqEnd: 1100,
+      q: 0.9,
+      gain: vol * 0.055,
+      decay: 0.022,
+      destination,
+    });
+    this.releaseUnusedSpatial(destination);
+  }
+
+  public playMetronomeTick(accent = false): void {
+    const vol = this.channelGain(this.settings.uiCues);
+    if (vol <= 0.0005) return;
+    const ctx = this.getReadyContext();
+    if (!ctx || !this.masterGain) return;
+
+    const now = ctx.currentTime;
+    const freq = accent ? 1280 : 920;
+
+    // Crisp dry woodblock click (~22ms decay)
+    this.playTone(ctx, now, {
+      type: 'triangle',
+      freqStart: freq,
+      freqEnd: freq * 0.92,
+      duration: 0.024,
+      gain: vol * (accent ? 0.34 : 0.24),
+      attack: 0.0012,
+      pitchDecay: 0.014,
+      lowpassHz: accent ? 3400 : 2400,
+    });
+    this.playNoiseBurst(ctx, now, {
+      duration: 0.014,
+      filterType: 'bandpass',
+      freqStart: accent ? 2900 : 2100,
+      freqEnd: accent ? 1600 : 1200,
+      q: 3.2,
+      gain: vol * (accent ? 0.18 : 0.11),
+      decay: 0.01,
+    });
   }
 
   public playWeaponSwitch(): void {
@@ -417,13 +598,14 @@ export class AudioSynth {
     });
   }
 
-  public playFlashThrow(): void {
-    const vol = this.channelGain(this.settings.flash);
+  public playFlashThrow(opts?: AudioSpatialOptions): void {
+    const vol = this.channelGain(this.settings.flash) * this.resolveDistanceAtten(opts);
     if (vol <= 0.0005) return;
     const ctx = this.getReadyContext();
-    if (!ctx) return;
+    if (!ctx || !this.masterGain) return;
 
     const now = ctx.currentTime;
+    const destination = this.createSpatialDestination(ctx, opts);
     // Pin snap + ascending crystalline warn chirp
     this.playTone(ctx, now, {
       type: 'sine',
@@ -432,6 +614,7 @@ export class AudioSynth {
       duration: 0.11,
       gain: vol * 0.24,
       pitchDecay: 0.09,
+      destination,
     });
     this.playNoiseBurst(ctx, now + 0.01, {
       duration: 0.18,
@@ -441,17 +624,20 @@ export class AudioSynth {
       q: 2.0,
       gain: vol * 0.26,
       decay: 0.14,
+      destination,
     });
+    this.releaseUnusedSpatial(destination);
   }
 
-  public playFlashPop(blindRatio: number): void {
-    const vol = this.channelGain(this.settings.flash);
+  public playFlashPop(blindRatio: number, opts?: AudioSpatialOptions): void {
+    const vol = this.channelGain(this.settings.flash) * this.resolveDistanceAtten(opts);
     if (vol <= 0.0005) return;
     const ctx = this.getReadyContext();
-    if (!ctx) return;
+    if (!ctx || !this.masterGain) return;
 
     const now = ctx.currentTime;
     const clamped = clamp01(blindRatio);
+    const destination = this.createSpatialDestination(ctx, opts);
     this.playNoiseBurst(ctx, now, {
       duration: 0.22,
       filterType: 'bandpass',
@@ -460,6 +646,7 @@ export class AudioSynth {
       q: 0.7,
       gain: vol * (0.3 + clamped * 0.38),
       decay: 0.14,
+      destination,
     });
     this.playTone(ctx, now, {
       type: 'sine',
@@ -468,6 +655,7 @@ export class AudioSynth {
       duration: 0.12,
       gain: vol * (0.28 + clamped * 0.26),
       pitchDecay: 0.06,
+      destination,
     });
 
     // Gentle high ring only when substantially blinded; kept soft for ear comfort
@@ -479,8 +667,10 @@ export class AudioSynth {
         duration: 0.45 + clamped * 0.45,
         gain: vol * clamped * 0.065,
         attack: 0.02,
+        destination,
       });
     }
+    this.releaseUnusedSpatial(destination);
   }
 
   public playFlashDodge(): void {
@@ -580,15 +770,17 @@ export class AudioSynth {
     isKill: boolean,
     preset: HitSoundPreset,
     forceMinGain: boolean,
+    opts?: AudioSpatialOptions,
   ): void {
     const raw = this.settings.hitKill;
-    const vol = this.channelGain(forceMinGain ? Math.max(0.25, raw) : raw);
+    const vol = this.channelGain(forceMinGain ? Math.max(0.25, raw) : raw) * this.resolveDistanceAtten(opts);
     if (vol <= 0.0005) return;
     const ctx = this.getReadyContext();
-    if (!ctx) return;
+    if (!ctx || !this.masterGain) return;
 
     const now = ctx.currentTime;
     const jitter = 0.985 + Math.random() * 0.03;
+    const destination = this.createSpatialDestination(ctx, opts);
 
     switch (preset) {
       case 'crisp': {
@@ -600,6 +792,7 @@ export class AudioSynth {
           q: 1.4,
           gain: vol * 0.28,
           decay: 0.016,
+          destination,
         });
         this.playTone(ctx, now, {
           type: 'triangle',
@@ -608,6 +801,7 @@ export class AudioSynth {
           duration: isHead ? 0.065 : 0.042,
           gain: vol * 0.34,
           pitchDecay: 0.025,
+          destination,
         });
         break;
       }
@@ -622,6 +816,7 @@ export class AudioSynth {
           q: 1.8,
           gain: vol * 0.26,
           decay: 0.018,
+          destination,
         });
         this.playTone(ctx, now, {
           type: 'sine',
@@ -630,6 +825,7 @@ export class AudioSynth {
           duration: isHead ? 0.08 : 0.048,
           gain: vol * 0.38,
           pitchDecay: 0.03,
+          destination,
         });
         break;
       }
@@ -642,6 +838,7 @@ export class AudioSynth {
           freqEnd: base * 1.01,
           duration: isHead ? 0.14 : 0.09,
           gain: vol * 0.32,
+          destination,
         });
         this.playTone(ctx, now, {
           type: 'sine',
@@ -649,6 +846,7 @@ export class AudioSynth {
           freqEnd: base * 1.5,
           duration: isHead ? 0.11 : 0.065,
           gain: vol * 0.2,
+          destination,
         });
         break;
       }
@@ -661,6 +859,7 @@ export class AudioSynth {
           duration: 0.075,
           gain: vol * 0.42,
           pitchDecay: 0.055,
+          destination,
         });
         break;
       }
@@ -674,6 +873,7 @@ export class AudioSynth {
           gain: vol * 0.42,
           pitchDecay: 0.024,
           lowpassHz: 1800,
+          destination,
         });
         this.playNoiseBurst(ctx, now, {
           duration: 0.024,
@@ -683,6 +883,7 @@ export class AudioSynth {
           q: 2.5,
           gain: vol * 0.22,
           decay: 0.015,
+          destination,
         });
         break;
       }
@@ -697,6 +898,7 @@ export class AudioSynth {
         duration: 0.095,
         gain: vol * 0.26,
         pitchDecay: 0.04,
+        destination,
       });
       this.playTone(ctx, now + 0.004, {
         type: 'triangle',
@@ -705,21 +907,28 @@ export class AudioSynth {
         duration: 0.055,
         gain: vol * 0.14,
         pitchDecay: 0.028,
+        destination,
       });
     }
 
-    // Harmonic kill banner flourish
+    // Valorant-inspired ascending 1-5K streak harmonic kill banner flourish
     if (isKill) {
-      const root = isHead ? 587.33 : 440; // D5 on headshot kill, A4 on body kill
+      const hasStreak = opts?.comboStreak !== undefined && Number.isFinite(opts.comboStreak);
+      const streak = hasStreak ? Math.max(1, Math.floor(opts.comboStreak as number)) : 1;
+      const streakMult = KILL_STREAK_RATIOS[Math.min(streak, KILL_STREAK_RATIOS.length) - 1];
+      const isAceMilestone = hasStreak && streak >= 5 && streak % 5 === 0;
+
+      const root = (isHead ? 587.33 : 440) * streakMult;
       const chord = [root, root * 1.5, root * 2];
       chord.forEach((freq, idx) => {
         this.playTone(ctx, now + idx * 0.014, {
           type: idx === 0 ? 'triangle' : 'sine',
           freqStart: freq,
           freqEnd: freq,
-          duration: 0.26 - idx * 0.03,
+          duration: (isAceMilestone ? 0.34 : 0.26) - idx * 0.03,
           gain: vol * (idx === 0 ? 0.28 : 0.19),
           attack: 0.004,
+          destination,
         });
       });
       // Subtle low punch on kill confirmation
@@ -730,8 +939,107 @@ export class AudioSynth {
         duration: 0.12,
         gain: vol * 0.22,
         pitchDecay: 0.06,
+        destination,
       });
+
+      // Warm Ace harmonic 5th chord & soft sub-thump on every 5th streak kill
+      if (isAceMilestone) {
+        const aceChord = [root * 0.5, root * 0.75, root * 1.5];
+        aceChord.forEach((freq, idx) => {
+          this.playTone(ctx, now + 0.018 + idx * 0.016, {
+            type: idx === 0 ? 'triangle' : 'sine',
+            freqStart: freq,
+            freqEnd: freq,
+            duration: 0.46 - idx * 0.04,
+            gain: vol * (idx === 0 ? 0.18 : 0.13),
+            attack: 0.014,
+            lowpassHz: 2800,
+            destination,
+          });
+        });
+        this.playTone(ctx, now + 0.006, {
+          type: 'sine',
+          freqStart: 96,
+          freqEnd: 38,
+          duration: 0.24,
+          gain: vol * 0.28,
+          attack: 0.006,
+          pitchDecay: 0.12,
+          destination,
+        });
+      }
     }
+    this.releaseUnusedSpatial(destination);
+  }
+
+  private resolveDistanceAtten(opts?: AudioSpatialOptions): number {
+    if (!opts || typeof opts.distanceAtten !== 'number' || !Number.isFinite(opts.distanceAtten)) {
+      return 1;
+    }
+    return clamp(opts.distanceAtten, 0.25, 1);
+  }
+
+  private createSpatialDestination(ctx: AudioContext, opts?: AudioSpatialOptions): AudioNode {
+    const master = this.masterGain;
+    if (!master) return ctx.destination;
+    if (
+      this.settings.spatialAudio &&
+      opts &&
+      typeof opts.pan === 'number' &&
+      Number.isFinite(opts.pan) &&
+      Math.abs(opts.pan) > 0.01 &&
+      typeof ctx.createStereoPanner === 'function'
+    ) {
+      const panner = ctx.createStereoPanner();
+      panner.pan.setValueAtTime(clamp(opts.pan, -0.95, 0.95), ctx.currentTime);
+      panner.connect(master);
+      this.spatialRefCounts.set(panner, 0);
+      return panner;
+    }
+    return master;
+  }
+
+  private releaseUnusedSpatial(destination: AudioNode): void {
+    if (destination === this.masterGain) return;
+    if (this.spatialRefCounts.get(destination) === 0) {
+      this.spatialRefCounts.delete(destination);
+      try {
+        destination.disconnect();
+      } catch {
+        // Ignore already-disconnected panner nodes
+      }
+    }
+  }
+
+  private trackSpatialSource(
+    destination: AudioNode,
+    source: AudioScheduledSourceNode,
+    amp: GainNode,
+  ): void {
+    const isShortLivedPanner = destination !== this.masterGain && this.spatialRefCounts.has(destination);
+    if (isShortLivedPanner) {
+      const count = this.spatialRefCounts.get(destination) ?? 0;
+      this.spatialRefCounts.set(destination, count + 1);
+    }
+    source.onended = () => {
+      try {
+        amp.disconnect();
+      } catch {
+        // Ignore already-disconnected nodes during teardown
+      }
+      if (!isShortLivedPanner) return;
+      const remaining = (this.spatialRefCounts.get(destination) ?? 1) - 1;
+      if (remaining <= 0) {
+        this.spatialRefCounts.delete(destination);
+        try {
+          destination.disconnect();
+        } catch {
+          // Ignore already-disconnected panner nodes
+        }
+      } else {
+        this.spatialRefCounts.set(destination, remaining);
+      }
+    };
   }
 
   private channelGain(channel: number): number {
@@ -806,9 +1114,11 @@ export class AudioSynth {
       attack?: number;
       pitchDecay?: number;
       lowpassHz?: number;
+      destination?: AudioNode;
     },
   ): void {
-    if (!this.masterGain || opts.gain <= 0.0005) return;
+    const destination = opts.destination ?? this.masterGain;
+    if (!destination || opts.gain <= 0.0005) return;
     const osc = ctx.createOscillator();
     const amp = ctx.createGain();
     osc.type = opts.type;
@@ -836,7 +1146,8 @@ export class AudioSynth {
       osc.connect(amp);
     }
 
-    amp.connect(this.masterGain);
+    amp.connect(destination);
+    this.trackSpatialSource(destination, osc, amp);
     osc.start(startTime);
     osc.stop(startTime + opts.duration + 0.02);
   }
@@ -852,9 +1163,11 @@ export class AudioSynth {
       q: number;
       gain: number;
       decay: number;
+      destination?: AudioNode;
     },
   ): void {
-    if (!this.masterGain || !this.noiseBuffer || opts.gain <= 0.0005) return;
+    const destination = opts.destination ?? this.masterGain;
+    if (!destination || !this.noiseBuffer || opts.gain <= 0.0005) return;
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
 
@@ -871,7 +1184,8 @@ export class AudioSynth {
 
     src.connect(filter);
     filter.connect(amp);
-    amp.connect(this.masterGain);
+    amp.connect(destination);
+    this.trackSpatialSource(destination, src, amp);
 
     // Randomize buffer start offset slightly so bursts do not sound identical
     const maxOffset = Math.max(0, this.noiseBuffer.duration - opts.duration - 0.05);
@@ -884,6 +1198,12 @@ export class AudioSynth {
   }
 }
 
+const KILL_STREAK_RATIOS = [1.0, 1.12, 1.26, 1.41, 1.5] as const;
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
 function clamp01(v: number): number {
-  return Math.max(0, Math.min(1, v));
+  return clamp(v, 0, 1);
 }
