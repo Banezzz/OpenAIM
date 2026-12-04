@@ -47,6 +47,8 @@ const CATEGORY_PILLS: CategoryFilter[] = [
   '架枪',
   '狙击',
   '专注',
+  '360°',
+  'AimLab',
   '自定义',
 ];
 
@@ -293,6 +295,7 @@ function LibraryModalInner({
             <div className="flex flex-wrap items-center gap-1.5">
               {CATEGORY_PILLS.map((cat) => {
                 const active = category === cat;
+                const isAimLab = cat === 'AimLab';
                 return (
                   <button
                     key={cat}
@@ -302,9 +305,13 @@ function LibraryModalInner({
                       setPage(1);
                     }}
                     className={`px-3 py-1 rounded-full text-xs font-semibold border transition cursor-pointer ${
-                      active
-                        ? 'bg-[var(--bg-dark)] text-white border-[var(--bg-dark)] shadow-xs'
-                        : 'bg-[var(--bg-card)] text-[var(--text-secondary)] border-[var(--border-main)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                      isAimLab
+                        ? active
+                          ? 'bg-[var(--bg-dark)] text-[#5EEAD4] border-[#00B9AA] ring-1 ring-[#00B9AA]/45 shadow-xs'
+                          : 'bg-[var(--accent-teal-soft)]/60 text-[var(--accent-teal)] border-[var(--accent-teal)]/35 hover:border-[var(--accent-teal)] hover:bg-[var(--accent-teal-soft)]'
+                        : active
+                          ? 'bg-[var(--bg-dark)] text-white border-[var(--bg-dark)] shadow-xs'
+                          : 'bg-[var(--bg-card)] text-[var(--text-secondary)] border-[var(--border-main)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     {cat}
@@ -388,7 +395,7 @@ function LibraryModalInner({
                 <ChevronLeft className="w-3.5 h-3.5" />
                 上一页
               </button>
-              {totalPages > 1 && totalPages <= 6 ? (
+              {totalPages > 1 && totalPages <= 8 ? (
                 <div className="hidden sm:flex items-center gap-1">
                   {Array.from({ length: totalPages }, (_, idx) => idx + 1).map((num) => (
                     <button
@@ -574,9 +581,13 @@ function LibraryModalInner({
                           className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
                             tag === '自定义'
                               ? 'bg-[var(--accent-teal-soft)] text-[var(--accent-teal)]'
-                              : tag === '急停'
-                                ? 'bg-[var(--accent-red-soft)] text-[var(--accent-red)]'
-                                : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                              : tag === 'AimLab'
+                                ? 'bg-[var(--bg-dark)] text-[#5EEAD4] font-semibold'
+                                : tag === '360°'
+                                  ? 'bg-[var(--accent-teal-soft)]/80 text-[var(--accent-teal)] font-semibold'
+                                  : tag === '急停'
+                                    ? 'bg-[var(--accent-red-soft)] text-[var(--accent-red)]'
+                                    : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
                           }`}
                         >
                           {tag}
