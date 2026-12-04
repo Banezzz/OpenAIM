@@ -24,6 +24,8 @@ export interface TrajectorySummary {
   overshootRate: number;
   undershootRate: number;
   pathEfficiency: number;
+  pathSampleCount: number;
+  trackingSampleSec: number;
   avgReactionMs: number;
   bestReactionMs: number;
   avgTtkMs: number;
@@ -34,9 +36,15 @@ export interface TrajectorySummary {
 
 const MAX_SAMPLES = 120;
 const VELOCITY_SAMPLE_INTERVAL_SEC = 1 / 3;
+const SEGMENT_RING_CAPACITY = 64;
+const MIN_PATH_IDEAL_DEG = 0.45;
+const MIN_SEGMENT_SAMPLE_STEP_DEG = 0.05;
+const MIN_ACTIVE_MOTION_STEP_DEG = 0.015;
+const ACTIVE_MOTION_WINDOW_SEC = 0.35;
 
 /**
  * Tracks objective per-run biomechanical aiming metrics in angular coordinates (degrees).
+ * Uses anchor-based segment tracking so sweeping across intermediate targets never resets the flick path.
  */
 export class TrajectoryTracker {
   private prevYawDeg = 0;
@@ -47,23 +55,28 @@ export class TrajectoryTracker {
   private velAccumSec = 0;
   private velocitySamples: number[] = [];
 
-  private flickStartYawDeg = 0;
-  private flickStartPitchDeg = 0;
-  private flickTargetId: string | null = null;
-  private flickTargetYawDeg = 0;
-  private flickTargetPitchDeg = 0;
-  private flickInitialDistDeg = 0;
-  private flickPathDeg = 0;
-  private flickCrossedCenter = false;
+  // Anchor-based flick segment state (fixed ring buffer to avoid per-frame allocations)
+  private anchorYawDeg = 0;
+  private anchorPitchDeg = 0;
+  private segmentPathDeg = 0;
+  private readonly segmentYaw = new Float64Array(SEGMENT_RING_CAPACITY);
+  private readonly segmentPitch = new Float64Array(SEGMENT_RING_CAPACITY);
+  private segmentWriteIdx = 0;
+  private segmentCount = 0;
+  private lastSampleYawDeg = 0;
+  private lastSamplePitchDeg = 0;
 
   private efficiencySamples: number[] = [];
   private flickOvershoots = 0;
   private flickUndershoots = 0;
   private flickEvaluations = 0;
 
+  // Tracking mode directional counters (only populated during active tracking)
   private trackOvershootSec = 0;
   private trackUndershootSec = 0;
   private trackOffTargetSec = 0;
+  private trackingSampleSec = 0;
+  private recentMotionTimerSec = 0;
 
   private missOffsets: MissOffset[] = [];
   private reactionTimesMs: number[] = [];
@@ -79,14 +92,7 @@ export class TrajectoryTracker {
     this.velAccumSec = 0;
     this.velocitySamples = [];
 
-    this.flickStartYawDeg = yawDeg;
-    this.flickStartPitchDeg = pitchDeg;
-    this.flickTargetId = null;
-    this.flickTargetYawDeg = yawDeg;
-    this.flickTargetPitchDeg = pitchDeg;
-    this.flickInitialDistDeg = 0;
-    this.flickPathDeg = 0;
-    this.flickCrossedCenter = false;
+    this.setAnchor(yawDeg, pitchDeg);
 
     this.efficiencySamples = [];
     this.flickOvershoots = 0;
@@ -96,6 +102,8 @@ export class TrajectoryTracker {
     this.trackOvershootSec = 0;
     this.trackUndershootSec = 0;
     this.trackOffTargetSec = 0;
+    this.trackingSampleSec = 0;
+    this.recentMotionTimerSec = 0;
 
     this.missOffsets = [];
     this.reactionTimesMs = [];
@@ -103,23 +111,29 @@ export class TrajectoryTracker {
     this.preaimErrorsDeg = [];
   }
 
+  /**
+   * Starts a fresh flick segment anchored at the given cursor pose.
+   */
+  public setAnchor(yawDeg: number, pitchDeg: number): void {
+    this.anchorYawDeg = yawDeg;
+    this.anchorPitchDeg = pitchDeg;
+    this.segmentPathDeg = 0;
+    this.segmentWriteIdx = 0;
+    this.segmentCount = 0;
+    this.pushSegmentSample(yawDeg, pitchDeg);
+  }
+
+  /**
+   * Backwards-compatible alias for setAnchor.
+   */
   public beginFlick(
     yawDeg: number,
     pitchDeg: number,
-    targetId: string | null,
-    targetYawDeg: number,
-    targetPitchDeg: number,
+    _targetId?: string | null,
+    _targetYawDeg?: number,
+    _targetPitchDeg?: number,
   ): void {
-    this.flickStartYawDeg = yawDeg;
-    this.flickStartPitchDeg = pitchDeg;
-    this.flickTargetId = targetId;
-    this.flickTargetYawDeg = targetYawDeg;
-    this.flickTargetPitchDeg = targetPitchDeg;
-    const dx = wrapDeg(yawDeg - targetYawDeg);
-    const dy = pitchDeg - targetPitchDeg;
-    this.flickInitialDistDeg = Math.hypot(dx, dy);
-    this.flickPathDeg = 0;
-    this.flickCrossedCenter = false;
+    this.setAnchor(yawDeg, pitchDeg);
   }
 
   public recordFrame(
@@ -135,6 +149,7 @@ export class TrajectoryTracker {
       this.prevYawDeg = yawDeg;
       this.prevPitchDeg = pitchDeg;
       this.hasPrev = true;
+      this.setAnchor(yawDeg, pitchDeg);
       return;
     }
 
@@ -155,60 +170,74 @@ export class TrajectoryTracker {
       this.velAccumSec = 0;
     }
 
-    if (!activeTarget) return;
-
     if (isTrackingMode) {
-      if (!activeTarget.onTarget) {
-        const vx = activeTarget.velYawDegPerSec ?? 0;
-        const vy = activeTarget.velPitchDegPerSec ?? 0;
-        const speed = Math.hypot(vx, vy);
-        if (speed >= 0.8) {
-          // Cursor offset relative to target in yaw/pitch space
-          const errYaw = wrapDeg(yawDeg - activeTarget.yawDeg);
-          const errPitch = pitchDeg - activeTarget.pitchDeg;
-          const alongVel = (errYaw * vx + errPitch * vy) / speed;
-          if (Math.abs(alongVel) > 0.12) {
-            this.trackOffTargetSec += dt;
-            if (alongVel > 0) {
-              // Cursor is ahead of moving target -> overshoot
-              this.trackOvershootSec += dt;
-            } else {
-              // Cursor is trailing behind moving target -> undershoot
-              this.trackUndershootSec += dt;
-            }
+      if (stepDist >= MIN_ACTIVE_MOTION_STEP_DEG) {
+        this.recentMotionTimerSec = ACTIVE_MOTION_WINDOW_SEC;
+      } else if (this.recentMotionTimerSec > 0) {
+        this.recentMotionTimerSec = Math.max(0, this.recentMotionTimerSec - dt);
+      }
+
+      if (!activeTarget) return;
+
+      if (activeTarget.onTarget) {
+        this.trackingSampleSec += dt;
+        return;
+      }
+
+      // Only count off-target directional comparison while player is actively tracking
+      if (this.recentMotionTimerSec <= 0) return;
+
+      const vx = activeTarget.velYawDegPerSec ?? 0;
+      const vy = activeTarget.velPitchDegPerSec ?? 0;
+      const speed = Math.hypot(vx, vy);
+      if (speed >= 0.8) {
+        const errYaw = wrapDeg(yawDeg - activeTarget.yawDeg);
+        const errPitch = pitchDeg - activeTarget.pitchDeg;
+        const alongVel = (errYaw * vx + errPitch * vy) / speed;
+        if (Math.abs(alongVel) > 0.12) {
+          this.trackOffTargetSec += dt;
+          this.trackingSampleSec += dt;
+          if (alongVel > 0) {
+            // Cursor is ahead of moving target -> overshoot
+            this.trackOvershootSec += dt;
+          } else {
+            // Cursor is trailing behind moving target -> undershoot
+            this.trackUndershootSec += dt;
           }
         }
       }
       return;
     }
 
-    // Flicking mode path & overshoot crossing detection
-    if (this.flickTargetId !== activeTarget.id) {
-      this.beginFlick(yawDeg, pitchDeg, activeTarget.id, activeTarget.yawDeg, activeTarget.pitchDeg);
-      return;
-    }
-
-    this.flickTargetYawDeg = activeTarget.yawDeg;
-    this.flickTargetPitchDeg = activeTarget.pitchDeg;
-    this.flickPathDeg += stepDist;
-
-    if (!this.flickCrossedCenter && this.flickInitialDistDeg >= 1.2) {
-      const dirYaw = wrapDeg(this.flickTargetYawDeg - this.flickStartYawDeg);
-      const dirPitch = this.flickTargetPitchDeg - this.flickStartPitchDeg;
-      const dirLen = Math.hypot(dirYaw, dirPitch);
-      if (dirLen >= 1.0) {
-        const relYaw = wrapDeg(yawDeg - this.flickTargetYawDeg);
-        const relPitch = pitchDeg - this.flickTargetPitchDeg;
-        // Signed distance past target center along the initial approach vector
-        const pastDeg = (relYaw * dirYaw + relPitch * dirPitch) / dirLen;
-        if (pastDeg > 0.42) {
-          this.flickCrossedCenter = true;
-        }
-      }
+    // Anchor-based flicking segment accumulation: never reset mid-sweep when another target passes closer
+    this.segmentPathDeg += stepDist;
+    const sampleDelta = Math.hypot(
+      wrapDeg(yawDeg - this.lastSampleYawDeg),
+      pitchDeg - this.lastSamplePitchDeg,
+    );
+    if (sampleDelta >= MIN_SEGMENT_SAMPLE_STEP_DEG) {
+      this.pushSegmentSample(yawDeg, pitchDeg);
     }
   }
 
   public recordShot(input: ShotRecordInput): void {
+    // Capture any sub-frame mouse movement between the last rAF sample and this click
+    if (this.hasPrev) {
+      const pendingYaw = wrapDeg(input.yawDeg - this.prevYawDeg);
+      const pendingPitch = input.pitchDeg - this.prevPitchDeg;
+      const pendingDist = Math.hypot(pendingYaw, pendingPitch);
+      if (pendingDist > 1e-4) {
+        this.segmentPathDeg += pendingDist;
+        this.velAccumDeg += pendingDist;
+        this.pushSegmentSample(input.yawDeg, input.pitchDeg);
+      }
+    } else {
+      this.hasPrev = true;
+      this.setAnchor(input.yawDeg, input.pitchDeg);
+    }
+    this.prevYawDeg = input.yawDeg;
+    this.prevPitchDeg = input.pitchDeg;
+
     // Convert right-handed camera yaw (-yaw = look right) to screen-intuitive +dx right, +dy up
     const dxDeg = round2(wrapDeg(input.targetYawDeg - input.yawDeg));
     const dyDeg = round2(input.pitchDeg - input.targetPitchDeg);
@@ -224,47 +253,68 @@ export class TrajectoryTracker {
       MAX_SAMPLES,
     );
 
-    const dirYaw = wrapDeg(input.targetYawDeg - this.flickStartYawDeg);
-    const dirPitch = input.targetPitchDeg - this.flickStartPitchDeg;
-    const idealDist = Math.hypot(dirYaw, dirPitch);
-    const radiusTol = Math.max(0.18, (input.targetRadiusDeg ?? 0.65) * 0.45);
+    const dirYaw = wrapDeg(input.targetYawDeg - this.anchorYawDeg);
+    const dirPitch = input.targetPitchDeg - this.anchorPitchDeg;
+    const idealDistDeg = Math.hypot(dirYaw, dirPitch);
+    const targetRadiusDeg = Math.max(0.12, input.targetRadiusDeg ?? 0.65);
+
+    let overshot = false;
+    let shotProjNorm = 1;
+    let targetHalfAngleNorm = 0;
+
+    if (idealDistDeg >= MIN_PATH_IDEAL_DEG) {
+      const idealDistSq = idealDistDeg * idealDistDeg;
+      targetHalfAngleNorm = targetRadiusDeg / idealDistDeg;
+      const overshootThreshold = 1 + targetHalfAngleNorm;
+
+      for (let i = 0; i < this.segmentCount; i++) {
+        const relYaw = wrapDeg(this.segmentYaw[i] - this.anchorYawDeg);
+        const relPitch = this.segmentPitch[i] - this.anchorPitchDeg;
+        const projNorm = (relYaw * dirYaw + relPitch * dirPitch) / idealDistSq;
+        if (projNorm > overshootThreshold) {
+          overshot = true;
+          break;
+        }
+      }
+
+      const shotRelYaw = wrapDeg(input.yawDeg - this.anchorYawDeg);
+      const shotRelPitch = input.pitchDeg - this.anchorPitchDeg;
+      shotProjNorm = (shotRelYaw * dirYaw + shotRelPitch * dirPitch) / idealDistSq;
+      if (shotProjNorm > overshootThreshold) {
+        overshot = true;
+      }
+    }
 
     if (input.hit) {
-      if (idealDist >= 1.0 && this.flickPathDeg > 0.05) {
-        const eff = clamp(idealDist / Math.max(idealDist, this.flickPathDeg), 0.12, 1.0);
+      if (idealDistDeg >= MIN_PATH_IDEAL_DEG && this.segmentPathDeg >= MIN_SEGMENT_SAMPLE_STEP_DEG) {
+        const eff = clamp(idealDistDeg / Math.max(idealDistDeg, this.segmentPathDeg), 0.1, 1.0);
         this.efficiencySamples.push(eff);
       }
 
-      if (idealDist >= 1.0) {
+      if (idealDistDeg >= MIN_PATH_IDEAL_DEG) {
         this.flickEvaluations += 1;
-        if (this.flickCrossedCenter) {
+        if (overshot) {
           this.flickOvershoots += 1;
         }
       }
-      return;
-    }
-
-    // Miss evaluation: distinguish overshoot vs undershoot along the approach axis
-    this.flickEvaluations += 1;
-    if (this.flickCrossedCenter) {
-      this.flickOvershoots += 1;
-      return;
-    }
-
-    if (idealDist >= 0.8) {
-      const relYaw = wrapDeg(input.yawDeg - input.targetYawDeg);
-      const relPitch = input.pitchDeg - input.targetPitchDeg;
-      const pastDeg = (relYaw * dirYaw + relPitch * dirPitch) / idealDist;
-      if (pastDeg > radiusTol * 0.3) {
+    } else {
+      // Miss evaluation: distinguish overshoot vs undershoot along the approach axis
+      this.flickEvaluations += 1;
+      if (idealDistDeg >= MIN_PATH_IDEAL_DEG) {
+        if (overshot || shotProjNorm > 1 + targetHalfAngleNorm * 0.35) {
+          this.flickOvershoots += 1;
+        } else if (shotProjNorm < 1 - targetHalfAngleNorm * 0.35) {
+          this.flickUndershoots += 1;
+        }
+      } else if (this.segmentPathDeg > targetRadiusDeg * 1.8) {
         this.flickOvershoots += 1;
-      } else if (pastDeg < -radiusTol * 0.3) {
+      } else if (this.segmentPathDeg >= MIN_SEGMENT_SAMPLE_STEP_DEG) {
         this.flickUndershoots += 1;
       }
-    } else if (this.flickPathDeg > radiusTol * 2.2) {
-      this.flickOvershoots += 1;
-    } else {
-      this.flickUndershoots += 1;
     }
+
+    // Re-anchor next segment strictly at the cursor pose where this shot occurred
+    this.setAnchor(input.yawDeg, input.pitchDeg);
   }
 
   public recordReaction(ms: number): void {
@@ -303,8 +353,8 @@ export class TrajectoryTracker {
       undershootRate = clamp(this.flickUndershoots / this.flickEvaluations, 0, 1);
     }
 
-    const pathEfficiency =
-      this.efficiencySamples.length > 0 ? clamp(mean(this.efficiencySamples), 0, 1) : isTrackingMode ? 0.85 : 0;
+    const pathSampleCount = this.efficiencySamples.length;
+    const pathEfficiency = pathSampleCount > 0 ? clamp(mean(this.efficiencySamples), 0, 1) : 0;
 
     const avgReactionMs = mean(this.reactionTimesMs);
     const bestReactionMs =
@@ -316,6 +366,8 @@ export class TrajectoryTracker {
       overshootRate,
       undershootRate,
       pathEfficiency,
+      pathSampleCount,
+      trackingSampleSec: this.trackingSampleSec,
       avgReactionMs,
       bestReactionMs,
       avgTtkMs,
@@ -323,6 +375,17 @@ export class TrajectoryTracker {
       missOffsets: [...this.missOffsets],
       velocitySamples: [...this.velocitySamples],
     };
+  }
+
+  private pushSegmentSample(yawDeg: number, pitchDeg: number): void {
+    this.segmentYaw[this.segmentWriteIdx] = yawDeg;
+    this.segmentPitch[this.segmentWriteIdx] = pitchDeg;
+    this.segmentWriteIdx = (this.segmentWriteIdx + 1) % SEGMENT_RING_CAPACITY;
+    if (this.segmentCount < SEGMENT_RING_CAPACITY) {
+      this.segmentCount += 1;
+    }
+    this.lastSampleYawDeg = yawDeg;
+    this.lastSamplePitchDeg = pitchDeg;
   }
 }
 
