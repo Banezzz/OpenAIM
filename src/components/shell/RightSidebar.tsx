@@ -1,0 +1,606 @@
+import React, { useMemo, useRef } from 'react';
+import {
+  Download,
+  FileSpreadsheet,
+  PencilLine,
+  Plus,
+  RotateCcw,
+  TrendingUp,
+  Upload,
+} from 'lucide-react';
+import {
+  calcCmPer360,
+  calcEdpi,
+  formatSens,
+  getActiveSens,
+  getYawForGame,
+} from '../../core/sensitivity';
+import type {
+  AppSettings,
+  PeripheralProfile,
+  QuickTweak,
+  RunTelemetry,
+  ScenarioConfig,
+} from '../../core/types';
+
+export interface RightSidebarProps {
+  activeScenario: ScenarioConfig;
+  history: RunTelemetry[];
+  settings: AppSettings;
+  quickTweak: QuickTweak;
+  onUpdateSens: (sens: number) => void;
+  onUpdateQuickTweak: (patch: Partial<QuickTweak>) => void;
+  onResetQuickTweak: () => void;
+  onUpdatePeripherals: (patch: Partial<PeripheralProfile>) => void;
+  onOpenTrend: (scenarioId: string) => void;
+  onInspectRun: (run: RunTelemetry) => void;
+  onOpenEditorForActive: () => void;
+  onOpenNewScenario: () => void;
+  onExportBackup: () => void;
+  onExportCsv: () => void;
+  onImportBackup: (file: File) => void;
+}
+
+function getRankStyle(index: number): { bg: string; color: string } {
+  if (index === 0) return { bg: 'rgba(245, 158, 11, 0.16)', color: '#D97706' };
+  if (index === 1) return { bg: 'rgba(148, 163, 184, 0.2)', color: '#64748B' };
+  if (index === 2) return { bg: 'rgba(180, 83, 9, 0.16)', color: '#B45309' };
+  return { bg: 'var(--bg-subtle)', color: 'var(--text-muted)' };
+}
+
+function formatShortDate(timestamp: number): string {
+  const d = new Date(timestamp);
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${mm}/${dd}`;
+}
+
+export function RightSidebar({
+  activeScenario,
+  history,
+  settings,
+  quickTweak,
+  onUpdateSens,
+  onUpdateQuickTweak,
+  onResetQuickTweak,
+  onUpdatePeripherals,
+  onOpenTrend,
+  onInspectRun,
+  onOpenEditorForActive,
+  onOpenNewScenario,
+  onExportBackup,
+  onExportCsv,
+  onImportBackup,
+}: RightSidebarProps): React.ReactElement {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const scenarioRuns = useMemo(
+    () => history.filter((r) => r.scenarioId === activeScenario.id),
+    [history, activeScenario.id],
+  );
+
+  const topRuns = useMemo(
+    () =>
+      [...scenarioRuns]
+        .sort((a, b) => b.score - a.score || b.timestamp - a.timestamp)
+        .slice(0, 6),
+    [scenarioRuns],
+  );
+
+  const activeSens = getActiveSens(settings.game);
+  const yaw = getYawForGame(settings.game.activeGame, settings.game.customYaw);
+  const edpi = calcEdpi(activeSens, settings.game.dpi);
+  const cm360 = calcCmPer360(activeSens, settings.game.dpi, yaw);
+
+  const isTweakModified =
+    Math.abs(quickTweak.sizeMultiplier - 1) > 0.001 ||
+    Math.abs(quickTweak.speedMultiplier - 1) > 0.001;
+
+  const nudgeSens = (next: number): void => {
+    const clamped = Number(Math.min(50, Math.max(0.005, next)).toFixed(3));
+    onUpdateSens(clamped);
+  };
+
+  return (
+    <aside
+      className="ms-scroll flex h-full w-full shrink-0 flex-col gap-3 overflow-y-auto rounded-2xl border p-3 lg:w-[272px]"
+      style={{
+        backgroundColor: 'var(--bg-panel)',
+        borderColor: 'var(--border-main)',
+        boxShadow: 'var(--shadow-card)',
+      }}
+    >
+      {/* LOCAL LEADERBOARD card matching mslab.gg obsidian header band */}
+      <section
+        className="overflow-hidden rounded-xl border"
+        style={{
+          backgroundColor: 'var(--bg-card)',
+          borderColor: 'var(--border-main)',
+        }}
+      >
+        <div className="flex items-start justify-between gap-2 px-3.5 pb-2.5 pt-3">
+          <div className="min-w-0">
+            <div
+              className="text-[10px] font-bold uppercase tracking-[0.12em]"
+              style={{ color: 'var(--accent-red)' }}
+            >
+              LOCAL LEADERBOARD
+            </div>
+            <div
+              className="mt-0.5 truncate text-sm font-bold"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              {activeScenario.name}
+            </div>
+            <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+              本地记录 {scenarioRuns.length} 场 · 点击查看详情
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onOpenTrend(activeScenario.id)}
+            className="flex shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors"
+            style={{
+              backgroundColor: 'var(--bg-panel)',
+              borderColor: 'var(--border-main)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <TrendingUp className="h-3 w-3" />
+            <span>趋势</span>
+          </button>
+        </div>
+
+        {/* Obsidian black band */}
+        <div
+          className="py-1.5 text-center text-[11.5px] font-bold tracking-[0.22em] text-white"
+          style={{ backgroundColor: 'var(--bg-dark)' }}
+        >
+          个人排行
+        </div>
+
+        {/* Column labels */}
+        <div
+          className="flex items-center justify-between border-b px-3 py-1.5 text-[10px] font-medium"
+          style={{
+            backgroundColor: 'var(--bg-panel)',
+            borderColor: 'var(--border-main)',
+            color: 'var(--text-muted)',
+          }}
+        >
+          <span>排名 / 精度 · 灵敏度</span>
+          <span>总分</span>
+        </div>
+
+        {/* Rows */}
+        {topRuns.length === 0 ? (
+          <div className="flex flex-col items-center justify-center gap-1 px-4 py-8 text-center">
+            <div className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+              暂无该项目成绩
+            </div>
+            <div className="text-[10.5px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+              完成一轮「{activeScenario.name}」后将自动记录个人最佳排行。
+            </div>
+          </div>
+        ) : (
+          <div className="divide-y" style={{ borderColor: 'var(--border-main)' }}>
+            {topRuns.map((run, idx) => {
+              const badge = getRankStyle(idx);
+              const isTracking = run.scoringMode === 'tracking';
+              const metricLabel = isTracking
+                ? `贴靶 ${run.trackingPct.toFixed(1)}%`
+                : `命中 ${run.accuracyPct.toFixed(0)}%`;
+              return (
+                <button
+                  key={run.id}
+                  type="button"
+                  onClick={() => onInspectRun(run)}
+                  className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left transition-colors hover:bg-[var(--bg-card-hover)]"
+                  style={{ borderColor: 'var(--border-main)' }}
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span
+                      className="font-mono-num flex h-5 w-6 shrink-0 items-center justify-center rounded text-[10px] font-bold"
+                      style={{
+                        backgroundColor: badge.bg,
+                        color: badge.color,
+                      }}
+                    >
+                      #{idx + 1}
+                    </span>
+                    <div className="min-w-0">
+                      <div
+                        className="font-mono-num flex items-center gap-1.5 text-[11px] font-medium"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        <span>{metricLabel}</span>
+                        <span style={{ color: 'var(--text-muted)' }}>·</span>
+                        <span style={{ color: 'var(--text-secondary)' }}>
+                          {run.sensitivity.toFixed(3)}
+                        </span>
+                      </div>
+                      <div className="truncate text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
+                        {formatShortDate(run.timestamp)}
+                        {run.peripheralTag ? ` · ${run.peripheralTag}` : ''}
+                      </div>
+                    </div>
+                  </div>
+                  <span
+                    className="font-mono-num shrink-0 text-[13px] font-bold"
+                    style={{
+                      color: idx === 0 ? 'var(--accent-red)' : 'var(--text-primary)',
+                    }}
+                  >
+                    {Math.round(run.score)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* QUICK TWEAK card */}
+      <section
+        className="flex flex-col gap-2.5 rounded-xl border p-3"
+        style={{
+          backgroundColor: 'var(--bg-card)',
+          borderColor: 'var(--border-main)',
+        }}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <div
+              className="text-[9.5px] font-bold uppercase tracking-[0.12em]"
+              style={{ color: 'var(--accent-red)' }}
+            >
+              QUICK TWEAK
+            </div>
+            <div className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+              实时微调
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onResetQuickTweak}
+            disabled={!isTweakModified}
+            className="flex cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-[10.5px] font-medium transition-opacity disabled:cursor-not-allowed disabled:opacity-40"
+            style={{
+              backgroundColor: 'var(--bg-panel)',
+              borderColor: 'var(--border-main)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <RotateCcw className="h-3 w-3" />
+            <span>重置</span>
+          </button>
+        </div>
+
+        {/* Sensitivity quick nudge controls */}
+        <div className="flex flex-col gap-1.5">
+          <div className="grid grid-cols-5 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => nudgeSens(activeSens * 0.95)}
+              className="font-mono-num cursor-pointer rounded-md border py-1 text-[10px] font-semibold transition-colors"
+              style={{
+                backgroundColor: 'var(--bg-panel)',
+                borderColor: 'var(--border-main)',
+                color: 'var(--text-secondary)',
+              }}
+              title="降低 5%"
+            >
+              -5%
+            </button>
+            <button
+              type="button"
+              onClick={() => nudgeSens(activeSens - 0.01)}
+              className="font-mono-num cursor-pointer rounded-md border py-1 text-[10px] font-semibold transition-colors"
+              style={{
+                backgroundColor: 'var(--bg-panel)',
+                borderColor: 'var(--border-main)',
+                color: 'var(--text-secondary)',
+              }}
+              title="减少 0.01"
+            >
+              -.01
+            </button>
+            <div
+              className="font-mono-num truncate rounded-md border py-1 text-center text-[11px] font-bold"
+              style={{
+                backgroundColor: 'var(--accent-red-soft)',
+                borderColor: 'var(--accent-red-border)',
+                color: 'var(--accent-red)',
+              }}
+              title="当前灵敏度"
+            >
+              {formatSens(activeSens, settings.game.activeGame)}
+            </div>
+            <button
+              type="button"
+              onClick={() => nudgeSens(activeSens + 0.01)}
+              className="font-mono-num cursor-pointer rounded-md border py-1 text-[10px] font-semibold transition-colors"
+              style={{
+                backgroundColor: 'var(--bg-panel)',
+                borderColor: 'var(--border-main)',
+                color: 'var(--text-secondary)',
+              }}
+              title="增加 0.01"
+            >
+              +.01
+            </button>
+            <button
+              type="button"
+              onClick={() => nudgeSens(activeSens * 1.05)}
+              className="font-mono-num cursor-pointer rounded-md border py-1 text-[10px] font-semibold transition-colors"
+              style={{
+                backgroundColor: 'var(--bg-panel)',
+                borderColor: 'var(--border-main)',
+                color: 'var(--text-secondary)',
+              }}
+              title="提高 5%"
+            >
+              +5%
+            </button>
+          </div>
+          <div
+            className="font-mono-num flex items-center justify-between px-0.5 text-[10px]"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            <span>eDPI {edpi.toFixed(1)}</span>
+            <span>{cm360.toFixed(1)} cm/360°</span>
+          </div>
+        </div>
+
+        {/* Target size multiplier slider */}
+        <label className="flex flex-col gap-1">
+          <div className="flex items-center justify-between text-[11px]">
+            <span style={{ color: 'var(--text-secondary)' }}>目标大小倍率</span>
+            <span
+              className="font-mono-num font-bold"
+              style={{
+                color:
+                  Math.abs(quickTweak.sizeMultiplier - 1) > 0.001
+                    ? 'var(--accent-red)'
+                    : 'var(--text-primary)',
+              }}
+            >
+              {quickTweak.sizeMultiplier.toFixed(2)}×
+            </span>
+          </div>
+          <input
+            type="range"
+            min={0.5}
+            max={2.0}
+            step={0.05}
+            value={quickTweak.sizeMultiplier}
+            onChange={(e) => onUpdateQuickTweak({ sizeMultiplier: Number(e.target.value) })}
+            className="ms-slider"
+          />
+        </label>
+
+        {/* Movement speed multiplier slider */}
+        <label className="flex flex-col gap-1">
+          <div className="flex items-center justify-between text-[11px]">
+            <span style={{ color: 'var(--text-secondary)' }}>移动速度倍率</span>
+            <span
+              className="font-mono-num font-bold"
+              style={{
+                color:
+                  Math.abs(quickTweak.speedMultiplier - 1) > 0.001
+                    ? 'var(--accent-red)'
+                    : 'var(--text-primary)',
+              }}
+            >
+              {quickTweak.speedMultiplier.toFixed(2)}×
+            </span>
+          </div>
+          <input
+            type="range"
+            min={0.5}
+            max={2.0}
+            step={0.05}
+            value={quickTweak.speedMultiplier}
+            onChange={(e) => onUpdateQuickTweak({ speedMultiplier: Number(e.target.value) })}
+            className="ms-slider"
+          />
+        </label>
+
+        {/* Scenario editor quick buttons */}
+        <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+          <button
+            type="button"
+            onClick={onOpenEditorForActive}
+            className="flex cursor-pointer items-center justify-center gap-1 rounded-lg border py-1.5 text-[11px] font-medium transition-colors"
+            style={{
+              backgroundColor: 'var(--bg-panel)',
+              borderColor: 'var(--border-main)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <PencilLine className="h-3 w-3 opacity-75" />
+            <span>编辑项目</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenNewScenario}
+            className="flex cursor-pointer items-center justify-center gap-1 rounded-lg border py-1.5 text-[11px] font-semibold transition-colors"
+            style={{
+              backgroundColor: 'var(--accent-teal-soft)',
+              borderColor: 'var(--accent-teal)',
+              color: 'var(--accent-teal)',
+            }}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>新建项目</span>
+          </button>
+        </div>
+      </section>
+
+      {/* PERIPHERALS profile card */}
+      <section
+        className="flex flex-col gap-2 rounded-xl border p-3"
+        style={{
+          backgroundColor: 'var(--bg-card)',
+          borderColor: 'var(--border-main)',
+        }}
+      >
+        <div className="flex items-baseline justify-between gap-2">
+          <div className="flex items-baseline gap-1.5">
+            <span
+              className="text-[9.5px] font-bold uppercase tracking-[0.12em]"
+              style={{ color: 'var(--accent-red)' }}
+            >
+              PERIPHERALS
+            </span>
+            <span className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+              外设档案
+            </span>
+          </div>
+          <span className="text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
+            自动标记成绩
+          </span>
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          {[
+            {
+              key: 'mouse' as const,
+              label: '鼠标',
+              placeholder: '填写鼠标型号',
+              value: settings.peripherals.mouse,
+            },
+            {
+              key: 'mousepad' as const,
+              label: '鼠标垫',
+              placeholder: '填写鼠标垫',
+              value: settings.peripherals.mousepad,
+            },
+            {
+              key: 'keyboard' as const,
+              label: '键盘',
+              placeholder: '填写键盘型号',
+              value: settings.peripherals.keyboard,
+            },
+          ].map((field) => (
+            <label key={field.key} className="grid grid-cols-[44px_1fr] items-center gap-2">
+              <span className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                {field.label}
+              </span>
+              <input
+                type="text"
+                value={field.value}
+                placeholder={field.placeholder}
+                onChange={(e) => onUpdatePeripherals({ [field.key]: e.target.value })}
+                className="h-7 w-full rounded-md border px-2 text-[11px] outline-none"
+                style={{
+                  backgroundColor: 'var(--bg-panel)',
+                  borderColor: 'var(--border-main)',
+                  color: 'var(--text-primary)',
+                }}
+              />
+            </label>
+          ))}
+
+          <label className="grid grid-cols-[44px_1fr] items-center gap-2">
+            <span className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+              刷新率
+            </span>
+            <div className="relative flex items-center">
+              <input
+                type="number"
+                min={60}
+                max={600}
+                step={1}
+                value={settings.peripherals.monitorHz}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (Number.isFinite(v) && v >= 30 && v <= 1000) {
+                    onUpdatePeripherals({ monitorHz: Math.round(v) });
+                  }
+                }}
+                className="font-mono-num h-7 w-full rounded-md border pl-2 pr-8 text-[11px] font-medium outline-none"
+                style={{
+                  backgroundColor: 'var(--bg-panel)',
+                  borderColor: 'var(--border-main)',
+                  color: 'var(--text-primary)',
+                }}
+              />
+              <span
+                className="font-mono-num pointer-events-none absolute right-2 text-[10px]"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                Hz
+              </span>
+            </div>
+          </label>
+        </div>
+      </section>
+
+      {/* Local data & backup compact footer card */}
+      <section
+        className="mt-auto flex flex-col gap-2 rounded-xl border p-3"
+        style={{
+          backgroundColor: 'var(--bg-card)',
+          borderColor: 'var(--border-main)',
+        }}
+      >
+        <div className="text-[11px] font-bold" style={{ color: 'var(--text-primary)' }}>
+          本地数据与备份
+        </div>
+        <div className="grid grid-cols-3 gap-1.5">
+          <button
+            type="button"
+            onClick={onExportBackup}
+            className="flex cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg border py-1.5 text-[10px] font-medium transition-colors"
+            style={{
+              backgroundColor: 'var(--bg-panel)',
+              borderColor: 'var(--border-main)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <Download className="h-3 w-3 shrink-0" />
+            <span>导出 JSON</span>
+          </button>
+          <button
+            type="button"
+            onClick={onExportCsv}
+            className="flex cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg border py-1.5 text-[10px] font-medium transition-colors"
+            style={{
+              backgroundColor: 'var(--bg-panel)',
+              borderColor: 'var(--border-main)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <FileSpreadsheet className="h-3 w-3 shrink-0" />
+            <span>导出 CSV</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="flex cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg border py-1.5 text-[10px] font-medium transition-colors"
+            style={{
+              backgroundColor: 'var(--bg-panel)',
+              borderColor: 'var(--border-main)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <Upload className="h-3 w-3 shrink-0" />
+            <span>导入备份</span>
+          </button>
+        </div>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".json,application/json"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) onImportBackup(file);
+            e.target.value = '';
+          }}
+        />
+      </section>
+    </aside>
+  );
+}
