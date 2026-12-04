@@ -345,7 +345,7 @@ describe('scenario share link codec', () => {
       recommendedBpm: 124,
     });
     const code = encodeScenarioShareCode(custom);
-    const url = buildScenarioShareUrl(custom, 'https://aim.banez.de/');
+    const url = buildScenarioShareUrl(custom, 'https://openaim.example/');
     expect(url).toContain(`#scenario=${code}`);
 
     const decoded = decodeScenarioShareCode(url);
