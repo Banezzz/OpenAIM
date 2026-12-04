@@ -1,0 +1,236 @@
+import React from 'react';
+
+export function ScenarioIcon({
+  icon,
+  className = 'h-4 w-4',
+}: {
+  icon: string;
+  className?: string;
+}): React.ReactElement {
+  const renderGlyph = (): React.ReactNode => {
+    switch (icon) {
+      case 'grid4':
+        return (
+          <>
+            <circle cx="6.2" cy="6.2" r="2.2" fill="currentColor" />
+            <circle cx="13.8" cy="6.2" r="2.2" fill="currentColor" />
+            <circle cx="6.2" cy="13.8" r="2.2" fill="currentColor" />
+            <circle cx="13.8" cy="13.8" r="2.2" fill="currentColor" />
+          </>
+        );
+      case 'track':
+        return (
+          <>
+            <circle cx="10" cy="10" r="6.8" fill="none" stroke="currentColor" strokeWidth="1.5" opacity="0.45" />
+            <circle cx="10" cy="10" r="3.4" fill="currentColor" />
+            <path d="M2.2 10h2.4M15.4 10h2.4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          </>
+        );
+      case 'diamond3':
+        return (
+          <>
+            <circle cx="10" cy="5.2" r="2.2" fill="currentColor" />
+            <circle cx="5.4" cy="13.8" r="2.2" fill="currentColor" />
+            <circle cx="14.6" cy="13.8" r="2.2" fill="currentColor" />
+          </>
+        );
+      case 'dot':
+        return (
+          <>
+            <circle cx="10" cy="10" r="4.4" fill="currentColor" />
+            <circle cx="10" cy="10" r="7.2" fill="none" stroke="currentColor" strokeWidth="1.2" opacity="0.3" />
+          </>
+        );
+      case 'spark':
+        return (
+          <path
+            d="M10 2.5L12.1 7.9L17.5 10L12.1 12.1L10 17.5L7.9 12.1L2.5 10L7.9 7.9Z"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinejoin="round"
+          />
+        );
+      case 'two':
+        return (
+          <>
+            <circle cx="5.8" cy="10" r="2.7" fill="currentColor" />
+            <circle cx="14.2" cy="10" r="2.7" fill="currentColor" />
+            <line x1="8.6" y1="10" x2="11.4" y2="10" stroke="currentColor" strokeWidth="1.4" strokeDasharray="1.4 1.4" opacity="0.55" />
+          </>
+        );
+      case 'six':
+        return (
+          <>
+            <circle cx="4.8" cy="7" r="1.75" fill="currentColor" />
+            <circle cx="10" cy="7" r="1.75" fill="currentColor" />
+            <circle cx="15.2" cy="7" r="1.75" fill="currentColor" />
+            <circle cx="4.8" cy="13" r="1.75" fill="currentColor" />
+            <circle cx="10" cy="13" r="1.75" fill="currentColor" />
+            <circle cx="15.2" cy="13" r="1.75" fill="currentColor" />
+          </>
+        );
+      case 'sixdyn':
+        return (
+          <>
+            <circle cx="5.2" cy="6.2" r="1.6" fill="currentColor" />
+            <circle cx="11.2" cy="5.2" r="1.6" fill="currentColor" opacity="0.7" />
+            <circle cx="15.4" cy="9" r="1.6" fill="currentColor" />
+            <circle cx="4.6" cy="12" r="1.6" fill="currentColor" opacity="0.7" />
+            <circle cx="9.6" cy="14.6" r="1.6" fill="currentColor" />
+            <circle cx="14.8" cy="14.2" r="1.6" fill="currentColor" opacity="0.7" />
+            <path d="M5.2 6.2l6-1M9.6 14.6l5.2-0.4" stroke="currentColor" strokeWidth="1.1" opacity="0.4" />
+          </>
+        );
+      case 'return':
+        return (
+          <>
+            <circle cx="10" cy="10" r="2.4" fill="currentColor" />
+            <circle cx="4" cy="5.5" r="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
+            <circle cx="16" cy="14.5" r="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
+            <path d="M5.6 6.7l2.5 1.9M11.9 11.4l2.5 1.9" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" opacity="0.7" />
+          </>
+        );
+      case 'micro':
+        return (
+          <>
+            <circle cx="10" cy="7.3" r="1.35" fill="currentColor" />
+            <circle cx="7.4" cy="12.2" r="1.35" fill="currentColor" />
+            <circle cx="12.6" cy="12.2" r="1.35" fill="currentColor" />
+            <rect x="3.5" y="3.5" width="13" height="13" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.3" strokeDasharray="2.5 2" opacity="0.55" />
+          </>
+        );
+      case 'head':
+        return (
+          <>
+            <line x1="2" y1="6.8" x2="18" y2="6.8" stroke="currentColor" strokeWidth="1.2" strokeDasharray="2 1.8" opacity="0.55" />
+            <circle cx="10" cy="6.8" r="2.6" fill="currentColor" />
+            <path d="M5.6 16.4c0-2.5 2-4.2 4.4-4.2s4.4 1.7 4.4 4.2" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+          </>
+        );
+      case 'elevate':
+        return (
+          <>
+            <circle cx="10" cy="5.2" r="2.3" fill="currentColor" />
+            <path d="M10 16.8V9.4M7 12.2l3-3 3 3" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+          </>
+        );
+      case 'switch':
+        return (
+          <>
+            <circle cx="5" cy="13.8" r="2.2" fill="currentColor" opacity="0.55" />
+            <circle cx="15" cy="6.2" r="2.2" fill="currentColor" />
+            <path d="M6.8 11.8l6-4.2M9.5 6.8l3.5.7-.8 3.4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          </>
+        );
+      case 'reactive':
+        return (
+          <path
+            d="M2.5 11.5L6.2 6.2L9.6 13.8L13.5 5.4L17.5 10.2"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        );
+      case 'kinetic':
+        return (
+          <>
+            <path d="M2.8 13.5C6.2 4.5 13.8 15.5 17.2 6.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" opacity="0.65" />
+            <circle cx="10" cy="10" r="2.6" fill="currentColor" />
+          </>
+        );
+      case 'orbit':
+        return (
+          <>
+            <ellipse cx="10" cy="10" rx="7.2" ry="3.8" transform="rotate(-24 10 10)" fill="none" stroke="currentColor" strokeWidth="1.4" opacity="0.6" />
+            <circle cx="14.8" cy="7.6" r="2.2" fill="currentColor" />
+            <circle cx="10" cy="10" r="1.2" fill="currentColor" opacity="0.45" />
+          </>
+        );
+      case 'strafe':
+        return (
+          <>
+            <path d="M6.2 6.8L2.8 10l3.4 3.2M13.8 6.8L17.2 10l-3.4 3.2" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+            <rect x="8.8" y="6.2" width="2.4" height="7.6" rx="1.2" fill="currentColor" />
+          </>
+        );
+      case 'duel':
+        return (
+          <>
+            <circle cx="5.8" cy="7.2" r="2" fill="currentColor" opacity="0.6" />
+            <path d="M3.2 15c0-1.9 1.1-3.1 2.6-3.1s2.6 1.2 2.6 3.1" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" opacity="0.6" />
+            <circle cx="14.2" cy="7.2" r="2" fill="currentColor" />
+            <path d="M11.6 15c0-1.9 1.1-3.1 2.6-3.1s2.6 1.2 2.6 3.1" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+            <line x1="10" y1="3.5" x2="10" y2="16.5" stroke="currentColor" strokeWidth="1.1" strokeDasharray="2 2" opacity="0.45" />
+          </>
+        );
+      case 'hold':
+        return (
+          <>
+            <path d="M4 3.2v13.6" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+            <circle cx="13.2" cy="10" r="2.8" fill="none" stroke="currentColor" strokeWidth="1.6" />
+            <circle cx="13.2" cy="10" r="1.1" fill="currentColor" />
+            <path d="M8.4 10h2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" opacity="0.6" />
+          </>
+        );
+      case 'preaim':
+        return (
+          <>
+            <path d="M3.2 16.5V5.2h6.2" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+            <circle cx="13.6" cy="10.8" r="3.4" fill="none" stroke="currentColor" strokeWidth="1.4" />
+            <path d="M13.6 6.2v2M13.6 13.4v2M9 10.8h2M16.2 10.8h2" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+          </>
+        );
+      case 'sniper':
+        return (
+          <>
+            <circle cx="10" cy="10" r="6.6" fill="none" stroke="currentColor" strokeWidth="1.6" />
+            <path d="M10 1.8v5.2M10 13v5.2M1.8 10h5.2M13 10h5.2" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+            <circle cx="10" cy="10" r="1.5" fill="currentColor" />
+          </>
+        );
+      case 'iso_atk':
+        return (
+          <>
+            <polygon points="10,2.4 16.6,6.2 16.6,13.8 10,17.6 3.4,13.8 3.4,6.2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+            <path d="M7.2 12.8l5.6-5.6M8.8 7.2h4v4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+          </>
+        );
+      case 'iso_def':
+        return (
+          <>
+            <polygon points="10,2.4 16.6,6.2 16.6,13.8 10,17.6 3.4,13.8 3.4,6.2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+            <path d="M7 7.6h6v2.6c0 2-1.3 3.3-3 4.1-1.7-.8-3-2.1-3-4.1V7.6z" fill="currentColor" opacity="0.85" />
+          </>
+        );
+      case 'numbers':
+        return (
+          <>
+            <rect x="3" y="3" width="6" height="6" rx="1.2" fill="currentColor" />
+            <rect x="11" y="3" width="6" height="6" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.4" opacity="0.65" />
+            <rect x="3" y="11" width="6" height="6" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.4" opacity="0.65" />
+            <rect x="11" y="11" width="6" height="6" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.4" opacity="0.85" />
+          </>
+        );
+      default:
+        return (
+          <>
+            <circle cx="10" cy="10" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+            <circle cx="10" cy="10" r="2" fill="currentColor" />
+          </>
+        );
+    }
+  };
+
+  return (
+    <svg
+      viewBox="0 0 20 20"
+      className={className}
+      aria-hidden="true"
+    >
+      {renderGlyph()}
+    </svg>
+  );
+}
