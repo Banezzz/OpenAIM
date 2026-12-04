@@ -1,0 +1,707 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ChevronRight,
+  Crosshair,
+  ListChecks,
+  SlidersHorizontal,
+  Star,
+  Zap,
+} from 'lucide-react';
+import { GAME_PRESETS } from '../../core/defaults';
+import {
+  calcCmPer360,
+  calcEdpi,
+  computeActualFov,
+  formatSens,
+  getActiveSens,
+  getYawForGame,
+} from '../../core/sensitivity';
+import type { AppSettings, ScenarioConfig } from '../../core/types';
+import { ScenarioIcon } from '../common/ScenarioIcon';
+
+export type SidebarFilter = 'recent' | 'favorite' | 'strafe' | 'hold' | 'custom';
+
+export interface LeftSidebarProps {
+  scenarios: ScenarioConfig[];
+  activeScenarioId: string;
+  filter: SidebarFilter;
+  favorites: string[];
+  recentIds: string[];
+  settings: AppSettings;
+  durationSec: number;
+  totalScenarioCount: number;
+  onFilterChange: (f: SidebarFilter) => void;
+  onSelectScenario: (id: string) => void;
+  onToggleFavorite: (id: string) => void;
+  onOpenTrend: (scenarioId: string) => void;
+  onOpenLibrary: () => void;
+  onOpenTuner: () => void;
+  onOpenPlaylists: () => void;
+  onStartPreaim: () => void;
+  onOpenFlash: () => void;
+  onToggleFlashQuick: () => void;
+  onUpdateDpi: (dpi: number) => void;
+  onUpdateSens: (sens: number) => void;
+  onUpdateDuration: (sec: number) => void;
+  onToggleRawInput: () => void;
+  onOpenConverter: () => void;
+}
+
+const FILTER_TABS: Array<{ id: SidebarFilter; label: string }> = [
+  { id: 'recent', label: '最近' },
+  { id: 'favorite', label: '收藏' },
+  { id: 'strafe', label: '急停' },
+  { id: 'hold', label: '架枪' },
+  { id: 'custom', label: '自建' },
+];
+
+const DURATION_CHOICES = [15, 30, 45, 60] as const;
+const PAGE_SIZE = 5;
+
+export function LeftSidebar({
+  scenarios,
+  activeScenarioId,
+  filter,
+  favorites,
+  recentIds,
+  settings,
+  durationSec,
+  totalScenarioCount,
+  onFilterChange,
+  onSelectScenario,
+  onToggleFavorite,
+  onOpenTrend,
+  onOpenLibrary,
+  onOpenTuner,
+  onOpenPlaylists,
+  onStartPreaim,
+  onOpenFlash,
+  onToggleFlashQuick,
+  onUpdateDpi,
+  onUpdateSens,
+  onUpdateDuration,
+  onToggleRawInput,
+  onOpenConverter,
+}: LeftSidebarProps): React.ReactElement {
+  const [page, setPage] = useState(1);
+
+  const activeSens = getActiveSens(settings.game);
+  const [dpiDraft, setDpiDraft] = useState(String(settings.game.dpi));
+  const [sensDraft, setSensDraft] = useState(formatSens(activeSens, settings.game.activeGame));
+  const dpiFocusedRef = useRef(false);
+  const sensFocusedRef = useRef(false);
+
+  useEffect(() => {
+    if (!dpiFocusedRef.current) {
+      setDpiDraft(String(settings.game.dpi));
+    }
+  }, [settings.game.dpi]);
+
+  useEffect(() => {
+    if (!sensFocusedRef.current) {
+      setSensDraft(formatSens(activeSens, settings.game.activeGame));
+    }
+  }, [activeSens, settings.game.activeGame]);
+
+  const filteredScenarios = useMemo(() => {
+    switch (filter) {
+      case 'favorite': {
+        const favSet = new Set(favorites);
+        return scenarios.filter((s) => favSet.has(s.id));
+      }
+      case 'strafe':
+        return scenarios.filter((s) => s.tags.includes('急停'));
+      case 'hold':
+        return scenarios.filter((s) => s.tags.includes('架枪'));
+      case 'custom':
+        return scenarios.filter((s) => !s.builtIn || s.tags.includes('自定义'));
+      case 'recent':
+      default: {
+        if (recentIds.length === 0) return scenarios;
+        const byId = new Map(scenarios.map((s) => [s.id, s]));
+        const ordered: ScenarioConfig[] = [];
+        const seen = new Set<string>();
+        for (const id of recentIds) {
+          const item = byId.get(id);
+          if (item && !seen.has(id)) {
+            ordered.push(item);
+            seen.add(id);
+          }
+        }
+        for (const item of scenarios) {
+          if (!seen.has(item.id)) ordered.push(item);
+        }
+        return ordered;
+      }
+    }
+  }, [filter, scenarios, favorites, recentIds]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredScenarios.length / PAGE_SIZE));
+
+  useEffect(() => {
+    setPage(1);
+  }, [filter]);
+
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages);
+  }, [page, totalPages]);
+
+  const pageItems = useMemo(() => {
+    const start = (page - 1) * PAGE_SIZE;
+    return filteredScenarios.slice(start, start + PAGE_SIZE);
+  }, [filteredScenarios, page]);
+
+  const activeFlashTypeCount = useMemo(() => {
+    const t = settings.flash.flashTypes;
+    return Number(t.popLeftRight) + Number(t.highSky) + Number(t.peekCorner);
+  }, [settings.flash.flashTypes]);
+
+  const yaw = getYawForGame(settings.game.activeGame, settings.game.customYaw);
+  const edpi = calcEdpi(activeSens, settings.game.dpi);
+  const cm360 = calcCmPer360(activeSens, settings.game.dpi, yaw);
+  const fov = computeActualFov(
+    settings.game.activeGame,
+    settings.display.aspectRatio,
+    settings.game.customHfov,
+  );
+  const gamePreset = GAME_PRESETS[settings.game.activeGame];
+
+  const commitDpi = (raw: string): void => {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 50) {
+      const clamped = Math.round(Math.min(32000, Math.max(50, parsed)));
+      onUpdateDpi(clamped);
+      setDpiDraft(String(clamped));
+    } else {
+      setDpiDraft(String(settings.game.dpi));
+    }
+  };
+
+  const commitSens = (raw: string): void => {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      const clamped = Number(Math.min(50, Math.max(0.005, parsed)).toFixed(4));
+      onUpdateSens(clamped);
+      setSensDraft(formatSens(clamped, settings.game.activeGame));
+    } else {
+      setSensDraft(formatSens(activeSens, settings.game.activeGame));
+    }
+  };
+
+  return (
+    <aside
+      className="ms-scroll flex h-full w-full shrink-0 flex-col gap-3 overflow-y-auto rounded-2xl border p-3 lg:w-[258px]"
+      style={{
+        backgroundColor: 'var(--bg-panel)',
+        borderColor: 'var(--border-main)',
+        boxShadow: 'var(--shadow-card)',
+      }}
+    >
+      {/* Top 3 outlined coral-accent action buttons */}
+      <div className="flex flex-col gap-2">
+        {[
+          { label: '灵敏度调试', icon: SlidersHorizontal, onClick: onOpenTuner },
+          { label: '训练清单', icon: ListChecks, onClick: onOpenPlaylists },
+          { label: '预瞄挑战', icon: Crosshair, onClick: onStartPreaim },
+        ].map(({ label, icon: Icon, onClick }) => (
+          <button
+            key={label}
+            type="button"
+            onClick={onClick}
+            className="flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-l-[3px] px-3 text-[13.5px] font-semibold tracking-wide transition-all hover:translate-y-[-0.5px]"
+            style={{
+              backgroundColor: 'var(--bg-card)',
+              borderColor: 'var(--accent-red-border)',
+              borderLeftColor: 'var(--accent-red)',
+              color: 'var(--accent-red)',
+            }}
+          >
+            <Icon className="h-4 w-4 shrink-0" strokeWidth={2.1} />
+            <span>{label}</span>
+          </button>
+        ))}
+      </div>
+
+      {/* Filter tabs */}
+      <div className="grid grid-cols-5 gap-1 pt-0.5" role="tablist" aria-label="项目筛选">
+        {FILTER_TABS.map((tab) => {
+          const active = filter === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => onFilterChange(tab.id)}
+              className="cursor-pointer rounded-lg border py-1.5 text-[11.5px] transition-colors"
+              style={
+                active
+                  ? {
+                      backgroundColor: 'var(--accent-red-soft)',
+                      borderColor: 'var(--accent-red-border)',
+                      color: 'var(--accent-red)',
+                      fontWeight: 700,
+                    }
+                  : {
+                      backgroundColor: 'var(--bg-card)',
+                      borderColor: 'var(--border-main)',
+                      color: 'var(--text-secondary)',
+                      fontWeight: 500,
+                    }
+              }
+            >
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Paginated scenario list (5 per page) */}
+      <div className="flex flex-col gap-1.5">
+        {pageItems.length === 0 ? (
+          <div
+            className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed px-3 py-7 text-center"
+            style={{
+              backgroundColor: 'var(--bg-card)',
+              borderColor: 'var(--border-strong)',
+            }}
+          >
+            <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+              {filter === 'favorite'
+                ? '暂无收藏项目'
+                : filter === 'custom'
+                  ? '暂无自建项目'
+                  : '该分类暂无项目'}
+            </span>
+            <button
+              type="button"
+              onClick={onOpenLibrary}
+              className="cursor-pointer text-[11px] font-semibold underline-offset-2 hover:underline"
+              style={{ color: 'var(--accent-red)' }}
+            >
+              前往项目库浏览 ›
+            </button>
+          </div>
+        ) : (
+          pageItems.map((scenario) => {
+            const isActive = scenario.id === activeScenarioId;
+            const isFav = favorites.includes(scenario.id);
+            return (
+              <div
+                key={scenario.id}
+                className="group flex items-stretch overflow-hidden rounded-xl border transition-all"
+                style={
+                  isActive
+                    ? {
+                        backgroundColor: 'var(--accent-red-soft)',
+                        borderColor: 'var(--accent-red-border)',
+                        borderLeftWidth: '3px',
+                        borderLeftColor: 'var(--accent-red)',
+                      }
+                    : {
+                        backgroundColor: 'var(--bg-card)',
+                        borderColor: 'var(--border-main)',
+                      }
+                }
+              >
+                {/* Select scenario area */}
+                <button
+                  type="button"
+                  onClick={() => onSelectScenario(scenario.id)}
+                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 px-2.5 py-2.5 text-left"
+                >
+                  <span
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md"
+                    style={{
+                      color: isActive ? 'var(--accent-red)' : 'var(--text-muted)',
+                    }}
+                  >
+                    <ScenarioIcon icon={scenario.icon} className="h-[15px] w-[15px]" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-1.5">
+                      <span
+                        className="truncate text-[12.5px] font-semibold leading-snug"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        {scenario.name}
+                      </span>
+                      {scenario.isNew && <span className="ms-new-badge shrink-0">NEW</span>}
+                    </span>
+                    <span
+                      className="mt-0.5 block truncate text-[10.5px] leading-tight"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      {scenario.tags.slice(0, 3).join(' · ')}
+                    </span>
+                  </span>
+                </button>
+
+                {/* Favorite star toggle */}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleFavorite(scenario.id);
+                  }}
+                  aria-label={isFav ? `取消收藏 ${scenario.name}` : `收藏 ${scenario.name}`}
+                  className="flex w-6 shrink-0 cursor-pointer items-center justify-center transition-opacity"
+                  style={{
+                    color: isFav ? 'var(--accent-amber)' : 'var(--text-muted)',
+                    opacity: isFav ? 1 : 0.45,
+                  }}
+                >
+                  <Star
+                    className="h-3.5 w-3.5"
+                    fill={isFav ? 'currentColor' : 'none'}
+                    strokeWidth={2}
+                  />
+                </button>
+
+                {/* Split right trend button matching mslab.gg */}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenTrend(scenario.id);
+                  }}
+                  className="flex shrink-0 cursor-pointer items-center justify-center border-l px-2 text-[11px] font-medium transition-colors"
+                  style={{
+                    borderColor: isActive ? 'var(--accent-red-border)' : 'var(--border-main)',
+                    color: isActive ? 'var(--accent-red)' : 'var(--text-secondary)',
+                  }}
+                  title={`查看 ${scenario.name} 成绩趋势`}
+                >
+                  趋势
+                </button>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Pagination controls */}
+      <div className="flex items-center justify-between px-1 text-[11px]">
+        <button
+          type="button"
+          disabled={page <= 1}
+          onClick={() => setPage((p) => Math.max(1, p - 1))}
+          className="cursor-pointer rounded-md px-2 py-1 font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40"
+          style={{
+            backgroundColor: 'var(--bg-subtle)',
+            color: 'var(--text-secondary)',
+          }}
+        >
+          上一页
+        </button>
+        <span className="font-mono-num font-semibold" style={{ color: 'var(--text-muted)' }}>
+          {page}/{totalPages}
+        </span>
+        <button
+          type="button"
+          disabled={page >= totalPages}
+          onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+          className="cursor-pointer rounded-md px-2 py-1 font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40"
+          style={{
+            backgroundColor: 'var(--bg-subtle)',
+            color: 'var(--text-secondary)',
+          }}
+        >
+          下一页
+        </button>
+      </div>
+
+      {/* More scenarios library card */}
+      <button
+        type="button"
+        onClick={onOpenLibrary}
+        className="flex w-full cursor-pointer items-center justify-between rounded-xl border px-3 py-2.5 text-left transition-colors"
+        style={{
+          backgroundColor: 'var(--bg-card)',
+          borderColor: 'var(--accent-red-border)',
+        }}
+      >
+        <div className="min-w-0">
+          <div className="text-[12.5px] font-bold" style={{ color: 'var(--text-primary)' }}>
+            更多
+          </div>
+          <div className="truncate text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+            筛选与管理自选项目
+          </div>
+        </div>
+        <span
+          className="font-mono-num flex shrink-0 items-center gap-0.5 text-sm font-bold"
+          style={{ color: 'var(--accent-red)' }}
+        >
+          {totalScenarioCount}
+          <ChevronRight className="h-4 w-4" />
+        </span>
+      </button>
+
+      {/* Flashbang anti-flash card */}
+      <div
+        className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2"
+        style={{
+          backgroundColor: settings.flash.enabled ? 'var(--accent-teal-soft)' : 'var(--bg-card)',
+          borderColor: settings.flash.enabled ? 'var(--accent-teal)' : 'var(--border-main)',
+        }}
+      >
+        <button
+          type="button"
+          onClick={onToggleFlashQuick}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
+          title="快速开关背闪模式"
+        >
+          <span
+            className="h-2.5 w-2.5 shrink-0 rounded-full transition-colors"
+            style={{
+              backgroundColor: settings.flash.enabled ? 'var(--accent-teal)' : 'var(--border-strong)',
+              boxShadow: settings.flash.enabled ? '0 0 0 3px var(--accent-teal-soft)' : 'none',
+            }}
+          />
+          <div className="min-w-0">
+            <div className="flex items-center gap-1 text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+              <Zap className="h-3 w-3 shrink-0" style={{ color: settings.flash.enabled ? 'var(--accent-teal)' : 'var(--text-muted)' }} />
+              <span>背闪模式</span>
+            </div>
+            <div className="truncate text-[10px]" style={{ color: 'var(--text-muted)' }}>
+              {settings.flash.enabled ? `已启用 · ${activeFlashTypeCount} 种闪光` : `已关闭 · ${activeFlashTypeCount} 种就绪`}
+            </div>
+          </div>
+        </button>
+        <button
+          type="button"
+          onClick={onOpenFlash}
+          className="flex shrink-0 cursor-pointer items-center gap-0.5 rounded-md border px-2 py-1 text-[10.5px] font-medium"
+          style={{
+            backgroundColor: 'var(--bg-panel)',
+            borderColor: 'var(--border-main)',
+            color: 'var(--text-secondary)',
+          }}
+        >
+          <span>设置</span>
+          <ChevronRight className="h-3 w-3" />
+        </button>
+      </div>
+
+      {/* Compact gear calibration panel */}
+      <section
+        className="mt-auto flex flex-col gap-2.5 rounded-xl border p-3"
+        style={{
+          backgroundColor: 'var(--bg-card)',
+          borderColor: 'var(--border-main)',
+        }}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <span
+              className="text-[11px] font-bold tracking-wide"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              装备校准
+            </span>
+            <span
+              className="rounded px-1.5 py-0.5 text-[9.5px] font-bold tracking-wider"
+              style={{
+                backgroundColor: 'var(--bg-subtle)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              {gamePreset.shortName}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenConverter}
+            className="cursor-pointer text-[10.5px] font-semibold hover:underline"
+            style={{ color: 'var(--accent-teal)' }}
+          >
+            换算 ›
+          </button>
+        </div>
+
+        {/* DPI & Sensitivity inputs */}
+        <div className="grid grid-cols-2 gap-2">
+          <label className="flex flex-col gap-1">
+            <span className="text-[10px] font-medium" style={{ color: 'var(--text-muted)' }}>
+              DPI
+            </span>
+            <input
+              type="number"
+              min={50}
+              max={32000}
+              step={50}
+              value={dpiDraft}
+              onFocus={() => {
+                dpiFocusedRef.current = true;
+              }}
+              onChange={(e) => {
+                setDpiDraft(e.target.value);
+                const v = Number(e.target.value);
+                if (Number.isFinite(v) && v >= 50 && v <= 32000) {
+                  onUpdateDpi(Math.round(v));
+                }
+              }}
+              onBlur={() => {
+                dpiFocusedRef.current = false;
+                commitDpi(dpiDraft);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  dpiFocusedRef.current = false;
+                  commitDpi(dpiDraft);
+                  e.currentTarget.blur();
+                }
+              }}
+              className="font-mono-num h-8 w-full rounded-lg border px-2 text-xs font-semibold outline-none focus:ring-1"
+              style={{
+                backgroundColor: 'var(--bg-panel)',
+                borderColor: 'var(--border-main)',
+                color: 'var(--text-primary)',
+              }}
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-[10px] font-medium" style={{ color: 'var(--text-muted)' }}>
+              灵敏度
+            </span>
+            <input
+              type="number"
+              min={0.005}
+              max={50}
+              step={0.005}
+              value={sensDraft}
+              onFocus={() => {
+                sensFocusedRef.current = true;
+              }}
+              onChange={(e) => {
+                setSensDraft(e.target.value);
+                const v = Number(e.target.value);
+                if (Number.isFinite(v) && v >= 0.005 && v <= 50) {
+                  onUpdateSens(v);
+                }
+              }}
+              onBlur={() => {
+                sensFocusedRef.current = false;
+                commitSens(sensDraft);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  sensFocusedRef.current = false;
+                  commitSens(sensDraft);
+                  e.currentTarget.blur();
+                }
+              }}
+              className="font-mono-num h-8 w-full rounded-lg border px-2 text-xs font-semibold outline-none focus:ring-1"
+              style={{
+                backgroundColor: 'var(--bg-panel)',
+                borderColor: 'var(--border-main)',
+                color: 'var(--text-primary)',
+              }}
+            />
+          </label>
+        </div>
+
+        {/* eDPI & cm/360 readout */}
+        <div
+          className="font-mono-num flex items-center justify-between rounded-lg px-2.5 py-1.5 text-[10.5px]"
+          style={{ backgroundColor: 'var(--bg-subtle)' }}
+        >
+          <span style={{ color: 'var(--text-secondary)' }}>
+            eDPI <strong style={{ color: 'var(--text-primary)' }}>{edpi.toFixed(1)}</strong>
+          </span>
+          <span style={{ color: 'var(--text-secondary)' }}>
+            <strong style={{ color: 'var(--accent-teal)' }}>{cm360.toFixed(1)}</strong> cm/360°
+          </span>
+        </div>
+
+        {/* Actual HFOV / VFOV / YAW stats */}
+        <div
+          className="font-mono-num grid grid-cols-3 gap-1 text-center text-[9.5px]"
+          style={{ color: 'var(--text-muted)' }}
+        >
+          <div className="rounded border py-1" style={{ borderColor: 'var(--border-main)' }}>
+            <div>HFOV</div>
+            <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+              {fov.hfov.toFixed(1)}°
+            </div>
+          </div>
+          <div className="rounded border py-1" style={{ borderColor: 'var(--border-main)' }}>
+            <div>VFOV</div>
+            <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+              {fov.vfov.toFixed(1)}°
+            </div>
+          </div>
+          <div className="rounded border py-1" style={{ borderColor: 'var(--border-main)' }}>
+            <div>YAW</div>
+            <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+              {yaw}
+            </div>
+          </div>
+        </div>
+
+        {/* Raw Input toggle */}
+        <div className="flex items-center justify-between pt-0.5">
+          <span className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+            Raw Input
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={settings.game.useRawInput}
+            onClick={onToggleRawInput}
+            className="relative h-5 w-9 cursor-pointer rounded-full transition-colors"
+            style={{
+              backgroundColor: settings.game.useRawInput
+                ? 'var(--accent-teal)'
+                : 'var(--border-strong)',
+            }}
+          >
+            <span
+              className="absolute top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform"
+              style={{
+                left: '2px',
+                transform: settings.game.useRawInput ? 'translateX(16px)' : 'translateX(0)',
+              }}
+            />
+          </button>
+        </div>
+
+        {/* Duration quick buttons */}
+        <div className="flex flex-col gap-1">
+          <span className="text-[10px] font-medium" style={{ color: 'var(--text-muted)' }}>
+            单局时长
+          </span>
+          <div className="grid grid-cols-4 gap-1">
+            {DURATION_CHOICES.map((sec) => {
+              const active = durationSec === sec;
+              return (
+                <button
+                  key={sec}
+                  type="button"
+                  onClick={() => onUpdateDuration(sec)}
+                  className="font-mono-num cursor-pointer rounded-md border py-1 text-[11px] font-semibold transition-colors"
+                  style={
+                    active
+                      ? {
+                          backgroundColor: 'var(--accent-red-soft)',
+                          borderColor: 'var(--accent-red-border)',
+                          color: 'var(--accent-red)',
+                        }
+                      : {
+                          backgroundColor: 'var(--bg-panel)',
+                          borderColor: 'var(--border-main)',
+                          color: 'var(--text-secondary)',
+                        }
+                  }
+                >
+                  {sec}s
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+    </aside>
+  );
+}
