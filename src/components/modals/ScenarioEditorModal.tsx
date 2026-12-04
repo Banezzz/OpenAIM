@@ -1,0 +1,1003 @@
+import type React from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { Check, Copy, Download, Play, Save, Upload } from 'lucide-react';
+import { WEAPON_SPECS } from '../../core/defaults';
+import { createBlankCustomScenario } from '../../core/scenarios';
+import type {
+  ArenaLayout,
+  MovementPattern,
+  ScenarioConfig,
+  ScenarioTag,
+  SceneSettings,
+  ScoringMode,
+  TargetShape,
+  WeaponId,
+} from '../../core/types';
+import { ModalShell } from '../common/ModalShell';
+import { ScenarioIcon } from '../common/ScenarioIcon';
+import { ScenarioPreviewCanvas } from '../common/ScenarioPreviewCanvas';
+
+export interface ScenarioEditorModalProps {
+  open: boolean;
+  initialScenario: ScenarioConfig | null;
+  sceneSettings: SceneSettings;
+  onClose: () => void;
+  onSave: (scenario: ScenarioConfig, playImmediately: boolean) => void;
+}
+
+const ALL_TAGS: ScenarioTag[] = [
+  '定位',
+  '跟枪',
+  '微调',
+  '反应',
+  '动态',
+  '急停',
+  '架枪',
+  '狙击',
+  '专注',
+  '自定义',
+];
+
+const ICON_OPTIONS = [
+  'grid4',
+  'diamond3',
+  'dot',
+  'two',
+  'six',
+  'sixdyn',
+  'return',
+  'micro',
+  'head',
+  'track',
+  'switch',
+  'reactive',
+  'kinetic',
+  'orbit',
+  'strafe',
+  'duel',
+  'hold',
+  'preaim',
+  'sniper',
+  'spark',
+  'iso_atk',
+  'numbers',
+];
+
+const SCORING_MODES: Array<{ value: ScoringMode; label: string }> = [
+  { value: 'clicking', label: '点击定位（clicking）' },
+  { value: 'tracking', label: '持续跟枪（tracking）' },
+  { value: 'switching', label: '多目标转火（switching）' },
+  { value: 'reaction', label: '视觉反应（reaction）' },
+  { value: 'schulte', label: '舒尔特选数（schulte）' },
+  { value: 'duel', label: '战术对枪（duel）' },
+];
+
+const ARENA_LAYOUTS: Array<{ value: ArenaLayout; label: string }> = [
+  { value: 'range', label: '标准靶场（range）' },
+  { value: 'peek_corner', label: '掩体拉出角（peek_corner）' },
+  { value: 'iso_duel', label: '紫罗兰决斗场（iso_duel）' },
+  { value: 'preaim_corridor', label: '预瞄清点走廊（preaim_corridor）' },
+];
+
+const TARGET_SHAPES: Array<{ value: TargetShape; label: string }> = [
+  { value: 'sphere', label: '球体靶（sphere）' },
+  { value: 'bot', label: '人形机器人（bot）' },
+  { value: 'grid_number', label: '数字方格（grid_number）' },
+];
+
+const MOVEMENT_PATTERNS: Array<{ value: MovementPattern; label: string }> = [
+  { value: 'static', label: '静止（static）' },
+  { value: 'strafe', label: '平滑横移（strafe）' },
+  { value: 'erratic', label: '高频疾变（erratic）' },
+  { value: 'kinetic', label: '变速拉扯跳跃（kinetic）' },
+  { value: 'orbit', label: '3D 弧线环绕（orbit）' },
+  { value: 'floating', label: '缓慢飘移折返（floating）' },
+  { value: 'peek', label: '掩体探头拉出（peek）' },
+  { value: 'center_return', label: '中心往返（center_return）' },
+  { value: 'iso_peek', label: '双侧护盾闪身（iso_peek）' },
+  { value: 'bounce', label: '上下弹跳（bounce）' },
+];
+
+const WEAPON_IDS = Object.keys(WEAPON_SPECS) as WeaponId[];
+
+function ensureCustomTag(tags: ScenarioTag[]): ScenarioTag[] {
+  const unique = Array.from(new Set(tags));
+  return unique.includes('自定义') ? unique : [...unique, '自定义'];
+}
+
+function buildInitialDraft(initial: ScenarioConfig | null): ScenarioConfig {
+  if (!initial) {
+    return createBlankCustomScenario();
+  }
+  if (initial.builtIn) {
+    const fresh = createBlankCustomScenario();
+    const cloned = structuredClone(initial);
+    return {
+      ...cloned,
+      id: fresh.id,
+      name: `${cloned.name}（自定义）`,
+      builtIn: false,
+      isNew: false,
+      tags: ensureCustomTag(cloned.tags),
+    };
+  }
+  const cloned = structuredClone(initial);
+  return {
+    ...cloned,
+    builtIn: false,
+    isNew: false,
+    tags: ensureCustomTag(cloned.tags),
+  };
+}
+
+function NumField({
+  label,
+  value,
+  min,
+  max,
+  step = 0.1,
+  unit,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  unit?: string;
+  onChange: (next: number) => void;
+}): React.ReactElement {
+  return (
+    <div className="space-y-1">
+      <label className="flex items-center justify-between text-[11px] font-medium text-[var(--text-secondary)]">
+        <span>{label}</span>
+        {unit ? <span className="text-[10px] text-[var(--text-muted)]">{unit}</span> : null}
+      </label>
+      <input
+        type="number"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(e) => {
+          const v = Number(e.target.value);
+          if (Number.isFinite(v)) {
+            onChange(Math.max(min, Math.min(max, v)));
+          }
+        }}
+        className="w-full px-2.5 py-1.5 text-xs font-mono-num font-bold rounded-lg bg-[var(--bg-panel)] border border-[var(--border-strong)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-red)]"
+      />
+    </div>
+  );
+}
+
+export function ScenarioEditorModal({
+  open,
+  initialScenario,
+  sceneSettings,
+  onClose,
+  onSave,
+}: ScenarioEditorModalProps): React.ReactElement | null {
+  const [draft, setDraft] = useState<ScenarioConfig>(() => buildInitialDraft(initialScenario));
+  const [jsonPaste, setJsonPaste] = useState<string>('');
+  const [jsonFeedback, setJsonFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [copiedJson, setCopiedJson] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setDraft(buildInitialDraft(initialScenario));
+    setJsonPaste('');
+    setJsonFeedback(null);
+    setCopiedJson(false);
+  }, [open, initialScenario]);
+
+  const sanitizedForSave = useMemo((): ScenarioConfig => {
+    const cleanName = draft.name.trim() || '未命名自定义项目';
+    const cleanSubtitle = draft.subtitle.trim() || '自定义参数训练';
+    const dMin = Math.min(draft.distanceMin, draft.distanceMax);
+    const dMax = Math.max(draft.distanceMin, draft.distanceMax);
+    const sMin = Math.min(draft.speedMin, draft.speedMax);
+    const sMax = Math.max(draft.speedMin, draft.speedMax);
+    const iMin = Math.min(draft.strafeIntervalMin, draft.strafeIntervalMax);
+    const iMax = Math.max(draft.strafeIntervalMin, draft.strafeIntervalMax);
+    const rMin = Math.min(draft.spawnDelayMinMs, draft.spawnDelayMaxMs);
+    const rMax = Math.max(draft.spawnDelayMinMs, draft.spawnDelayMaxMs);
+    return {
+      ...draft,
+      name: cleanName,
+      subtitle: cleanSubtitle,
+      builtIn: false,
+      isNew: false,
+      tags: ensureCustomTag(draft.tags),
+      distanceMin: dMin,
+      distanceMax: dMax,
+      speedMin: sMin,
+      speedMax: sMax,
+      strafeIntervalMin: iMin,
+      strafeIntervalMax: iMax,
+      spawnDelayMinMs: rMin,
+      spawnDelayMaxMs: rMax,
+    };
+  }, [draft]);
+
+  const toggleTag = (tag: ScenarioTag) => {
+    if (tag === '自定义') return; // Always keep '自定义'
+    setDraft((prev) => {
+      const exists = prev.tags.includes(tag);
+      const next = exists ? prev.tags.filter((t) => t !== tag) : [...prev.tags, tag];
+      return { ...prev, tags: ensureCustomTag(next) };
+    });
+  };
+
+  const handleCopyJson = () => {
+    const text = JSON.stringify(sanitizedForSave, null, 2);
+    void navigator.clipboard?.writeText(text).catch(() => undefined);
+    setCopiedJson(true);
+    window.setTimeout(() => setCopiedJson(false), 1500);
+  };
+
+  const handleDownloadJson = () => {
+    const text = JSON.stringify(sanitizedForSave, null, 2);
+    const blob = new Blob([text], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${sanitizedForSave.id}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleApplyPasteJson = () => {
+    try {
+      const parsed: unknown = JSON.parse(jsonPaste);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        setJsonFeedback({ ok: false, text: 'JSON 根节点必须是对象。' });
+        return;
+      }
+      const obj = parsed as Partial<ScenarioConfig>;
+      setDraft((prev) => ({
+        ...prev,
+        ...obj,
+        id: prev.id,
+        builtIn: false,
+        isNew: false,
+        tags: ensureCustomTag(Array.isArray(obj.tags) ? obj.tags : prev.tags),
+      }));
+      setJsonFeedback({ ok: true, text: '已导入 JSON 参数到当前表单，可继续微调后保存。' });
+    } catch {
+      setJsonFeedback({ ok: false, text: 'JSON 解析失败，请检查括号与引号语法。' });
+    }
+  };
+
+  const isEditingExisting = initialScenario !== null && !initialScenario.builtIn;
+  const isCloning = initialScenario !== null && initialScenario.builtIn;
+
+  const isMoving = draft.movement !== 'static' && draft.movement !== 'center_return';
+
+  const footer = (
+    <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+      <span className="text-[11px] text-[var(--text-muted)]">
+        ID: <code className="font-mono-num">{draft.id}</code> · 自动归入「自定义」标签
+      </span>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={onClose}
+          className="px-4 py-2 text-xs font-semibold rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer transition"
+        >
+          取消
+        </button>
+        <button
+          type="button"
+          onClick={() => onSave(sanitizedForSave, false)}
+          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[var(--bg-dark)] text-white hover:brightness-110 cursor-pointer transition"
+        >
+          <Save className="w-3.5 h-3.5 text-[#00B9AA]" />
+          保存项目
+        </button>
+        <button
+          type="button"
+          onClick={() => onSave(sanitizedForSave, true)}
+          className="ms-btn-primary inline-flex items-center gap-1.5 px-5 py-2 text-xs"
+        >
+          <Play className="w-3.5 h-3.5 fill-current" />
+          保存并立即游玩
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <ModalShell
+      open={open}
+      onClose={onClose}
+      darkHeader
+      eyebrow="SCENARIO EDITOR"
+      title={
+        isEditingExisting
+          ? '编辑自定义项目'
+          : isCloning
+            ? `克隆项目：${initialScenario.name}`
+            : '新建自定义训练项目'
+      }
+      subtitle="自由定制目标形态、刷新空间、移动轨迹、急停惩罚与 JSON 分享配置"
+      maxWidthClass="max-w-6xl"
+      bodyClassName="p-0 overflow-hidden! flex flex-col"
+      footer={footer}
+    >
+      <div className="grid grid-cols-1 lg:grid-cols-12 flex-1 min-h-0 h-[70vh] max-h-[700px]">
+        {/* Left Scrollable Form */}
+        <div className="lg:col-span-7 overflow-y-auto ms-scroll p-4 sm:p-5 space-y-4 bg-[var(--bg-panel)]">
+          {/* Basic Info */}
+          <section className="p-4 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)] space-y-3">
+            <h3 className="text-xs font-bold text-[var(--text-primary)] pb-1.5 border-b border-[var(--border-main)]">
+              基础信息与标签
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-[var(--text-secondary)]">项目名称</label>
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={draft.name}
+                  onChange={(e) => setDraft((prev) => ({ ...prev, name: e.target.value }))}
+                  placeholder="例如：极小六球微调"
+                  className="w-full px-3 py-1.5 text-xs font-semibold rounded-lg bg-[var(--bg-panel)] border border-[var(--border-strong)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-red)]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-[var(--text-secondary)]">副标题</label>
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={draft.subtitle}
+                  onChange={(e) => setDraft((prev) => ({ ...prev, subtitle: e.target.value }))}
+                  placeholder="一句话概括训练重点"
+                  className="w-full px-3 py-1.5 text-xs rounded-lg bg-[var(--bg-panel)] border border-[var(--border-strong)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-red)]"
+                />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <label className="text-[11px] font-medium text-[var(--text-secondary)]">详细说明</label>
+              <textarea
+                rows={2}
+                maxLength={220}
+                value={draft.description}
+                onChange={(e) => setDraft((prev) => ({ ...prev, description: e.target.value }))}
+                className="w-full px-3 py-1.5 text-xs rounded-lg bg-[var(--bg-panel)] border border-[var(--border-strong)] text-[var(--text-primary)] resize-none focus:outline-none focus:border-[var(--accent-red)]"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-medium text-[var(--text-secondary)]">
+                分类标签（多选，「自定义」必选）
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {ALL_TAGS.map((tag) => {
+                  const active = draft.tags.includes(tag);
+                  const locked = tag === '自定义';
+                  return (
+                    <button
+                      key={tag}
+                      type="button"
+                      disabled={locked}
+                      onClick={() => toggleTag(tag)}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition ${
+                        locked
+                          ? 'bg-[var(--accent-teal)] text-white border-[var(--accent-teal)] cursor-not-allowed'
+                          : active
+                            ? 'bg-[var(--bg-dark)] text-white border-[var(--bg-dark)] cursor-pointer'
+                            : 'bg-[var(--bg-panel)] text-[var(--text-secondary)] border-[var(--border-main)] hover:border-[var(--border-strong)] cursor-pointer'
+                      }`}
+                    >
+                      {tag}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-medium text-[var(--text-secondary)]">项目图标</label>
+              <div className="flex flex-wrap gap-1.5">
+                {ICON_OPTIONS.map((ic) => {
+                  const active = draft.icon === ic;
+                  return (
+                    <button
+                      key={ic}
+                      type="button"
+                      title={ic}
+                      onClick={() => setDraft((prev) => ({ ...prev, icon: ic }))}
+                      className={`w-7 h-7 rounded-md border flex items-center justify-center cursor-pointer transition ${
+                        active
+                          ? 'bg-[var(--bg-dark)] text-[var(--accent-red)] border-[var(--accent-red)]'
+                          : 'bg-[var(--bg-panel)] text-[var(--text-secondary)] border-[var(--border-main)] hover:border-[var(--border-strong)]'
+                      }`}
+                    >
+                      <ScenarioIcon icon={ic} className="w-3.5 h-3.5" />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+
+          {/* Mode, Arena & Target Shape */}
+          <section className="p-4 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)] space-y-3">
+            <h3 className="text-xs font-bold text-[var(--text-primary)] pb-1.5 border-b border-[var(--border-main)]">
+              模式、场地与目标属性
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-[var(--text-secondary)]">计分模式</label>
+                <select
+                  value={draft.scoringMode}
+                  onChange={(e) =>
+                    setDraft((prev) => ({ ...prev, scoringMode: e.target.value as ScoringMode }))
+                  }
+                  className="w-full px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-[var(--bg-panel)] border border-[var(--border-strong)] text-[var(--text-primary)]"
+                >
+                  {SCORING_MODES.map((m) => (
+                    <option key={m.value} value={m.value}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-[var(--text-secondary)]">场地布局</label>
+                <select
+                  value={draft.arena}
+                  onChange={(e) =>
+                    setDraft((prev) => ({ ...prev, arena: e.target.value as ArenaLayout }))
+                  }
+                  className="w-full px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-[var(--bg-panel)] border border-[var(--border-strong)] text-[var(--text-primary)]"
+                >
+                  {ARENA_LAYOUTS.map((a) => (
+                    <option key={a.value} value={a.value}>
+                      {a.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-[var(--text-secondary)]">目标形态</label>
+                <select
+                  value={draft.targetShape}
+                  onChange={(e) => {
+                    const shape = e.target.value as TargetShape;
+                    setDraft((prev) => ({
+                      ...prev,
+                      targetShape: shape,
+                      targetRadius: shape === 'bot' ? 1.0 : shape === 'grid_number' ? 0.85 : 0.36,
+                      spawnCenterY: shape === 'bot' ? 0 : 2.4,
+                      spawnHeight: shape === 'bot' ? 0 : 4.5,
+                    }));
+                  }}
+                  className="w-full px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-[var(--bg-panel)] border border-[var(--border-strong)] text-[var(--text-primary)]"
+                >
+                  {TARGET_SHAPES.map((t) => (
+                    <option key={t.value} value={t.value}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <NumField
+                label="同时数量"
+                value={draft.targetCount}
+                min={1}
+                max={24}
+                step={1}
+                unit="个"
+                onChange={(v) => setDraft((prev) => ({ ...prev, targetCount: Math.round(v) }))}
+              />
+              <NumField
+                label={draft.targetShape === 'bot' ? '体型比例' : '目标半径'}
+                value={draft.targetRadius}
+                min={draft.targetShape === 'bot' ? 0.4 : 0.1}
+                max={draft.targetShape === 'bot' ? 1.8 : 1.2}
+                step={0.02}
+                unit={draft.targetShape === 'bot' ? '×' : 'm'}
+                onChange={(v) => setDraft((prev) => ({ ...prev, targetRadius: v }))}
+              />
+              <NumField
+                label="生命值 HP"
+                value={draft.targetHp}
+                min={1}
+                max={99999}
+                step={1}
+                unit="HP"
+                onChange={(v) => setDraft((prev) => ({ ...prev, targetHp: Math.round(v) }))}
+              />
+              <NumField
+                label="默认时长"
+                value={draft.defaultDurationSec}
+                min={10}
+                max={180}
+                step={5}
+                unit="秒"
+                onChange={(v) =>
+                  setDraft((prev) => ({ ...prev, defaultDurationSec: Math.round(v) }))
+                }
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex items-center gap-1.5 text-[10px]">
+                <span className="text-[var(--text-muted)]">HP 快捷：</span>
+                {[
+                  { v: 1, l: '1 (一枪)' },
+                  { v: 100, l: '100' },
+                  { v: 150, l: '150' },
+                  { v: 99999, l: '无限跟枪' },
+                ].map((p) => (
+                  <button
+                    key={p.v}
+                    type="button"
+                    onClick={() => setDraft((prev) => ({ ...prev, targetHp: p.v }))}
+                    className={`px-2 py-0.5 rounded border font-mono-num cursor-pointer ${
+                      draft.targetHp === p.v
+                        ? 'bg-[var(--bg-dark)] text-white border-[var(--bg-dark)]'
+                        : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] border-transparent hover:border-[var(--border-strong)]'
+                    }`}
+                  >
+                    {p.l}
+                  </button>
+                ))}
+              </div>
+              <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={draft.headshotOnly}
+                  onChange={(e) => setDraft((prev) => ({ ...prev, headshotOnly: e.target.checked }))}
+                  className="w-3.5 h-3.5 accent-[var(--accent-red)]"
+                />
+                <span>仅爆头有效</span>
+              </label>
+            </div>
+          </section>
+
+          {/* Spatial Spawn Bounds */}
+          <section className="p-4 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)] space-y-3">
+            <h3 className="text-xs font-bold text-[var(--text-primary)] pb-1.5 border-b border-[var(--border-main)]">
+              刷新空间与间距
+            </h3>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              <NumField
+                label="最小距离"
+                value={draft.distanceMin}
+                min={5}
+                max={45}
+                step={0.5}
+                unit="m"
+                onChange={(v) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    distanceMin: v,
+                    distanceMax: Math.max(v, prev.distanceMax),
+                  }))
+                }
+              />
+              <NumField
+                label="最大距离"
+                value={draft.distanceMax}
+                min={5}
+                max={45}
+                step={0.5}
+                unit="m"
+                onChange={(v) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    distanceMin: Math.min(prev.distanceMin, v),
+                    distanceMax: v,
+                  }))
+                }
+              />
+              <NumField
+                label="最小间距"
+                value={draft.minSpacing}
+                min={0.3}
+                max={12}
+                step={0.1}
+                unit="m"
+                onChange={(v) => setDraft((prev) => ({ ...prev, minSpacing: v }))}
+              />
+              <NumField
+                label="刷新宽度"
+                value={draft.spawnWidth}
+                min={1}
+                max={28}
+                step={0.5}
+                unit="m"
+                onChange={(v) => setDraft((prev) => ({ ...prev, spawnWidth: v }))}
+              />
+              <NumField
+                label="刷新高度"
+                value={draft.spawnHeight}
+                min={0}
+                max={12}
+                step={0.2}
+                unit="m"
+                onChange={(v) => setDraft((prev) => ({ ...prev, spawnHeight: v }))}
+              />
+              <NumField
+                label="中心高度 Y"
+                value={draft.spawnCenterY}
+                min={0}
+                max={8}
+                step={0.1}
+                unit="m"
+                onChange={(v) => setDraft((prev) => ({ ...prev, spawnCenterY: v }))}
+              />
+            </div>
+          </section>
+
+          {/* Movement & Timing */}
+          <section className="p-4 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)] space-y-3">
+            <h3 className="text-xs font-bold text-[var(--text-primary)] pb-1.5 border-b border-[var(--border-main)]">
+              运动轨迹与刷新节奏
+            </h3>
+            <div className="space-y-1">
+              <label className="text-[11px] font-medium text-[var(--text-secondary)]">运动模式（全部 10 种）</label>
+              <select
+                value={draft.movement}
+                onChange={(e) => {
+                  const mv = e.target.value as MovementPattern;
+                  setDraft((prev) => ({
+                    ...prev,
+                    movement: mv,
+                    speedMin:
+                      mv !== 'static' && mv !== 'center_return' && prev.speedMax === 0
+                        ? 2.8
+                        : prev.speedMin,
+                    speedMax:
+                      mv !== 'static' && mv !== 'center_return' && prev.speedMax === 0
+                        ? 4.8
+                        : prev.speedMax,
+                  }));
+                }}
+                className="w-full px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-[var(--bg-panel)] border border-[var(--border-strong)] text-[var(--text-primary)]"
+              >
+                {MOVEMENT_PATTERNS.map((p) => (
+                  <option key={p.value} value={p.value}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className={`grid grid-cols-2 sm:grid-cols-4 gap-3 ${isMoving ? '' : 'opacity-50'}`}>
+              <NumField
+                label="速度 Min"
+                value={draft.speedMin}
+                min={0}
+                max={14}
+                step={0.2}
+                unit="m/s"
+                onChange={(v) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    speedMin: v,
+                    speedMax: Math.max(v, prev.speedMax),
+                  }))
+                }
+              />
+              <NumField
+                label="速度 Max"
+                value={draft.speedMax}
+                min={0}
+                max={14}
+                step={0.2}
+                unit="m/s"
+                onChange={(v) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    speedMin: Math.min(prev.speedMin, v),
+                    speedMax: v,
+                  }))
+                }
+              />
+              <NumField
+                label="变向间隔 Min"
+                value={draft.strafeIntervalMin}
+                min={0}
+                max={6}
+                step={0.05}
+                unit="s"
+                onChange={(v) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    strafeIntervalMin: v,
+                    strafeIntervalMax: Math.max(v, prev.strafeIntervalMax),
+                  }))
+                }
+              />
+              <NumField
+                label="变向间隔 Max"
+                value={draft.strafeIntervalMax}
+                min={0}
+                max={6}
+                step={0.05}
+                unit="s"
+                onChange={(v) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    strafeIntervalMin: Math.min(prev.strafeIntervalMin, v),
+                    strafeIntervalMax: v,
+                  }))
+                }
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+              <NumField
+                label="反应刷新延迟 Min"
+                value={draft.spawnDelayMinMs}
+                min={0}
+                max={4000}
+                step={50}
+                unit="ms"
+                onChange={(v) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    spawnDelayMinMs: Math.round(v),
+                    spawnDelayMaxMs: Math.max(Math.round(v), prev.spawnDelayMaxMs),
+                  }))
+                }
+              />
+              <NumField
+                label="反应刷新延迟 Max"
+                value={draft.spawnDelayMaxMs}
+                min={0}
+                max={4000}
+                step={50}
+                unit="ms"
+                onChange={(v) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    spawnDelayMinMs: Math.min(prev.spawnDelayMinMs, Math.round(v)),
+                    spawnDelayMaxMs: Math.round(v),
+                  }))
+                }
+              />
+              <NumField
+                label="目标存活超时（0=永久）"
+                value={draft.targetLifetimeSec}
+                min={0}
+                max={15}
+                step={0.1}
+                unit="s"
+                onChange={(v) => setDraft((prev) => ({ ...prev, targetLifetimeSec: v }))}
+              />
+            </div>
+          </section>
+
+          {/* Tactical Rules & Weapon Lock */}
+          <section className="p-4 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)] space-y-3">
+            <h3 className="text-xs font-bold text-[var(--text-primary)] pb-1.5 border-b border-[var(--border-main)]">
+              战术规则与武器限制
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[var(--bg-panel)] border border-[var(--border-main)] cursor-pointer">
+                <div>
+                  <div className="text-xs font-semibold text-[var(--text-primary)]">允许 WASD 移动</div>
+                  <div className="text-[10px] text-[var(--text-muted)]">解锁玩家靶场走位与横拉</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={draft.allowPlayerMove}
+                  onChange={(e) =>
+                    setDraft((prev) => ({ ...prev, allowPlayerMove: e.target.checked }))
+                  }
+                  className="w-4 h-4 accent-[var(--accent-red)]"
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[var(--bg-panel)] border border-[var(--border-main)] cursor-pointer">
+                <div>
+                  <div className="text-xs font-semibold text-[var(--text-primary)]">启用急停弹道惩罚</div>
+                  <div className="text-[10px] text-[var(--text-muted)]">移动中开火产生真实跑打扩散</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={draft.requireCounterStrafe}
+                  onChange={(e) =>
+                    setDraft((prev) => ({ ...prev, requireCounterStrafe: e.target.checked }))
+                  }
+                  className="w-4 h-4 accent-[var(--accent-red)]"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-[var(--text-secondary)]">锁定武器</label>
+                <select
+                  value={draft.forcedWeapon ?? ''}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setDraft((prev) => ({
+                      ...prev,
+                      forcedWeapon: val ? (val as WeaponId) : undefined,
+                    }));
+                  }}
+                  className="w-full px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-[var(--bg-panel)] border border-[var(--border-strong)] text-[var(--text-primary)]"
+                >
+                  <option value="">不锁定（使用玩家当前武器）</option>
+                  {WEAPON_IDS.map((wId) => (
+                    <option key={wId} value={wId}>
+                      {WEAPON_SPECS[wId].name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[var(--bg-panel)] border border-[var(--border-main)] cursor-pointer">
+                <span className="text-xs font-semibold text-[var(--text-primary)]">强制开镜（狙击/ADS）</span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(draft.requireScope)}
+                  onChange={(e) => setDraft((prev) => ({ ...prev, requireScope: e.target.checked }))}
+                  className="w-4 h-4 accent-[var(--accent-teal)]"
+                />
+              </label>
+            </div>
+          </section>
+        </div>
+
+        {/* Right Sticky Live Preview + Summary + JSON Tools */}
+        <aside className="lg:col-span-5 border-t lg:border-t-0 lg:border-l border-[var(--border-main)] bg-[var(--bg-subtle)] p-4 sm:p-5 overflow-y-auto ms-scroll space-y-4">
+          <div className="rounded-xl overflow-hidden border border-[var(--border-strong)] bg-[var(--bg-card)] shadow-[var(--shadow-card)]">
+            <div className="relative bg-[var(--bg-range)]">
+              <ScenarioPreviewCanvas
+                scenario={sanitizedForSave}
+                sceneSettings={sceneSettings}
+                animate
+                height={186}
+                className="w-full block"
+              />
+              <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded text-[10px] font-bold bg-[#00B9AA] text-white shadow-xs">
+                LIVE PREVIEW
+              </span>
+            </div>
+            <div className="p-3.5 space-y-2">
+              <div className="flex items-center gap-2">
+                <ScenarioIcon icon={draft.icon} className="w-4 h-4 text-[var(--accent-red)]" />
+                <div className="text-sm font-bold text-[var(--text-primary)] truncate">
+                  {sanitizedForSave.name}
+                </div>
+              </div>
+              <div className="text-xs text-[var(--text-secondary)]">
+                {sanitizedForSave.subtitle}
+              </div>
+              <div className="flex flex-wrap gap-1 pt-1">
+                {sanitizedForSave.tags.map((t) => (
+                  <span
+                    key={t}
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                      t === '自定义'
+                        ? 'bg-[var(--accent-teal-soft)] text-[var(--accent-teal)]'
+                        : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {t}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Quick Parameter Summary */}
+          <div className="p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)] space-y-2">
+            <div className="text-[11px] font-bold text-[var(--text-primary)]">参数速览</div>
+            <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]">
+              <div className="flex justify-between">
+                <span className="text-[var(--text-muted)]">模式</span>
+                <span className="font-mono-num font-semibold text-[var(--text-primary)]">
+                  {draft.scoringMode}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[var(--text-muted)]">形态</span>
+                <span className="font-mono-num font-semibold text-[var(--text-primary)]">
+                  {draft.targetShape} × {draft.targetCount}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[var(--text-muted)]">距离</span>
+                <span className="font-mono-num font-semibold text-[var(--text-primary)]">
+                  {sanitizedForSave.distanceMin}–{sanitizedForSave.distanceMax}m
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[var(--text-muted)]">运动</span>
+                <span className="font-mono-num font-semibold text-[var(--text-primary)]">
+                  {draft.movement}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[var(--text-muted)]">速度</span>
+                <span className="font-mono-num font-semibold text-[var(--text-primary)]">
+                  {isMoving ? `${sanitizedForSave.speedMin}–${sanitizedForSave.speedMax} m/s` : '静止'}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[var(--text-muted)]">HP / 时长</span>
+                <span className="font-mono-num font-semibold text-[var(--text-primary)]">
+                  {draft.targetHp >= 99999 ? '∞' : draft.targetHp} / {draft.defaultDurationSec}s
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* JSON Export & Paste Import */}
+          <div className="p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)] space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-[var(--text-primary)]">JSON 导入 / 导出</span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleCopyJson}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-semibold border border-[var(--border-main)] bg-[var(--bg-panel)] text-[var(--text-primary)] hover:border-[var(--accent-teal)] cursor-pointer"
+                >
+                  {copiedJson ? (
+                    <>
+                      <Check className="w-3 h-3 text-[var(--accent-teal)]" />
+                      已复制
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3" />
+                      复制 JSON
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadJson}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-semibold border border-[var(--border-main)] bg-[var(--bg-panel)] text-[var(--text-primary)] hover:border-[var(--accent-red)] cursor-pointer"
+                >
+                  <Download className="w-3 h-3" />
+                  下载 JSON
+                </button>
+              </div>
+            </div>
+
+            <textarea
+              rows={4}
+              value={jsonPaste}
+              onChange={(e) => setJsonPaste(e.target.value)}
+              placeholder="在此粘贴他人分享的项目 JSON 代码..."
+              className="w-full px-2.5 py-1.5 text-[10px] font-mono-num rounded-lg bg-[var(--bg-panel)] border border-[var(--border-strong)] text-[var(--text-primary)] resize-none focus:outline-none focus:border-[var(--accent-teal)]"
+            />
+            <button
+              type="button"
+              disabled={!jsonPaste.trim()}
+              onClick={handleApplyPasteJson}
+              className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-semibold border border-[var(--border-strong)] bg-[var(--bg-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-teal)] disabled:opacity-45 cursor-pointer transition"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              粘贴导入到当前表单
+            </button>
+
+            {jsonFeedback ? (
+              <div
+                className={`text-[11px] px-2.5 py-1.5 rounded-lg font-medium ${
+                  jsonFeedback.ok
+                    ? 'bg-[var(--accent-teal-soft)] text-[var(--accent-teal)]'
+                    : 'bg-[var(--accent-red-soft)] text-[var(--accent-red)]'
+                }`}
+              >
+                {jsonFeedback.text}
+              </div>
+            ) : null}
+          </div>
+        </aside>
+      </div>
+    </ModalShell>
+  );
+}
