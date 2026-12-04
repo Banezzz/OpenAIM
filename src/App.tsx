@@ -506,12 +506,14 @@ export default function App(): React.ReactElement {
       engineRef.current?.start();
       return;
     }
+    // Retrying any historical run (even with the same scenarioId) must exit active continuous/tuner sessions
+    // so the replay cannot overwrite the active session step or be hijacked into blind tuning.
+    setComprehensive(IDLE_COMPREHENSIVE_STATE);
+    setActivePlaylist(null);
+    setTunerSession(null);
     if (inspectedRun && inspectedRun.scenarioId !== activeScenarioRef.current.id) {
       const scen = allScenarios.find((s) => s.id === inspectedRun.scenarioId);
       if (scen) {
-        setComprehensive(IDLE_COMPREHENSIVE_STATE);
-        setActivePlaylist(null);
-        setTunerSession(null);
         setActiveScenarioId(scen.id);
         const tw: QuickTweak = {
           sizeMultiplier: 1,
