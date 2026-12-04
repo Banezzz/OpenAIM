@@ -28,6 +28,7 @@ export interface TargetHandle {
   setGridState(state: GridTileState): void;
   updateSceneStyle(sceneSettings: SceneSettings): void;
   updateOutlineDistance?(distanceMeters: number): void;
+  setColorOverride?(hex: string | null): void;
   getAimPointWorld(out: THREE.Vector3, preferHead: boolean): THREE.Vector3;
   dispose(): void;
 }
@@ -109,7 +110,7 @@ export function createTarget(opts: CreateTargetOptions): TargetHandle {
 
 function createSphereTarget(opts: CreateTargetOptions): TargetHandle {
   const group = new THREE.Group();
-  const radius = Math.max(0.08, opts.radius);
+  const radius = Math.max(0.05, opts.radius);
   const ownedMats: THREE.Material[] = [];
 
   const baseColor = new THREE.Color(opts.sceneSettings.targetColor);
@@ -144,26 +145,95 @@ function createSphereTarget(opts: CreateTargetOptions): TargetHandle {
   rimMesh.scale.setScalar(radius);
   group.add(rimMesh);
 
+  // Optional floating mini HP bar for multi-HP switching/tracking orbs (e.g. Switchtrack)
+  const showHpBar = opts.maxHp > 1 && opts.maxHp < 9000;
+  let hpFillMesh: THREE.Mesh | null = null;
+  let hpFillMat: THREE.MeshBasicMaterial | null = null;
+  const hpBarW = Math.max(0.36, Math.min(0.72, radius * 2.2));
+  const hpBarH = 0.058;
+
+  if (showHpBar) {
+    const hpGroup = new THREE.Group();
+    hpGroup.position.set(0, radius + 0.14, 0);
+    group.add(hpGroup);
+
+    const bgMat = new THREE.MeshBasicMaterial({
+      color: '#0D141C',
+      transparent: true,
+      opacity: 0.82,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    ownedMats.push(bgMat);
+    const bgMesh = new THREE.Mesh(getSharedPlane(1, 1), bgMat);
+    bgMesh.scale.set(hpBarW + 0.036, hpBarH + 0.032, 1);
+    bgMesh.renderOrder = 2;
+    hpGroup.add(bgMesh);
+
+    hpFillMat = new THREE.MeshBasicMaterial({
+      color: '#00D9B5',
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    ownedMats.push(hpFillMat);
+    // Unit-width left-anchored fill plane reused across all sphere radii
+    const fillGeo = getSharedGeo('sphere:hp-fill-unit', () => {
+      const geo = new THREE.PlaneGeometry(1, 1);
+      geo.translate(0.5, 0, 0);
+      return geo;
+    });
+    hpFillMesh = new THREE.Mesh(fillGeo, hpFillMat);
+    hpFillMesh.position.set(-hpBarW * 0.5, 0, 0.004);
+    hpFillMesh.scale.set(hpBarW, hpBarH, 1);
+    hpFillMesh.renderOrder = 3;
+    hpGroup.add(hpFillMesh);
+  }
+
   const tmpBase = new THREE.Color();
   const tmpHit = new THREE.Color();
   const tmpWhite = new THREE.Color('#FFFFFF');
+  let colorOverrideHex: string | null = null;
+  let lastBaseHex = opts.sceneSettings.targetColor;
+  let lastHitHex = opts.sceneSettings.targetHitColor;
+  let lastFlashAmount = 0;
+
+  const applyColor = (amount: number, hitHex: string, baseHex: string): void => {
+    const t = clamp01(amount);
+    tmpBase.set(colorOverrideHex ?? baseHex);
+    tmpHit.set(hitHex);
+    bodyMat.color.copy(tmpBase).lerp(tmpHit, t);
+    bodyMat.emissive.copy(bodyMat.color);
+    bodyMat.emissiveIntensity = 0.24 + t * 0.45;
+    rimMat.color.copy(bodyMat.color).lerp(tmpWhite, t > 0 ? 0.38 : 0.35);
+    rimMat.opacity = 0.34 + t * 0.3;
+  };
 
   return {
     group,
     shape: 'sphere',
     hitMeshes: [bodyMesh],
     setHitFlash(amount, hitHex, baseHex) {
-      const t = clamp01(amount);
-      tmpBase.set(baseHex);
-      tmpHit.set(hitHex);
-      bodyMat.color.copy(tmpBase).lerp(tmpHit, t);
-      bodyMat.emissive.copy(bodyMat.color);
-      bodyMat.emissiveIntensity = 0.24 + t * 0.45;
-      rimMat.color.copy(bodyMat.color).lerp(tmpWhite, 0.38);
-      rimMat.opacity = 0.34 + t * 0.3;
+      lastFlashAmount = clamp01(amount);
+      lastHitHex = hitHex;
+      lastBaseHex = baseHex;
+      applyColor(lastFlashAmount, lastHitHex, lastBaseHex);
     },
-    setHpRatio() {
-      // Spheres in standard drills are single-hit or infinite-HP tracking orbs
+    setColorOverride(hex) {
+      colorOverrideHex = hex;
+      applyColor(lastFlashAmount, lastHitHex, lastBaseHex);
+    },
+    setHpRatio(ratio) {
+      if (!hpFillMesh || !hpFillMat) return;
+      const r = clamp01(ratio);
+      hpFillMesh.scale.set(hpBarW * Math.max(0.001, r), hpBarH, 1);
+      hpFillMesh.visible = r > 0.001;
+      if (r > 0.55) {
+        hpFillMat.color.set('#00D9B5');
+      } else if (r > 0.28) {
+        hpFillMat.color.set('#F59E0B');
+      } else {
+        hpFillMat.color.set('#FF4655');
+      }
     },
     setStride() {
       // Not applicable to spheres
@@ -172,10 +242,8 @@ function createSphereTarget(opts: CreateTargetOptions): TargetHandle {
       // Not applicable to spheres
     },
     updateSceneStyle(sceneSettings) {
-      tmpBase.set(sceneSettings.targetColor);
-      bodyMat.color.copy(tmpBase);
-      bodyMat.emissive.copy(tmpBase);
-      rimMat.color.copy(tmpBase).lerp(tmpWhite, 0.35);
+      lastBaseHex = sceneSettings.targetColor;
+      applyColor(lastFlashAmount, lastHitHex, lastBaseHex);
     },
     getAimPointWorld(out) {
       return group.getWorldPosition(out);
