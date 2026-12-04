@@ -59,6 +59,8 @@ export function OnboardingModal({
 
   if (!open) return null;
 
+  const isEn = settings.display.language === 'en-US';
+
   const rawSens = Number(sensMap[selectedGame]);
   const preset = GAME_PRESETS[selectedGame];
   const validSens = Number.isFinite(rawSens) && rawSens > 0 ? Math.min(50, Math.max(0.001, rawSens)) : preset.defaultSens;
@@ -99,18 +101,20 @@ export function OnboardingModal({
             <div className="space-y-1.5">
               <div className="inline-flex items-center gap-1.5 text-[11px] font-bold tracking-[0.16em] uppercase text-[var(--accent-red)]">
                 <Crosshair className="w-3.5 h-3.5" />
-                <span>MSLAB · QUICK SETUP</span>
+                <span>OPENAIM · QUICK SETUP</span>
               </div>
               <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">
-                选择主玩游戏与灵敏度
+                {isEn ? 'Pick your main game & sensitivity' : '选择主玩游戏与灵敏度'}
               </h1>
               <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
-                我们将按真实游戏 YAW 与 FOV 精确同步你的 3D 靶场手感，所有参数稍后均可随时调整。
+                {isEn
+                  ? 'We sync your 3D range feel to the real in-game YAW and FOV. Everything can be changed later.'
+                  : '我们将按真实游戏 YAW 与 FOV 精确同步你的 3D 靶场手感，所有参数稍后均可随时调整。'}
               </p>
             </div>
             <div className="hidden sm:flex flex-col items-end shrink-0 px-3 py-1.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-main)]">
-              <span className="text-[10px] tracking-wider uppercase text-[var(--text-muted)]">本地离线</span>
-              <span className="text-xs font-semibold text-[var(--text-primary)]">毫秒练枪室</span>
+              <span className="text-[10px] tracking-wider uppercase text-[var(--text-muted)]">{isEn ? 'Local · Offline' : '本地离线'}</span>
+              <span className="text-xs font-semibold text-[var(--text-primary)]">{isEn ? 'OpenAim · Open FPS Aim Lab' : 'OpenAim · 开源练枪室'}</span>
             </div>
           </div>
 
@@ -292,13 +296,15 @@ export function OnboardingModal({
           {/* CTA */}
           <div className="flex items-center justify-between gap-4 pt-1">
             <span className="text-xs text-[var(--text-muted)]">
-              所有训练数据仅保存在本地浏览器，无需登录。
+              {isEn
+                ? 'All training data stays in your local browser. No sign-in required.'
+                : '所有训练数据仅保存在本地浏览器，无需登录。'}
             </span>
             <button
               type="submit"
               className="ms-btn-primary inline-flex items-center gap-2 px-6 py-3 text-sm shrink-0"
             >
-              <span>进入毫秒练枪室</span>
+              <span>{isEn ? 'Enter OpenAim' : '进入 OpenAim'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
