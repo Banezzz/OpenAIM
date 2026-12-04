@@ -1,4 +1,4 @@
-import type { MissOffset } from '../core/types';
+import type { MissOffset, ReplayFrame } from '../core/types';
 
 export interface ActiveTargetAngles {
   id: string;
@@ -32,6 +32,7 @@ export interface TrajectorySummary {
   avgPreaimErrorDeg: number;
   missOffsets: MissOffset[];
   velocitySamples: number[];
+  replayFrames: ReplayFrame[];
 }
 
 const MAX_SAMPLES = 120;
@@ -41,6 +42,8 @@ const MIN_PATH_IDEAL_DEG = 0.45;
 const MIN_SEGMENT_SAMPLE_STEP_DEG = 0.05;
 const MIN_ACTIVE_MOTION_STEP_DEG = 0.015;
 const ACTIVE_MOTION_WINDOW_SEC = 0.35;
+const MAX_REPLAY_FRAMES = 480;
+const REPLAY_INTERVAL_SEC = 0.04;
 
 /**
  * Tracks objective per-run biomechanical aiming metrics in angular coordinates (degrees).
@@ -83,6 +86,12 @@ export class TrajectoryTracker {
   private ttkSamplesMs: number[] = [];
   private preaimErrorsDeg: number[] = [];
 
+  // Replay timeline (~25Hz, halved on overflow so the whole run always fits in MAX_REPLAY_FRAMES)
+  private replayFrames: ReplayFrame[] = [];
+  private replayStrideSec = REPLAY_INTERVAL_SEC;
+  private replayAccumSec = REPLAY_INTERVAL_SEC;
+  private elapsedRunSec = 0;
+
   public reset(yawDeg: number, pitchDeg: number): void {
     this.prevYawDeg = yawDeg;
     this.prevPitchDeg = pitchDeg;
@@ -109,6 +118,11 @@ export class TrajectoryTracker {
     this.reactionTimesMs = [];
     this.ttkSamplesMs = [];
     this.preaimErrorsDeg = [];
+
+    this.replayFrames = [];
+    this.replayStrideSec = REPLAY_INTERVAL_SEC;
+    this.replayAccumSec = REPLAY_INTERVAL_SEC;
+    this.elapsedRunSec = 0;
   }
 
   /**
@@ -148,6 +162,7 @@ export class TrajectoryTracker {
     isTrackingMode: boolean,
   ): void {
     if (dt <= 0) return;
+    this.elapsedRunSec += dt;
 
     if (!this.hasPrev) {
       this.prevYawDeg = yawDeg;
@@ -172,6 +187,20 @@ export class TrajectoryTracker {
       pushCapped(this.velocitySamples, Math.round(degPerSec * 10) / 10, MAX_SAMPLES);
       this.velAccumDeg = 0;
       this.velAccumSec = 0;
+    }
+
+    // Replay sampling runs before the tracking-mode early returns so every frame is covered
+    this.replayAccumSec += dt;
+    if (this.replayAccumSec >= this.replayStrideSec) {
+      this.replayAccumSec = 0;
+      this.pushReplayFrame(
+        this.makeReplayFrame(
+          yawDeg,
+          pitchDeg,
+          activeTarget ? activeTarget.yawDeg : undefined,
+          activeTarget ? activeTarget.pitchDeg : undefined,
+        ),
+      );
     }
 
     if (isTrackingMode) {
@@ -241,6 +270,16 @@ export class TrajectoryTracker {
     }
     this.prevYawDeg = input.yawDeg;
     this.prevPitchDeg = input.pitchDeg;
+
+    this.pushReplayFrame(
+      this.makeReplayFrame(
+        input.yawDeg,
+        input.pitchDeg,
+        input.targetYawDeg,
+        input.targetPitchDeg,
+        input.hit ? (input.isKill ? 'kill' : input.headshot ? 'head' : 'hit') : 'miss',
+      ),
+    );
 
     // Convert right-handed camera yaw (-yaw = look right) to screen-intuitive +dx right, +dy up
     const dxDeg = round2(wrapDeg(input.targetYawDeg - input.yawDeg));
@@ -378,7 +417,59 @@ export class TrajectoryTracker {
       avgPreaimErrorDeg,
       missOffsets: [...this.missOffsets],
       velocitySamples: [...this.velocitySamples],
+      replayFrames: [...this.replayFrames],
     };
+  }
+
+  private makeReplayFrame(
+    yawDeg: number,
+    pitchDeg: number,
+    targetYawDeg?: number,
+    targetPitchDeg?: number,
+    ev?: ReplayFrame['ev'],
+  ): ReplayFrame {
+    const frame: ReplayFrame = {
+      t: round2(this.elapsedRunSec),
+      y: round2(wrapDeg(yawDeg)),
+      p: round2(pitchDeg),
+    };
+    if (targetYawDeg !== undefined && targetPitchDeg !== undefined) {
+      frame.ty = round2(wrapDeg(targetYawDeg));
+      frame.tp = round2(targetPitchDeg);
+    }
+    if (ev) frame.ev = ev;
+    return frame;
+  }
+
+  private pushReplayFrame(frame: ReplayFrame): void {
+    // Halve non-event density (keeping first/last frame and every shot event) until there is room
+    while (this.replayFrames.length >= MAX_REPLAY_FRAMES && this.thinReplayFrames()) {
+      this.replayStrideSec *= 2;
+    }
+    if (this.replayFrames.length >= MAX_REPLAY_FRAMES) {
+      // Buffer is saturated with shot events: only another event may evict the oldest non-first frame
+      if (!frame.ev) return;
+      this.replayFrames.splice(1, 1);
+    }
+    this.replayFrames.push(frame);
+  }
+
+  private thinReplayFrames(): boolean {
+    const frames = this.replayFrames;
+    const kept: ReplayFrame[] = [];
+    let nonEventIdx = 0;
+    for (let i = 0; i < frames.length; i++) {
+      const f = frames[i];
+      if (f.ev || i === 0 || i === frames.length - 1) {
+        kept.push(f);
+        continue;
+      }
+      if (nonEventIdx % 2 === 0) kept.push(f);
+      nonEventIdx += 1;
+    }
+    const changed = kept.length < frames.length;
+    if (changed) this.replayFrames = kept;
+    return changed;
   }
 
   private pushSegmentSample(yawDeg: number, pitchDeg: number): void {

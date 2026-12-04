@@ -1,7 +1,8 @@
 import React from 'react';
-import { ArrowLeftRight, BookOpen, History, Settings } from 'lucide-react';
+import { ArrowLeftRight, Award, BookOpen, Download, History, Settings } from 'lucide-react';
+import { BRAND_NAME, tr, type I18nKey } from '../../core/i18n';
 import { MAX_HISTORY_RUNS } from '../../core/storage';
-import type { DisplaySettings } from '../../core/types';
+import type { AppLanguage, DisplaySettings } from '../../core/types';
 
 export interface TopBarProps {
   theme: DisplaySettings['uiTheme'];
@@ -12,12 +13,17 @@ export interface TopBarProps {
   onOpenConverter: () => void;
   onOpenHistory: () => void;
   onGoHome: () => void;
+  lang?: AppLanguage;
+  onToggleLang?: () => void;
+  onOpenRankCard?: () => void;
+  canInstallPwa?: boolean;
+  onInstallPwa?: () => void;
 }
 
-const THEME_OPTIONS: Array<{ id: DisplaySettings['uiTheme']; label: string }> = [
-  { id: 'cute', label: '♥可爱UI' },
-  { id: 'dark', label: '暗黑' },
-  { id: 'light', label: '经典' },
+const THEME_OPTIONS: Array<{ id: DisplaySettings['uiTheme']; labelKey: I18nKey }> = [
+  { id: 'cute', labelKey: 'nav.themeCute' },
+  { id: 'dark', labelKey: 'nav.themeDark' },
+  { id: 'light', labelKey: 'nav.themeLight' },
 ];
 
 export const TopBar = React.memo(function TopBar({
@@ -29,6 +35,11 @@ export const TopBar = React.memo(function TopBar({
   onOpenConverter,
   onOpenHistory,
   onGoHome,
+  lang,
+  onToggleLang,
+  onOpenRankCard,
+  canInstallPwa,
+  onInstallPwa,
 }: TopBarProps): React.ReactElement {
   return (
     <header
@@ -43,36 +54,69 @@ export const TopBar = React.memo(function TopBar({
         type="button"
         onClick={onGoHome}
         className="group flex shrink-0 cursor-pointer items-center gap-2.5 text-left transition-opacity hover:opacity-90"
-        title="返回主靶场"
+        title={lang === 'en-US' ? 'Back to home' : '返回主靶场'}
       >
         <span
-          className="relative flex h-9 w-9 items-center justify-center rounded-[10px] font-black tracking-tight text-white shadow-sm"
-          style={{ backgroundColor: 'var(--bg-dark)' }}
+          className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] shadow-sm"
+          style={{ backgroundColor: '#0B0F14' }}
+          aria-hidden="true"
         >
-          <span className="text-[13px] leading-none">ML</span>
-          <span
-            className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full"
-            style={{ backgroundColor: 'var(--accent-red)' }}
-          />
+          <svg viewBox="0 0 36 36" className="h-full w-full" fill="none">
+            <circle cx="18" cy="18" r="11" stroke="#FF4655" strokeWidth="1.6" />
+            <path
+              d="M18 3.5v5M18 27.5v5M3.5 18h5M27.5 18h5"
+              stroke="#2DD4BF"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+            />
+            <text
+              x="18"
+              y="21.6"
+              textAnchor="middle"
+              fontSize="9.5"
+              fontWeight="800"
+              fontFamily="system-ui, sans-serif"
+              fill="#FFFFFF"
+              letterSpacing="-0.3"
+            >
+              OA
+            </text>
+          </svg>
         </span>
         <span className="flex flex-col leading-tight">
           <span
             className="text-[15px] font-bold tracking-tight"
             style={{ color: 'var(--text-primary)' }}
           >
-            MsLab Local
+            {BRAND_NAME}
           </span>
           <span
             className="text-[10.5px] font-medium tracking-wide"
             style={{ color: 'var(--text-muted)' }}
           >
-            毫秒练枪室
+            {tr(lang, 'brand.subtitle')}
           </span>
         </span>
       </button>
 
       {/* Right controls */}
       <nav className="flex min-w-0 items-center gap-2 overflow-x-auto py-1">
+        {canInstallPwa && onInstallPwa && (
+          <button
+            type="button"
+            onClick={onInstallPwa}
+            className="flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg border px-2 text-[11px] font-medium whitespace-nowrap transition-colors hover:brightness-[0.98]"
+            style={{
+              backgroundColor: 'transparent',
+              borderColor: 'var(--accent-teal)',
+              color: 'var(--accent-teal)',
+            }}
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>{tr(lang, 'nav.installPwa')}</span>
+          </button>
+        )}
+
         {/* Theme segmented selector */}
         <div
           className="flex shrink-0 items-center rounded-lg border p-0.5"
@@ -81,7 +125,7 @@ export const TopBar = React.memo(function TopBar({
             borderColor: 'var(--border-main)',
           }}
           role="group"
-          aria-label="界面主题切换"
+          aria-label={lang === 'en-US' ? 'Theme' : '界面主题切换'}
         >
           {THEME_OPTIONS.map((opt) => {
             const active = theme === opt.id;
@@ -103,11 +147,27 @@ export const TopBar = React.memo(function TopBar({
                       }
                 }
               >
-                {opt.label}
+                {tr(lang, opt.labelKey)}
               </button>
             );
           })}
         </div>
+
+        {onOpenRankCard && (
+          <button
+            type="button"
+            onClick={onOpenRankCard}
+            className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold whitespace-nowrap transition-colors hover:brightness-[0.98]"
+            style={{
+              backgroundColor: 'var(--accent-red-soft)',
+              borderColor: 'var(--accent-red)',
+              color: 'var(--accent-red)',
+            }}
+          >
+            <Award className="h-3.5 w-3.5" />
+            <span>{tr(lang, 'nav.rankCard')}</span>
+          </button>
+        )}
 
         {/* Converter */}
         <button
@@ -121,7 +181,7 @@ export const TopBar = React.memo(function TopBar({
           }}
         >
           <ArrowLeftRight className="h-3.5 w-3.5 opacity-70" />
-          <span>换算器</span>
+          <span>{tr(lang, 'nav.converter')}</span>
         </button>
 
         {/* Settings (teal-tinted border matching mslab.gg) */}
@@ -136,7 +196,7 @@ export const TopBar = React.memo(function TopBar({
           }}
         >
           <Settings className="h-3.5 w-3.5" />
-          <span>设置</span>
+          <span>{tr(lang, 'nav.settings')}</span>
         </button>
 
         {/* Metrics info */}
@@ -151,7 +211,7 @@ export const TopBar = React.memo(function TopBar({
           }}
         >
           <BookOpen className="h-3.5 w-3.5 opacity-70" />
-          <span>数据说明</span>
+          <span>{tr(lang, 'nav.metrics')}</span>
         </button>
 
         {/* Test history with coral badge */}
@@ -166,7 +226,7 @@ export const TopBar = React.memo(function TopBar({
           }}
         >
           <History className="h-3.5 w-3.5 opacity-70" />
-          <span>测试历史</span>
+          <span>{tr(lang, 'nav.history')}</span>
           <span
             className="font-mono-num rounded px-1.5 py-0.5 text-[11px] font-bold leading-none"
             style={{
@@ -177,6 +237,40 @@ export const TopBar = React.memo(function TopBar({
             {historyCount}/{MAX_HISTORY_RUNS}
           </span>
         </button>
+
+        {onToggleLang && (
+          <button
+            type="button"
+            onClick={onToggleLang}
+            className="flex h-8 shrink-0 cursor-pointer items-center rounded-lg border p-0.5 text-[11px] font-bold whitespace-nowrap"
+            style={{
+              backgroundColor: 'var(--bg-subtle)',
+              borderColor: 'var(--border-main)',
+            }}
+            aria-label="Language / 语言"
+          >
+            {(['zh-CN', 'en-US'] as const).map((code) => {
+              const active = (lang === 'en-US' ? 'en-US' : 'zh-CN') === code;
+              return (
+                <span
+                  key={code}
+                  className="rounded-[6px] px-2 py-1 leading-none transition-all"
+                  style={
+                    active
+                      ? {
+                          backgroundColor: 'var(--bg-card)',
+                          color: 'var(--text-primary)',
+                          boxShadow: '0 1px 3px rgba(0, 0, 0, 0.08)',
+                        }
+                      : { color: 'var(--text-muted)' }
+                  }
+                >
+                  {code === 'zh-CN' ? '中' : 'EN'}
+                </span>
+              );
+            })}
+          </button>
+        )}
       </nav>
     </header>
   );

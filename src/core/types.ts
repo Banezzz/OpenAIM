@@ -188,7 +188,10 @@ export interface DecalConfig {
   color: string;
 }
 
+export type AppLanguage = 'zh-CN' | 'en-US';
+
 export interface DisplaySettings {
+  language: AppLanguage;
   uiTheme: 'light' | 'dark' | 'cute';
   leftHanded: boolean;
   showViewmodel: boolean;
@@ -373,6 +376,25 @@ export interface MissOffset {
   headshot?: boolean;
 }
 
+/**
+ * Compact angular-coordinate replay sample (~25Hz + shot event frames).
+ * Short keys keep localStorage snapshots lightweight (~10-14KB per run).
+ */
+export interface ReplayFrame {
+  /** Elapsed run time in seconds (rounded to 0.01s). */
+  t: number;
+  /** Cursor yaw in degrees relative to range center. */
+  y: number;
+  /** Cursor pitch in degrees. */
+  p: number;
+  /** Target yaw in degrees (optional). */
+  ty?: number;
+  /** Target pitch in degrees (optional). */
+  tp?: number;
+  /** Shot outcome occurring at this exact sample. */
+  ev?: 'hit' | 'head' | 'kill' | 'miss';
+}
+
 export interface SensitivityDiagnosis {
   verdict: 'optimal' | 'too_fast' | 'too_slow' | 'insufficient_data';
   headline: string;
@@ -416,7 +438,9 @@ export interface RunTelemetry {
   maxStreak: number;
   missOffsets: MissOffset[];
   velocitySamples: number[]; // deg/s sampled periodically
+  replayFrames?: ReplayFrame[];
   samplesCompacted?: boolean;
+  replayCompacted?: boolean;
   pathSampleCount?: number;
   trackingSampleSec?: number;
   metricsVersion?: number;
@@ -590,6 +614,7 @@ export type ActiveModal =
   | 'metrics_info'
   | 'converter'
   | 'trend'
+  | 'rank_card'
   | 'run_result'
   | 'comprehensive_result'
   | 'playlist_result';

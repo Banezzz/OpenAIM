@@ -8,6 +8,7 @@ import {
   TrendingUp,
   Upload,
 } from 'lucide-react';
+import { tr } from '../../core/i18n';
 import {
   calcCmPer360,
   calcEdpi,
@@ -73,6 +74,8 @@ export const RightSidebar = React.memo(function RightSidebar({
   onExportCsv,
   onImportBackup,
 }: RightSidebarProps): React.ReactElement {
+  const lang = settings.display.language;
+  const isEn = lang === 'en-US';
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const scenarioRuns = useMemo(
@@ -147,7 +150,7 @@ export const RightSidebar = React.memo(function RightSidebar({
               {activeScenario.name}
             </div>
             <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-              本地记录 {scenarioRuns.length} 场 · 点击查看详情
+              {tr(lang, 'right.leaderboardSub', { n: scenarioRuns.length })}
             </div>
           </div>
           <button
@@ -161,7 +164,7 @@ export const RightSidebar = React.memo(function RightSidebar({
             }}
           >
             <TrendingUp className="h-3 w-3" />
-            <span>趋势</span>
+            <span>{tr(lang, 'sidebar.trend')}</span>
           </button>
         </div>
 
@@ -170,7 +173,7 @@ export const RightSidebar = React.memo(function RightSidebar({
           className="py-1.5 text-center text-[11.5px] font-bold tracking-[0.22em] text-white"
           style={{ backgroundColor: 'var(--bg-dark)' }}
         >
-          个人排行
+          {tr(lang, 'right.leaderboard')}
         </div>
 
         {/* Column labels */}
@@ -182,18 +185,18 @@ export const RightSidebar = React.memo(function RightSidebar({
             color: 'var(--text-muted)',
           }}
         >
-          <span>排名 / 精度 · 灵敏度</span>
-          <span>总分</span>
+          <span>{tr(lang, 'right.rankCol')}</span>
+          <span>{tr(lang, 'right.scoreCol')}</span>
         </div>
 
         {/* Rows */}
         {topRuns.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-1 px-4 py-8 text-center">
             <div className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-              暂无该项目成绩
+              {tr(lang, 'right.noRuns')}
             </div>
             <div className="text-[10.5px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-              完成一轮「{activeScenario.name}」后将自动记录个人最佳排行。
+              {tr(lang, 'right.noRunsHint', { name: activeScenario.name })}
             </div>
           </div>
         ) : (
@@ -202,8 +205,8 @@ export const RightSidebar = React.memo(function RightSidebar({
               const badge = getRankStyle(idx);
               const isTracking = run.scoringMode === 'tracking';
               const metricLabel = isTracking
-                ? `贴靶 ${run.trackingPct.toFixed(1)}%`
-                : `命中 ${run.accuracyPct.toFixed(0)}%`;
+                ? `${isEn ? 'On-target' : '贴靶'} ${run.trackingPct.toFixed(1)}%`
+                : `${isEn ? 'Acc' : '命中'} ${run.accuracyPct.toFixed(0)}%`;
               return (
                 <button
                   key={run.id}
@@ -272,7 +275,7 @@ export const RightSidebar = React.memo(function RightSidebar({
             </div>
             <div className="flex items-center gap-1.5">
               <span className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
-                实时微调
+                {tr(lang, 'right.quickTweak')}
               </span>
               <span
                 className="rounded px-1.5 py-0.5 text-[9.5px] font-semibold leading-none"
@@ -280,9 +283,13 @@ export const RightSidebar = React.memo(function RightSidebar({
                   backgroundColor: 'var(--accent-teal-soft)',
                   color: 'var(--accent-teal)',
                 }}
-                title="调整目标大小、移动速度或时长时保留当前进行中或暂停的对局进度"
+                title={
+                  isEn
+                    ? 'Changing size, speed or duration keeps the current run in progress'
+                    : '调整目标大小、移动速度或时长时保留当前进行中或暂停的对局进度'
+                }
               >
-                不中断对局
+                {tr(lang, 'right.liveTag')}
               </span>
             </div>
           </div>
@@ -298,7 +305,7 @@ export const RightSidebar = React.memo(function RightSidebar({
             }}
           >
             <RotateCcw className="h-3 w-3" />
-            <span>重置</span>
+            <span>{tr(lang, 'right.reset')}</span>
           </button>
         </div>
 
@@ -314,7 +321,7 @@ export const RightSidebar = React.memo(function RightSidebar({
                 borderColor: 'var(--border-main)',
                 color: 'var(--text-secondary)',
               }}
-              title="降低 5%"
+              title={isEn ? 'Lower by 5%' : '降低 5%'}
             >
               -5%
             </button>
@@ -327,7 +334,7 @@ export const RightSidebar = React.memo(function RightSidebar({
                 borderColor: 'var(--border-main)',
                 color: 'var(--text-secondary)',
               }}
-              title="减少 0.01"
+              title={isEn ? 'Decrease by 0.01' : '减少 0.01'}
             >
               -.01
             </button>
@@ -338,7 +345,7 @@ export const RightSidebar = React.memo(function RightSidebar({
                 borderColor: 'var(--accent-red-border)',
                 color: 'var(--accent-red)',
               }}
-              title="当前灵敏度"
+              title={isEn ? 'Current sensitivity' : '当前灵敏度'}
             >
               {formatSens(activeSens, settings.game.activeGame)}
             </div>
@@ -351,7 +358,7 @@ export const RightSidebar = React.memo(function RightSidebar({
                 borderColor: 'var(--border-main)',
                 color: 'var(--text-secondary)',
               }}
-              title="增加 0.01"
+              title={isEn ? 'Increase by 0.01' : '增加 0.01'}
             >
               +.01
             </button>
@@ -364,7 +371,7 @@ export const RightSidebar = React.memo(function RightSidebar({
                 borderColor: 'var(--border-main)',
                 color: 'var(--text-secondary)',
               }}
-              title="提高 5%"
+              title={isEn ? 'Raise by 5%' : '提高 5%'}
             >
               +5%
             </button>
@@ -381,7 +388,7 @@ export const RightSidebar = React.memo(function RightSidebar({
         {/* Target size multiplier slider */}
         <label className="flex flex-col gap-1">
           <div className="flex items-center justify-between text-[11px]">
-            <span style={{ color: 'var(--text-secondary)' }}>目标大小倍率</span>
+            <span style={{ color: 'var(--text-secondary)' }}>{tr(lang, 'right.targetSize')}</span>
             <span
               className="font-mono-num font-bold"
               style={{
@@ -396,7 +403,7 @@ export const RightSidebar = React.memo(function RightSidebar({
                 <span
                   className="ml-1 font-semibold"
                   style={{ color: 'var(--accent-teal)' }}
-                  title="当前球体实时角直径"
+                  title={isEn ? 'Live angular diameter of the sphere' : '当前球体实时角直径'}
                 >
                   ({sphereAngDeg.toFixed(2)}°)
                 </span>
@@ -417,7 +424,7 @@ export const RightSidebar = React.memo(function RightSidebar({
         {/* Movement speed multiplier slider */}
         <label className="flex flex-col gap-1">
           <div className="flex items-center justify-between text-[11px]">
-            <span style={{ color: 'var(--text-secondary)' }}>移动速度倍率</span>
+            <span style={{ color: 'var(--text-secondary)' }}>{tr(lang, 'right.targetSpeed')}</span>
             <span
               className="font-mono-num font-bold"
               style={{
@@ -456,15 +463,19 @@ export const RightSidebar = React.memo(function RightSidebar({
           }}
           title={
             isNativeCounterStrafe
-              ? '该项目原生开启 WASD 移动与急停弹道扩散'
-              : '为任意训练项目一键开启 WASD 自由移动与真实跑打扩散'
+              ? isEn
+                ? 'This drill natively enables WASD movement and counter-strafe spread'
+                : '该项目原生开启 WASD 移动与急停弹道扩散'
+              : isEn
+                ? 'Enable WASD movement and real run-and-gun spread on any drill'
+                : '为任意训练项目一键开启 WASD 自由移动与真实跑打扩散'
           }
         >
           <span
             className="text-[11px] font-medium"
             style={{ color: 'var(--text-primary)' }}
           >
-            强制急停模式
+            {tr(lang, 'right.forceStrafe')}
           </span>
           {isNativeCounterStrafe ? (
             <span
@@ -474,14 +485,14 @@ export const RightSidebar = React.memo(function RightSidebar({
                 color: 'var(--accent-teal)',
               }}
             >
-              原生已开启
+              {tr(lang, 'right.nativeStrafe')}
             </span>
           ) : (
             <button
               type="button"
               role="switch"
               aria-checked={isForceCounterStrafe}
-              aria-label="强制急停模式"
+              aria-label={tr(lang, 'right.forceStrafe')}
               onClick={() =>
                 onUpdateQuickTweak({ forceCounterStrafe: !isForceCounterStrafe })
               }
@@ -514,7 +525,7 @@ export const RightSidebar = React.memo(function RightSidebar({
               className="h-1.5 w-1.5 shrink-0 rounded-full"
               style={{ backgroundColor: 'var(--accent-teal)' }}
             />
-            <span>参数自动按项目记忆</span>
+            <span>{tr(lang, 'right.rememberedHint')}</span>
           </div>
         )}
 
@@ -531,7 +542,7 @@ export const RightSidebar = React.memo(function RightSidebar({
             }}
           >
             <PencilLine className="h-3 w-3 opacity-75" />
-            <span>编辑项目</span>
+            <span>{tr(lang, 'right.editScenario')}</span>
           </button>
           <button
             type="button"
@@ -544,7 +555,7 @@ export const RightSidebar = React.memo(function RightSidebar({
             }}
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>新建项目</span>
+            <span>{tr(lang, 'right.newScenario')}</span>
           </button>
         </div>
       </section>
@@ -566,11 +577,11 @@ export const RightSidebar = React.memo(function RightSidebar({
               PERIPHERALS
             </span>
             <span className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
-              外设档案
+              {tr(lang, 'right.peripherals')}
             </span>
           </div>
           <span className="text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
-            自动标记成绩
+            {tr(lang, 'right.autoTag')}
           </span>
         </div>
 
@@ -578,24 +589,24 @@ export const RightSidebar = React.memo(function RightSidebar({
           {[
             {
               key: 'mouse' as const,
-              label: '鼠标',
-              placeholder: '填写鼠标型号',
+              label: tr(lang, 'right.mouse'),
+              placeholder: isEn ? 'Mouse model' : '填写鼠标型号',
               value: settings.peripherals.mouse,
             },
             {
               key: 'mousepad' as const,
-              label: '鼠标垫',
-              placeholder: '填写鼠标垫',
+              label: tr(lang, 'right.mousepad'),
+              placeholder: isEn ? 'Mousepad model' : '填写鼠标垫',
               value: settings.peripherals.mousepad,
             },
             {
               key: 'keyboard' as const,
-              label: '键盘',
-              placeholder: '填写键盘型号',
+              label: tr(lang, 'right.keyboard'),
+              placeholder: isEn ? 'Keyboard model' : '填写键盘型号',
               value: settings.peripherals.keyboard,
             },
           ].map((field) => (
-            <label key={field.key} className="grid grid-cols-[44px_1fr] items-center gap-2">
+            <label key={field.key} className="grid grid-cols-[52px_1fr] items-center gap-2">
               <span className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
                 {field.label}
               </span>
@@ -614,9 +625,9 @@ export const RightSidebar = React.memo(function RightSidebar({
             </label>
           ))}
 
-          <label className="grid grid-cols-[44px_1fr] items-center gap-2">
+          <label className="grid grid-cols-[52px_1fr] items-center gap-2">
             <span className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-              刷新率
+              {tr(lang, 'right.refreshHz')}
             </span>
             <div className="relative flex items-center">
               <input
@@ -658,7 +669,7 @@ export const RightSidebar = React.memo(function RightSidebar({
         }}
       >
         <div className="text-[11px] font-bold" style={{ color: 'var(--text-primary)' }}>
-          本地数据与备份
+          {tr(lang, 'right.dataBackup')}
         </div>
         <div className="grid grid-cols-3 gap-1.5">
           <button
@@ -672,7 +683,7 @@ export const RightSidebar = React.memo(function RightSidebar({
             }}
           >
             <Download className="h-3 w-3 shrink-0" />
-            <span>导出 JSON</span>
+            <span>{tr(lang, 'right.exportJson')}</span>
           </button>
           <button
             type="button"
@@ -685,7 +696,7 @@ export const RightSidebar = React.memo(function RightSidebar({
             }}
           >
             <FileSpreadsheet className="h-3 w-3 shrink-0" />
-            <span>导出 CSV</span>
+            <span>{tr(lang, 'right.exportCsv')}</span>
           </button>
           <button
             type="button"
@@ -698,7 +709,7 @@ export const RightSidebar = React.memo(function RightSidebar({
             }}
           >
             <Upload className="h-3 w-3 shrink-0" />
-            <span>导入备份</span>
+            <span>{tr(lang, 'right.importBackup')}</span>
           </button>
         </div>
         <input

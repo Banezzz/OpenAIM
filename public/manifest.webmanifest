@@ -1,0 +1,20 @@
+{
+  "name": "OpenAim · 开源练枪室",
+  "short_name": "OpenAim",
+  "description": "Free, open-source, local-first 3D Web FPS aim trainer & sensitivity blind tuner (68 drills, 22 tiered playlists, 6-pillar rank card, 2D trajectory replay).",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#111820",
+  "theme_color": "#141311",
+  "categories": ["games", "utilities", "sports"],
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

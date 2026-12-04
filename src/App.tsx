@@ -123,6 +123,14 @@ const TrendModal = lazy(() =>
 const MetricsInfoModal = lazy(() =>
   import('./components/modals/MetricsInfoModal').then((m) => ({ default: m.MetricsInfoModal })),
 );
+const RankCardModal = lazy(() =>
+  import('./components/modals/RankCardModal').then((m) => ({ default: m.RankCardModal })),
+);
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
 
 function downloadTextFile(filename: string, content: string, mime: string): void {
   const blob = new Blob([content], { type: mime });
@@ -184,6 +192,8 @@ export default function App(): React.ReactElement {
   const [previousBestForRun, setPreviousBestForRun] = useState<number | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [deferredInstallPrompt, setDeferredInstallPrompt] =
+    useState<BeforeInstallPromptEvent | null>(null);
 
   // Multi-drill session states governed by pure state machines in src/core/session.ts
   const [comprehensive, setComprehensive] = useState<ComprehensiveSessionState>(
@@ -236,6 +246,11 @@ export default function App(): React.ReactElement {
       'data-large-font',
       settings.display.largeFont ? 'true' : 'false',
     );
+    document.documentElement.lang = settings.display.language;
+    document.title =
+      settings.display.language === 'en-US'
+        ? 'OpenAim · Open FPS Aim Lab'
+        : 'OpenAim · 开源练枪室';
     const res = saveSettings(settings);
     if (!res.ok && res.error) showToast(res.error);
   }, [settings, showToast]);
@@ -472,6 +487,21 @@ export default function App(): React.ReactElement {
     syncedTweakJsonRef.current = twJson;
     engineRef.current?.updateQuickTweak(quickTweak);
   }, [quickTweak]);
+
+  // Capture browser PWA install prompt when eligible
+  useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setDeferredInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    const onInstalled = () => setDeferredInstallPrompt(null);
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
 
   // Track browser fullscreen state
   useEffect(() => {
@@ -991,22 +1021,34 @@ export default function App(): React.ReactElement {
   // Backup export/import with strict field-level error messages
   const handleExportBackup = useCallback(() => {
     const stamp = new Date().toISOString().slice(0, 10);
-    downloadTextFile(`mslab-local-backup-${stamp}.json`, exportFullBackup(), 'application/json');
-    showToast('已导出完整 JSON 备份');
+    downloadTextFile(`openaim-backup-${stamp}.json`, exportFullBackup(), 'application/json');
+    showToast(
+      settingsRef.current.display.language === 'en-US'
+        ? 'Full JSON backup exported'
+        : '已导出完整 JSON 备份',
+    );
   }, [showToast]);
 
   const handleExportCsv = useCallback(() => {
     if (historyRef.current.length === 0) {
-      showToast('暂无训练记录可导出');
+      showToast(
+        settingsRef.current.display.language === 'en-US'
+          ? 'No runs available to export'
+          : '暂无训练记录可导出',
+      );
       return;
     }
     const stamp = new Date().toISOString().slice(0, 10);
     downloadTextFile(
-      `mslab-local-runs-${stamp}.csv`,
+      `openaim-runs-${stamp}.csv`,
       exportRunsToCsv(historyRef.current),
       'text/csv;charset=utf-8',
     );
-    showToast(`已导出 ${historyRef.current.length} 条记录到 CSV`);
+    showToast(
+      settingsRef.current.display.language === 'en-US'
+        ? `Exported ${historyRef.current.length} runs to CSV`
+        : `已导出 ${historyRef.current.length} 条记录到 CSV`,
+    );
   }, [showToast]);
 
   const handleImportBackup = useCallback(
@@ -1108,6 +1150,29 @@ export default function App(): React.ReactElement {
   const openMetricsInfo = useCallback(() => setActiveModal('metrics_info'), []);
   const openConverter = useCallback(() => setActiveModal('converter'), []);
   const openHistory = useCallback(() => setActiveModal('history'), []);
+  const openRankCard = useCallback(() => setActiveModal('rank_card'), []);
+  const handleToggleLang = useCallback(() => {
+    setSettings((prev) => ({
+      ...prev,
+      display: {
+        ...prev.display,
+        language: prev.display.language === 'en-US' ? 'zh-CN' : 'en-US',
+      },
+    }));
+  }, []);
+  const handleInstallPwa = useCallback(() => {
+    const ev = deferredInstallPrompt;
+    if (!ev) return;
+    void ev
+      .prompt()
+      .then(() => ev.userChoice)
+      .then((choice) => {
+        if (choice.outcome === 'accepted') {
+          setDeferredInstallPrompt(null);
+        }
+      })
+      .catch(() => {});
+  }, [deferredInstallPrompt]);
   const openLibrary = useCallback(() => setActiveModal('library'), []);
   const openTuner = useCallback(() => setActiveModal('tuner'), []);
   const openPlaylists = useCallback(() => setActiveModal('playlists'), []);
@@ -1182,7 +1247,12 @@ export default function App(): React.ReactElement {
     <div className="ms-shell-bg flex h-screen w-screen flex-col overflow-hidden select-none">
       <TopBar
         theme={settings.display.uiTheme}
+        lang={settings.display.language}
         historyCount={history.length}
+        canInstallPwa={Boolean(deferredInstallPrompt)}
+        onInstallPwa={handleInstallPwa}
+        onToggleLang={handleToggleLang}
+        onOpenRankCard={openRankCard}
         onCycleTheme={handleCycleTheme}
         onOpenSettings={openSettings}
         onOpenMetricsInfo={openMetricsInfo}
@@ -1441,6 +1511,7 @@ export default function App(): React.ReactElement {
         {activeModal === 'run_result' && (
           <RunResultModal
             open
+            lang={settings.display.language}
             run={inspectedRun}
             scenario={inspectedScenario}
             previousBestScore={previousBestForRun}
@@ -1532,6 +1603,31 @@ export default function App(): React.ReactElement {
               selectScenario(id);
               setActiveModal(null);
               const tw: QuickTweak = {
+                sizeMultiplier: 1,
+                speedMultiplier: 1,
+                durationSec: scen.defaultDurationSec,
+              };
+              syncEngineScenarioNow(scen, tw);
+              applyStandardOverrides(scen.id, false);
+              engineRef.current?.start();
+            }}
+          />
+        )}
+
+        {activeModal === 'rank_card' && (
+          <RankCardModal
+            open
+            history={history}
+            scenarios={allScenarios}
+            settings={settings}
+            onClose={() => setActiveModal(null)}
+            onPlayScenario={(id) => {
+              const scen = allScenarios.find((s) => s.id === id);
+              if (!scen) return;
+              selectScenario(id);
+              setActiveModal(null);
+              const remembered = scenarioTweaksRef.current[scen.id];
+              const tw: QuickTweak = remembered ?? {
                 sizeMultiplier: 1,
                 speedMultiplier: 1,
                 durationSec: scen.defaultDurationSec,

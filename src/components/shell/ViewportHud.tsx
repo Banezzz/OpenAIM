@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { GAME_PRESETS, WEAPON_SPECS } from '../../core/defaults';
 import type { HudStore } from '../../core/hudStore';
+import { formatTag, tr } from '../../core/i18n';
 import { formatDurationClock, formatKeyCode } from '../../core/keyLabels';
 import {
   calcSphereAngularDiameterDeg,
@@ -21,6 +22,7 @@ import {
 } from '../../core/sensitivity';
 import type {
   ActivePlaylistRun,
+  AppLanguage,
   AppSettings,
   ComprehensiveSessionState,
   QuickTweak,
@@ -30,6 +32,10 @@ import type {
 import { CrosshairOverlay } from '../common/CrosshairOverlay';
 
 const SPHERE_SIZE_PRESETS = [0.7, 1.0, 1.25, 1.5] as const;
+
+function pick(lang: AppLanguage | undefined, zh: string, en: string): string {
+  return lang === 'en-US' ? en : zh;
+}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -88,6 +94,7 @@ export function ViewportHud({
   onToggleFullscreen,
   onCancelSession,
 }: ViewportHudProps): React.ReactElement {
+  const lang = settings.display.language;
   const hud = useSyncExternalStore(
     hudStore.subscribe,
     hudStore.getSnapshot,
@@ -289,10 +296,10 @@ export function ViewportHud({
       <div className="pointer-events-auto mt-4 flex flex-wrap items-center justify-center gap-1.5">
         {scenario.targetShape === 'sphere' && (
           <div className="flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-white/16 bg-[#0B1118]/74 px-3 py-1.5 text-[11px] shadow-lg backdrop-blur-md">
-            <span className="font-semibold text-slate-200">球大小</span>
+            <span className="font-semibold text-slate-200">{tr(lang, 'hud.ballSize')}</span>
             <span
               className="font-mono-num rounded bg-teal-500/18 px-1.5 py-0.5 text-[10px] font-bold leading-none text-teal-200"
-              title="按当前平均距离与倍率计算的实时球体角直径"
+              title={pick(lang, '按当前平均距离与倍率计算的实时球体角直径', 'Live sphere angular diameter at current average distance and scale')}
             >
               {sphereAngDeg.toFixed(2)}°
             </span>
@@ -328,7 +335,7 @@ export function ViewportHud({
             </div>
             <input
               type="range"
-              aria-label="球大小倍率"
+              aria-label={pick(lang, '球大小倍率', 'Ball size multiplier')}
               disabled={!onUpdateQuickTweak}
               min={0.4}
               max={2.2}
@@ -364,8 +371,8 @@ export function ViewportHud({
           }}
           title={
             scenario.requireCounterStrafe
-              ? '该项目原生已开启急停模式'
-              : '开局前快速切换 WASD 移动与急停扩散'
+              ? pick(lang, '该项目原生已开启急停模式', 'Counter-strafe is built into this drill')
+              : pick(lang, '开局前快速切换 WASD 移动与急停扩散', 'Toggle WASD movement and counter-strafe spread before starting')
           }
           className="inline-flex h-[30px] cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[11px] font-semibold shadow-lg backdrop-blur-md transition-colors disabled:cursor-default"
           style={
@@ -392,10 +399,10 @@ export function ViewportHud({
             }}
           />
           <span>
-            急停: {isCounterStrafeEnabled ? '开' : '关'}
+            {isCounterStrafeEnabled ? tr(lang, 'hud.strafeOn') : tr(lang, 'hud.strafeOff')}
           </span>
           {scenario.requireCounterStrafe && (
-            <span className="text-[9.5px] font-medium text-teal-200/75">原生</span>
+            <span className="text-[9.5px] font-medium text-teal-200/75">{pick(lang, '原生', 'Built-in')}</span>
           )}
         </button>
       </div>
@@ -772,19 +779,19 @@ export function ViewportHud({
           <button
             type="button"
             onClick={onToggleFullscreen}
-            aria-label={isFullscreen ? '退出全屏' : '进入全屏'}
-            title={isFullscreen ? '退出全屏' : '进入全屏'}
+            aria-label={isFullscreen ? tr(lang, 'hud.exitFullscreen') : tr(lang, 'hud.fullscreen')}
+            title={isFullscreen ? tr(lang, 'hud.exitFullscreen') : tr(lang, 'hud.fullscreen')}
             className="pointer-events-auto flex h-7 cursor-pointer items-center gap-1 rounded-md border border-white/12 bg-[#0A0F15]/70 px-2 text-[10.5px] font-medium text-slate-300 backdrop-blur-xs transition-colors hover:border-white/25 hover:text-white"
           >
             {isFullscreen ? (
               <>
                 <Minimize2 className="h-3 w-3" />
-                <span>退出全屏</span>
+                <span>{tr(lang, 'hud.exitFullscreen')}</span>
               </>
             ) : (
               <>
                 <Maximize2 className="h-3 w-3" />
-                <span>全屏</span>
+                <span>{tr(lang, 'hud.fullscreen')}</span>
               </>
             )}
           </button>
@@ -1055,21 +1062,21 @@ export function ViewportHud({
                     className="text-[11.5px] font-bold tracking-[0.14em]"
                     style={{ color: 'var(--accent-red)' }}
                   >
-                    {scenario.tags.join(' · ')}
+                    {scenario.tags.map((tag) => formatTag(lang, tag)).join(' · ')}
                   </span>
                   {isScaleTweakModified && (
                     <span className="font-mono-num rounded-full border border-amber-400/45 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
-                      微调 {quickTweak.sizeMultiplier.toFixed(2)}× / {quickTweak.speedMultiplier.toFixed(2)}×
+                      {pick(lang, '微调', 'Tweak')} {quickTweak.sizeMultiplier.toFixed(2)}× / {quickTweak.speedMultiplier.toFixed(2)}×
                     </span>
                   )}
                   {isForceStrafeActive && (
                     <span className="rounded-full border border-teal-400/50 bg-teal-500/15 px-2 py-0.5 text-[10px] font-semibold text-teal-200">
-                      强制急停
+                      {pick(lang, '强制急停', 'Forced strafe')}
                     </span>
                   )}
                   {settings.flash.enabled && (
                     <span className="rounded-full border border-teal-400/50 bg-teal-500/15 px-2 py-0.5 text-[10px] font-semibold text-teal-200">
-                      背闪已开启
+                      {tr(lang, 'hud.flashActive')}
                     </span>
                   )}
                 </div>
@@ -1091,14 +1098,14 @@ export function ViewportHud({
                     className="ms-btn-primary-darkring flex h-11 items-center gap-2 px-6 text-sm"
                   >
                     <Play className="h-4 w-4 fill-current" />
-                    <span>开始训练 · {scenario.name}</span>
+                    <span>{tr(lang, 'hud.startDrill', { name: scenario.name })}</span>
                   </button>
                   <button
                     type="button"
                     onClick={onStartComprehensive}
                     className="flex h-11 cursor-pointer items-center gap-1.5 rounded-[10px] border border-white/20 bg-white/8 px-4 text-xs font-semibold text-slate-100 backdrop-blur-xs transition-colors hover:border-white/35 hover:bg-white/14"
                   >
-                    <span>开始 5 项综合测试</span>
+                    <span>{tr(lang, 'hud.startComp')}</span>
                   </button>
                 </div>
 
@@ -1109,7 +1116,7 @@ export function ViewportHud({
                   className="pointer-events-auto mt-4 inline-flex cursor-pointer items-center gap-1 text-xs font-semibold transition-opacity hover:opacity-85"
                   style={{ color: '#2DD4BF' }}
                 >
-                  <span>或进入灵敏度盲测调试</span>
+                  <span>{tr(lang, 'hud.openTuner').replace(/\s*→\s*$/, '')}</span>
                   <ArrowRight className="h-3.5 w-3.5" />
                 </button>
               </>
@@ -1172,9 +1179,9 @@ export function ViewportHud({
               >
                 PAUSED
               </div>
-              <h2 className="mt-1 text-lg font-bold text-white">训练已暂停</h2>
+              <h2 className="mt-1 text-lg font-bold text-white">{tr(lang, 'hud.paused')}</h2>
               <p className="mt-0.5 text-xs text-slate-400">
-                {scenario.name} · 剩余 {formatDurationClock(hud.timeRemainingSec)}
+                {scenario.name} · {pick(lang, '剩余', 'Left')} {formatDurationClock(hud.timeRemainingSec)}
               </p>
             </div>
             <div className="flex flex-col gap-2.5 p-5">
@@ -1184,7 +1191,7 @@ export function ViewportHud({
                 className="ms-btn-primary-darkring flex h-10 w-full items-center justify-center gap-2 text-sm"
               >
                 <Play className="h-3.5 w-3.5 fill-current" />
-                <span>继续训练</span>
+                <span>{tr(lang, 'hud.resume')}</span>
               </button>
               <button
                 type="button"
@@ -1192,7 +1199,9 @@ export function ViewportHud({
                 className="flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-white/14 bg-white/6 text-xs font-semibold text-slate-100 transition-colors hover:bg-white/12"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                <span>重新开始 ({restartKey})</span>
+                <span>
+                  {tr(lang, 'hud.restart')} ({restartKey})
+                </span>
               </button>
               <button
                 type="button"
@@ -1200,7 +1209,7 @@ export function ViewportHud({
                 className="flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-teal-400/35 bg-teal-500/12 text-xs font-semibold text-teal-200 transition-colors hover:bg-teal-500/20"
               >
                 <Settings className="h-3.5 w-3.5" />
-                <span>打开设置</span>
+                <span>{tr(lang, 'hud.openSettings')}</span>
               </button>
               <button
                 type="button"
@@ -1208,7 +1217,7 @@ export function ViewportHud({
                 className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg text-xs font-medium text-slate-400 transition-colors hover:bg-white/6 hover:text-white"
               >
                 <Home className="h-3.5 w-3.5" />
-                <span>返回主页</span>
+                <span>{tr(lang, 'hud.backHome')}</span>
               </button>
             </div>
           </div>
@@ -1229,12 +1238,12 @@ export function ViewportHud({
               >
                 COMPLETED
               </div>
-              <h2 className="mt-1 text-lg font-bold text-white">本局已完成</h2>
+              <h2 className="mt-1 text-lg font-bold text-white">{tr(lang, 'hud.runEnded')}</h2>
               <p className="font-mono-num mt-0.5 text-xs text-slate-300">
-                {scenario.name} · {Math.round(hud.score)} 分 ·{' '}
+                {scenario.name} · {Math.round(hud.score)} {pick(lang, '分', 'pts')} ·{' '}
                 {scenario.scoringMode === 'tracking'
-                  ? `贴靶 ${hud.trackingPct.toFixed(1)}%`
-                  : `命中 ${hud.accuracyPct.toFixed(0)}%`}
+                  ? `${pick(lang, '贴靶', 'On-target')} ${hud.trackingPct.toFixed(1)}%`
+                  : `${pick(lang, '命中', 'Acc')} ${hud.accuracyPct.toFixed(0)}%`}
               </p>
             </div>
             <div className="flex flex-col gap-2.5 p-5">
@@ -1258,7 +1267,9 @@ export function ViewportHud({
                 }
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                <span>再来一局 ({restartKey})</span>
+                <span>
+                  {pick(lang, '再来一局', 'Play Again')} ({restartKey})
+                </span>
               </button>
               <button
                 type="button"
@@ -1266,7 +1277,7 @@ export function ViewportHud({
                 className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/4 text-xs font-medium text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
               >
                 <Home className="h-3.5 w-3.5" />
-                <span>返回准备界面</span>
+                <span>{tr(lang, 'hud.backHome')}</span>
               </button>
             </div>
           </div>
@@ -1279,14 +1290,14 @@ export function ViewportHud({
           RANGE // {scenario.arena.toUpperCase()}
         </span>
         <span className="mt-0.5 text-[10px] text-white/30">
-          {restartKey} 重启 · ESC 菜单
+          {restartKey} {pick(lang, '重启', 'Restart')} · ESC {pick(lang, '菜单', 'Menu')}
         </span>
       </div>
 
       {/* Bottom-right live flash counter when enabled */}
       {settings.flash.enabled && hud.phase === 'running' && (
         <div className="pointer-events-none absolute bottom-3.5 right-4 z-20 rounded-md border border-teal-400/30 bg-[#0A0F15]/72 px-2.5 py-1 text-[10px] font-semibold text-teal-200 backdrop-blur-xs">
-          背闪成功{' '}
+          {pick(lang, '背闪成功', 'Flash dodged')}{' '}
           <span className="font-mono-num font-bold">
             {hud.flashState.dodged}/{hud.flashState.total}
           </span>
@@ -1313,6 +1324,7 @@ export function ViewportFooterMeta({
   isFullscreen,
   onToggleFullscreen,
 }: ViewportFooterMetaProps): React.ReactElement {
+  const lang = settings.display.language;
   const hud = useSyncExternalStore(
     hudStore.subscribe,
     hudStore.getSnapshot,
@@ -1398,7 +1410,7 @@ export function ViewportFooterMeta({
               color: 'var(--accent-teal)',
             }}
           >
-            背闪开启
+            {tr(lang, 'hud.flashActive')}
           </span>
         )}
         {settings.training.metronomeEnabled && (
@@ -1409,7 +1421,7 @@ export function ViewportFooterMeta({
               color: 'var(--accent-teal)',
             }}
           >
-            节拍器 {metronomeBpm}
+            {tr(lang, 'hud.metronome')} {metronomeBpm}
           </span>
         )}
       </div>
@@ -1419,7 +1431,7 @@ export function ViewportFooterMeta({
           className="truncate"
           title={
             isMeasuredHfovDifferent
-              ? `窗口实测 HFOV ${renderedHfov.toFixed(2)}°（标称 ${nominalFov.hfov.toFixed(2)}°）· VFOV ${renderedVfov.toFixed(2)}°`
+              ? `${tr(lang, 'hud.windowMeasured')} HFOV ${renderedHfov.toFixed(2)}° (${pick(lang, '标称', 'nominal')} ${nominalFov.hfov.toFixed(2)}°) · VFOV ${renderedVfov.toFixed(2)}°`
               : `${preset.shortName} · SENS ${formatSens(activeSens, settings.game.activeGame)} · ${yaw}° YAW · ${renderedHfov.toFixed(2)}° HFOV · ${renderedVfov.toFixed(2)}° VFOV`
           }
         >
@@ -1430,7 +1442,7 @@ export function ViewportFooterMeta({
               className="ml-0.5 font-sans text-[10px] font-semibold"
               style={{ color: 'var(--accent-amber)' }}
             >
-              (窗口实测)
+              ({tr(lang, 'hud.windowMeasured')})
             </span>
           )}{' '}
           · {renderedVfov.toFixed(2)}° VFOV
@@ -1444,10 +1456,10 @@ export function ViewportFooterMeta({
             backgroundColor: 'var(--bg-card)',
             color: 'var(--text-secondary)',
           }}
-          title="全屏切换 (F11)"
+          title={`${pick(lang, '全屏切换', 'Toggle fullscreen')} (F11)`}
         >
           {isFullscreen ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
-          {isFullscreen ? '退出全屏' : '全屏 F11'}
+          {isFullscreen ? tr(lang, 'hud.exitFullscreen') : `${tr(lang, 'hud.fullscreen')} F11`}
         </button>
       </div>
     </div>

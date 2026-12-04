@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { GAME_PRESETS } from '../../core/defaults';
 import { FLASH_AGENT_SPECS, getEnabledFlashAgents } from '../../core/flashMath';
+import { formatTag, tr, type I18nKey } from '../../core/i18n';
 import {
   calcCmPer360,
   calcEdpi,
@@ -49,12 +50,12 @@ export interface LeftSidebarProps {
   onOpenConverter: () => void;
 }
 
-const FILTER_TABS: Array<{ id: SidebarFilter; label: string }> = [
-  { id: 'recent', label: '最近' },
-  { id: 'favorite', label: '收藏' },
-  { id: 'strafe', label: '急停' },
-  { id: 'hold', label: '架枪' },
-  { id: 'custom', label: '自建' },
+const FILTER_TABS: Array<{ id: SidebarFilter; labelKey: I18nKey }> = [
+  { id: 'recent', labelKey: 'sidebar.filter.recent' },
+  { id: 'favorite', labelKey: 'sidebar.filter.favorite' },
+  { id: 'strafe', labelKey: 'sidebar.filter.strafe' },
+  { id: 'hold', labelKey: 'sidebar.filter.hold' },
+  { id: 'custom', labelKey: 'sidebar.filter.custom' },
 ];
 
 const DURATION_CHOICES = [15, 30, 45, 60] as const;
@@ -86,6 +87,8 @@ export const LeftSidebar = React.memo(function LeftSidebar({
   onToggleRawInput,
   onOpenConverter,
 }: LeftSidebarProps): React.ReactElement {
+  const lang = settings.display.language;
+  const isEn = lang === 'en-US';
   const [page, setPage] = useState(1);
 
   const activeSens = getActiveSens(settings.game);
@@ -214,9 +217,9 @@ export const LeftSidebar = React.memo(function LeftSidebar({
       {/* Top 3 outlined coral-accent action buttons */}
       <div className="flex flex-col gap-1.5">
         {[
-          { label: '灵敏度调试', icon: SlidersHorizontal, onClick: onOpenTuner },
-          { label: '训练清单', icon: ListChecks, onClick: onOpenPlaylists },
-          { label: '预瞄挑战', icon: Crosshair, onClick: onStartPreaim },
+          { label: tr(lang, 'sidebar.tuner'), icon: SlidersHorizontal, onClick: onOpenTuner },
+          { label: tr(lang, 'sidebar.playlists'), icon: ListChecks, onClick: onOpenPlaylists },
+          { label: tr(lang, 'sidebar.preaim'), icon: Crosshair, onClick: onStartPreaim },
         ].map(({ label, icon: Icon, onClick }) => (
           <button
             key={label}
@@ -237,7 +240,7 @@ export const LeftSidebar = React.memo(function LeftSidebar({
       </div>
 
       {/* Filter tabs */}
-      <div className="grid grid-cols-5 gap-1 pt-0.5" role="tablist" aria-label="项目筛选">
+      <div className="grid grid-cols-5 gap-1 pt-0.5" role="tablist" aria-label={isEn ? 'Drill filter' : '项目筛选'}>
         {FILTER_TABS.map((tab) => {
           const active = filter === tab.id;
           return (
@@ -264,7 +267,7 @@ export const LeftSidebar = React.memo(function LeftSidebar({
                     }
               }
             >
-              {tab.label}
+              {tr(lang, tab.labelKey)}
             </button>
           );
         })}
@@ -282,10 +285,16 @@ export const LeftSidebar = React.memo(function LeftSidebar({
           >
             <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
               {filter === 'favorite'
-                ? '暂无收藏项目'
+                ? isEn
+                  ? 'No saved drills'
+                  : '暂无收藏项目'
                 : filter === 'custom'
-                  ? '暂无自建项目'
-                  : '该分类暂无项目'}
+                  ? isEn
+                    ? 'No custom drills'
+                    : '暂无自建项目'
+                  : isEn
+                    ? 'No drills in this category'
+                    : '该分类暂无项目'}
             </span>
             <button
               type="button"
@@ -293,7 +302,7 @@ export const LeftSidebar = React.memo(function LeftSidebar({
               className="cursor-pointer text-[11px] font-semibold underline-offset-2 hover:underline"
               style={{ color: 'var(--accent-red)' }}
             >
-              前往项目库浏览 ›
+              {isEn ? 'Browse library ›' : '前往项目库浏览 ›'}
             </button>
           </div>
         ) : (
@@ -346,7 +355,10 @@ export const LeftSidebar = React.memo(function LeftSidebar({
                       className="mt-0.5 block truncate text-[10.5px] leading-tight"
                       style={{ color: 'var(--text-muted)' }}
                     >
-                      {scenario.tags.slice(0, 3).join(' · ')}
+                      {scenario.tags
+                        .slice(0, 3)
+                        .map((tag) => formatTag(lang, tag))
+                        .join(' · ')}
                     </span>
                   </span>
                 </button>
@@ -358,7 +370,15 @@ export const LeftSidebar = React.memo(function LeftSidebar({
                     e.stopPropagation();
                     onToggleFavorite(scenario.id);
                   }}
-                  aria-label={isFav ? `取消收藏 ${scenario.name}` : `收藏 ${scenario.name}`}
+                  aria-label={
+                    isEn
+                      ? isFav
+                        ? `Unsave ${scenario.name}`
+                        : `Save ${scenario.name}`
+                      : isFav
+                        ? `取消收藏 ${scenario.name}`
+                        : `收藏 ${scenario.name}`
+                  }
                   className="flex w-6 shrink-0 cursor-pointer items-center justify-center transition-opacity"
                   style={{
                     color: isFav ? 'var(--accent-amber)' : 'var(--text-muted)',
@@ -384,9 +404,9 @@ export const LeftSidebar = React.memo(function LeftSidebar({
                     borderColor: isActive ? 'var(--accent-red-border)' : 'var(--border-main)',
                     color: isActive ? 'var(--accent-red)' : 'var(--text-secondary)',
                   }}
-                  title={`查看 ${scenario.name} 成绩趋势`}
+                  title={isEn ? `${scenario.name} score trend` : `查看 ${scenario.name} 成绩趋势`}
                 >
-                  趋势
+                  {tr(lang, 'sidebar.trend')}
                 </button>
               </div>
             );
@@ -406,12 +426,14 @@ export const LeftSidebar = React.memo(function LeftSidebar({
             color: 'var(--text-secondary)',
           }}
         >
-          上一页
+          {tr(lang, 'sidebar.prev')}
         </button>
         <span className="font-mono-num font-semibold" style={{ color: 'var(--text-muted)' }}>
           {page}/{totalPages}
           <span className="ml-1 font-sans text-[10px] font-normal opacity-80">
-            · {filteredScenarios.length}项
+            · {filteredScenarios.length}
+            {isEn ? ' ' : ''}
+            {tr(lang, 'sidebar.itemsUnit')}
           </span>
         </span>
         <button
@@ -424,7 +446,7 @@ export const LeftSidebar = React.memo(function LeftSidebar({
             color: 'var(--text-secondary)',
           }}
         >
-          下一页
+          {tr(lang, 'sidebar.next')}
         </button>
       </div>
 
@@ -440,10 +462,10 @@ export const LeftSidebar = React.memo(function LeftSidebar({
       >
         <div className="min-w-0">
           <div className="text-[12.5px] font-bold" style={{ color: 'var(--text-primary)' }}>
-            更多
+            {tr(lang, 'sidebar.moreTitle')}
           </div>
           <div className="truncate text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
-            筛选与管理自选项目
+            {tr(lang, 'sidebar.moreSub')}
           </div>
         </div>
         <span
@@ -467,7 +489,7 @@ export const LeftSidebar = React.memo(function LeftSidebar({
           type="button"
           onClick={onToggleFlashQuick}
           className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
-          title="快速开关背闪模式"
+          title={isEn ? 'Toggle flash dodge' : '快速开关背闪模式'}
         >
           <span
             className="h-2.5 w-2.5 shrink-0 rounded-full transition-colors"
@@ -479,7 +501,7 @@ export const LeftSidebar = React.memo(function LeftSidebar({
           <div className="min-w-0">
             <div className="flex items-center gap-1 text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
               <Zap className="h-3 w-3 shrink-0" style={{ color: settings.flash.enabled ? 'var(--accent-teal)' : 'var(--text-muted)' }} />
-              <span className="truncate">背闪模式</span>
+              <span className="truncate">{tr(lang, 'sidebar.flashTitle')}</span>
               {settings.flash.chaosMode && (
                 <span
                   className="shrink-0 rounded border px-1 py-[1px] text-[9px] font-bold leading-none"
@@ -488,16 +510,16 @@ export const LeftSidebar = React.memo(function LeftSidebar({
                     borderColor: 'rgba(245, 158, 11, 0.55)',
                     color: 'var(--accent-amber)',
                   }}
-                  title="耍起模式（高频连闪）已开启"
+                  title={isEn ? 'Chaos mode (rapid flashes) is on' : '耍起模式（高频连闪）已开启'}
                 >
-                  耍起
+                  {tr(lang, 'sidebar.flashChaos')}
                 </span>
               )}
             </div>
             <div className="truncate text-[10px]" style={{ color: 'var(--text-muted)' }}>
               {settings.flash.enabled
-                ? `已开启 · ${enabledFlashAgentCount}/${totalFlashAgentCount} 种特工闪`
-                : `已关闭 · ${enabledFlashAgentCount}/${totalFlashAgentCount} 种特工闪`}
+                ? `${tr(lang, 'sidebar.flashOn')} · ${enabledFlashAgentCount}/${totalFlashAgentCount} ${tr(lang, 'sidebar.flashAgentsUnit')}`
+                : `${tr(lang, 'sidebar.flashOff')} · ${enabledFlashAgentCount}/${totalFlashAgentCount} ${tr(lang, 'sidebar.flashAgentsUnit')}`}
             </div>
           </div>
         </button>
@@ -511,7 +533,7 @@ export const LeftSidebar = React.memo(function LeftSidebar({
             color: 'var(--text-secondary)',
           }}
         >
-          <span>设置</span>
+          <span>{tr(lang, 'sidebar.flashSettings')}</span>
           <ChevronRight className="h-3 w-3" />
         </button>
       </div>
@@ -530,7 +552,7 @@ export const LeftSidebar = React.memo(function LeftSidebar({
               className="text-[11px] font-bold tracking-wide"
               style={{ color: 'var(--text-primary)' }}
             >
-              装备校准
+              {tr(lang, 'sidebar.gearTitle')}
             </span>
             <span
               className="rounded px-1.5 py-0.5 text-[9.5px] font-bold tracking-wider"
@@ -548,7 +570,7 @@ export const LeftSidebar = React.memo(function LeftSidebar({
             className="cursor-pointer text-[10.5px] font-semibold hover:underline"
             style={{ color: 'var(--accent-teal)' }}
           >
-            换算 ›
+            {tr(lang, 'sidebar.convertLink')}
           </button>
         </div>
 
@@ -595,7 +617,7 @@ export const LeftSidebar = React.memo(function LeftSidebar({
           </label>
           <label className="flex flex-col gap-1">
             <span className="text-[10px] font-medium" style={{ color: 'var(--text-muted)' }}>
-              灵敏度
+              {tr(lang, 'sidebar.sensLabel')}
             </span>
             <input
               type="number"
@@ -657,7 +679,9 @@ export const LeftSidebar = React.memo(function LeftSidebar({
             style={{ borderColor: 'var(--border-main)' }}
             title={
               isMeasuredHfovDifferent
-                ? `窗口实测 HFOV ${displayHfov.toFixed(1)}°（标称 ${nominalFov.hfov.toFixed(1)}°）`
+                ? isEn
+                  ? `Measured HFOV ${displayHfov.toFixed(1)}° (nominal ${nominalFov.hfov.toFixed(1)}°)`
+                  : `窗口实测 HFOV ${displayHfov.toFixed(1)}°（标称 ${nominalFov.hfov.toFixed(1)}°）`
                 : `HFOV ${displayHfov.toFixed(1)}°`
             }
           >
@@ -688,12 +712,17 @@ export const LeftSidebar = React.memo(function LeftSidebar({
         {/* Raw Input toggle */}
         <div className="flex items-center justify-between pt-0.5">
           <span className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
-            Raw Input
+            {tr(lang, 'sidebar.rawInputLabel')}
           </span>
           <button
             type="button"
             role="switch"
             aria-checked={settings.game.useRawInput}
+            title={
+              settings.game.useRawInput
+                ? tr(lang, 'sidebar.rawInputOn')
+                : tr(lang, 'sidebar.rawInputOff')
+            }
             onClick={onToggleRawInput}
             className="relative h-5 w-9 cursor-pointer rounded-full transition-colors"
             style={{
@@ -715,7 +744,7 @@ export const LeftSidebar = React.memo(function LeftSidebar({
         {/* Duration quick buttons */}
         <div className="flex flex-col gap-1">
           <span className="text-[10px] font-medium" style={{ color: 'var(--text-muted)' }}>
-            单局时长
+            {tr(lang, 'sidebar.durationLabel')}
           </span>
           <div className="grid grid-cols-4 gap-1">
             {DURATION_CHOICES.map((sec) => {

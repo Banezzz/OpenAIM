@@ -1,40 +1,62 @@
-# MsLab Local · 毫秒练枪室
+# OpenAim · 开源练枪室
 
-一个完全本地运行、零后端依赖、架构清晰可扩展的 **3D Web FPS 练枪与灵敏度调试工具**，灵感源自 `mslab.gg`，基于 **React 19 + TypeScript + Vite + Three.js + Tailwind CSS** 从零编写。
+[![License: MIT](https://img.shields.io/badge/License-MIT-00B9AA.svg)](./LICENSE)
+[![CI](https://img.shields.io/badge/CI-GitHub%20Actions-141311.svg)](./.github/workflows/ci.yml)
 
-## 核心特性
+**OpenAim** 是一个**完全免费、MIT 开源、零后端依赖、本地隐私优先**的 3D Web / 桌面 FPS 练枪与灵敏度盲测工具（Open-Source Web & Desktop Aim Lab），基于 **React 19 + TypeScript + Vite 6 + Three.js + Tailwind CSS v4 + Web Audio API + Tauri v2** 从零编写。
 
-- **精确多游戏灵敏度与 FOV 换算**：内置无畏契约（`0.07°` YAW / `103°` HFOV）、CS2（`0.022°`）、APEX（`0.022°`）、三角洲行动、守望先锋 2 与自定义 YAW/FOV，支持独立 X/Y 轴灵敏度、开镜/狙击倍率、`cm/360°` 与 `eDPI` 实时换算，以及 Pointer Lock `unadjustedMovement: true` 原始输入。
-- **24 个内置 3D 训练项目**：
-  - 综合测试 5 项：四目标、人物跟枪、三目标、单球连击、反应单球
-  - 静态/动态定位微调：双目标定位、六目标、六目标（动态）、定点往返、三目标（微调）、头线定位、高空爆头微调
-  - 跟枪与转火：转火训练、疾变跟枪、动力跟枪、浮空球追踪
-  - 瓦式战术专项：大拉急停、对枪急停、架枪反应、预瞄挑战、瞬狙训练、壹决大招·主动抓人、壹决大招·被动应战、数字专注（舒尔特 4×4）
-- **3 套灵敏度盲测调试（PSA 收敛算法）**：基础盲测、狙击开镜倍率调试、±14% 灵敏度微调，A/B 数值全程盲测隐藏并附收敛区间图与客观数据对比。
-- **背闪模式**：任意训练中随机触发左右瞬爆/高空/探头闪光弹，背身 `>95°` 判定成功背闪，支持护眼黑闪模式。
-- **7 标签设置中心**：游戏、操作（自定义键位绑定）、训练、场景（实时预览与 5 套预设）、准星（瓦式准星编辑器 + 职业哥预设 + 瓦式代码导入导出）、显示（比例/拉伸/渲染倍率/帧率上限/命中未命中落点/3 套 UI 主题）、音频（Web Audio 零素材程序化合成 + 5 种命中音效）。
-- **深度数据分析与本地存储**：过冲/欠冲率、路径效率、2D 落点角度误差散点图、鼠标角速度曲线、智能灵敏度诊断、5 项综合雷达图、单项目历史趋势与「按灵敏度分组表现对比」、CSV/JSON 完整导出与导入。
-- **原生可扩展**：内置可视化自定义场景编辑器、训练清单编辑器、实时尺寸/速度微调，详见 [CUSTOMIZATION.md](./CUSTOMIZATION.md)。
+- 支持 **简体中文 / English** 一键切换
+- 支持 **PWA 离线安装**（浏览器地址栏或顶栏「安装离线版」）
+- 内置 **Tauri v2 轻量桌面端脚手架**（Windows WebView2 开启解锁帧率与原生鼠标原始输入参数，规避浏览器高回报率限制）
 
-## 本地启动
+## 核心亮点
 
-> 注意：如本机默认 Node 为较新的 v26 导致原生二进制异常，请优先使用 Node 22 LTS。
+- **68 个内置 3D 训练项目**
+  - **经典战术定位 / 跟枪 / 狙击 / 急停全覆盖**：四目标、三目标、单球连击、反应单球、双目标定位、六目标（动态）、定点往返、头线定位、移动头线、**360° 全周头线（含方向雷达）**、**五窗口狙击（3D 五窗实体墙）**、**头皮颗秒（3D 半身矮墙）**、**斜坡定位（3D 倾斜坡道）**、**壹决大招攻守（紫色六边形决斗场）**、下坠跟枪、全向跟枪、微调跟枪、疾变/动力跟枪、大拉/对枪/摆射急停、预瞄走廊清点、舒尔特 4×4 数字专注，以及全部急停变体 + **任意项目一键「强制急停」**。
+  - **12 个 Aim Lab 经典核心模式**：`Gridshot`、`Microshot`、`Microflex`、`Spidershot`、`Motionshot`、`Reflexshot`、`Decisionshot`（双色认知决策）、`Multishot`（波次膨胀爆裂）、`Switchtrack`（带血条移动小球转火）、`Popcorn`（真实重力抛物线）、`Detection`（纯视觉反应 ms 基准）、`Linetrace`（3D 激光直线引导）。
+  - **真实爆头角直径校准**：单球/微调默认 `0.69°–1.21°`（下限 `0.05m`），开打前快捷条与右侧栏支持 `0.4×–2.2×` 实时调节并**按项目自动记忆**。
+- **22 套分段位训练清单**：按 `新手入门` / `进阶突破` / `高手精修` / `AimLab 经典` / `专项训练` / `自建` 分类筛选，附段位徽章与自定义清单编辑器。
+- **Voltaic / AimLab 风格六维段位卡**：基于本地历史评估 `Flicking / Tracking / Switching / Speed / Precision / Cognition` 六维段位（Iron → Radiant / Apex），提供六边形雷达图、薄弱项推荐与**纯 Canvas 零依赖高清 PNG 战绩图导出**。
+- **2D 交互式鼠标轨迹回放（Replay）**：近 15 局保留 ~25Hz 角坐标与射击事件帧，支持播放/暂停、`0.25×–2×` 变速、时间轴拖动、速度热力色轨迹（直观复盘过冲弧线）与逐枪跳转。
+- **6 种特工/战术背闪模式**：火男弯闪 / 铁臂穿墙 / 夜露反弹 / 斯凯飞鹰 / K/O 高抛 / CS2 震撼闪，支持水平俯视偏航角判定（防低头作弊）、掩体遮挡免盲、护眼黑闪、**耍起连闪模式**、简单/中等/专家频率预设、4 套闪光音效包与立体声听声辨位。
+- **音效皮肤、换枪把式与自定义音频**：6 套程序化枪声风格包（原皮 / 暗影重低音 / 星际激光 / 水晶通透 / 混沌重击 / CS2）、4 种主武器造型、4 种可 `F` 键检视旋转的近战刀型（爪刀 / 蝴蝶刀 / 短武士刀 / 苦无），以及 5 槽位本地 `.wav/.mp3/.ogg` 自定义音频上传。
+- **3 套双盲 PSA 灵敏度调试器**：基础宽幅盲测、狙击五项开镜倍率盲测（全程锁定冥驹开镜）、±14% 微调，附区间收敛图与客观数据对比。
+- **精准多游戏换算与扩展**：无畏契约（`0.07°` YAW）、CS2、APEX、三角洲行动、守望先锋 2、自定义 YAW；瓦式准星代码导入导出；可视化场景编辑器 + `#scenario=` URL 短链分享 + JSON/CSV 备份。
+
+## 本地 Web 开发
+
+依赖：**Node.js 22 LTS** 与 **pnpm 12+**。
 
 ```bash
-export PATH="/opt/homebrew/opt/node@22/bin:$PATH"
-cd /Users/bane/codes/mslab-local
-pnpm install
+pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-浏览器打开 `http://127.0.0.1:5173`（推荐使用 Chrome 或 Edge 以获得最佳 Pointer Lock 原始输入支持）。
-
-## 常用脚本
+打开 `http://127.0.0.1:5173`（推荐 Chrome / Edge 以获得 Pointer Lock `unadjustedMovement` 原始输入支持）。
 
 ```bash
-pnpm dev        # 启动开发服务器 (127.0.0.1:5173)
-pnpm build      # TypeScript 检查 + 生产构建
-pnpm preview    # 预览构建产物 (4173)
-pnpm test       # 运行 Vitest 核心算法单测
-pnpm typecheck  # 仅运行类型检查
+pnpm typecheck  # TypeScript 严格检查
+pnpm test       # Vitest 单元测试
+pnpm build      # 生产构建 (输出至 dist/)
+pnpm preview    # 本地预览构建产物
 ```
+
+## 轻量桌面版（Tauri v2 · 绕开浏览器高回报率限制）
+
+仓库已内置 [`src-tauri/`](./src-tauri) 与跨平台打包工作流 [`.github/workflows/desktop.yml`](./.github/workflows/desktop.yml)（Windows / macOS / Linux）。Windows 下 WebView2 自动启用 `--disable-frame-rate-limit --disable-gpu-vsync --enable-features=RawMouseInput`。
+
+本地打包（需先安装 [Rust stable](https://rustup.rs/) 与系统 WebView 依赖）：
+
+```bash
+cargo install tauri-cli --version "^2"
+cargo tauri icon public/icon.svg
+cargo tauri build
+```
+
+或直接在 GitHub 仓库 `Actions → Desktop Build (Tauri v2)` 手动触发（或推送 `v*` tag）生成三端安装包。
+
+## 二次开发与开源贡献
+
+- 架构与定制指南：[CUSTOMIZATION.md](./CUSTOMIZATION.md)
+- 贡献规范：[CONTRIBUTING.md](./CONTRIBUTING.md)
+- 开源协议：[MIT License](./LICENSE)

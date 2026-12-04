@@ -399,6 +399,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     },
   },
   display: {
+    language: 'zh-CN',
     uiTheme: 'light',
     leftHanded: false,
     showViewmodel: true,
