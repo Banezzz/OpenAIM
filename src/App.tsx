@@ -456,18 +456,51 @@ export default function App(): React.ReactElement {
     }
   }, []);
 
+  const isInspectingActiveCompRun = useMemo(
+    () =>
+      Boolean(
+        inspectedRun &&
+          comprehensive.active &&
+          !comprehensive.completed &&
+          comprehensive.pendingAdvance &&
+          comprehensive.runs[comprehensive.currentIndex]?.id === inspectedRun.id,
+      ),
+    [comprehensive, inspectedRun],
+  );
+  const isInspectingActivePlaylistRun = useMemo(
+    () =>
+      Boolean(
+        inspectedRun &&
+          activePlaylist &&
+          !activePlaylist.completed &&
+          activePlaylist.pendingAdvance &&
+          activePlaylist.runs[activePlaylist.currentIndex]?.id === inspectedRun.id,
+      ),
+    [activePlaylist, inspectedRun],
+  );
+
   // Retry currently inspected/loaded run without advancing continuous session cursor
   const retryCurrentStep = useCallback(() => {
     setActiveModal(null);
     const comp = comprehensiveRef.current;
     const pl = playlistRef.current;
-    if (comp.active && !comp.completed) {
+    if (
+      comp.active &&
+      !comp.completed &&
+      inspectedRun &&
+      comp.runs[comp.currentIndex]?.id === inspectedRun.id
+    ) {
       setComprehensive(markComprehensiveRetry(comp));
       applyStandardOverrides(activeScenarioRef.current.id, true);
       engineRef.current?.start();
       return;
     }
-    if (pl && !pl.completed) {
+    if (
+      pl &&
+      !pl.completed &&
+      inspectedRun &&
+      pl.runs[pl.currentIndex]?.id === inspectedRun.id
+    ) {
       setActivePlaylist(markPlaylistRetry(pl));
       applyStandardOverrides(activeScenarioRef.current.id, true);
       engineRef.current?.start();
@@ -476,6 +509,9 @@ export default function App(): React.ReactElement {
     if (inspectedRun && inspectedRun.scenarioId !== activeScenarioRef.current.id) {
       const scen = allScenarios.find((s) => s.id === inspectedRun.scenarioId);
       if (scen) {
+        setComprehensive(IDLE_COMPREHENSIVE_STATE);
+        setActivePlaylist(null);
+        setTunerSession(null);
         setActiveScenarioId(scen.id);
         const tw: QuickTweak = {
           sizeMultiplier: 1,
@@ -687,12 +723,10 @@ export default function App(): React.ReactElement {
     [allScenarios, applyStandardOverrides, pushRecent, showToast, startComprehensive, syncEngineScenarioNow],
   );
 
-  // Next step label for RunResultModal
+  // Next step label for RunResultModal (only shown when viewing the active session's just-completed step)
   const nextStepLabel = useMemo(() => {
     if (
-      comprehensive.active &&
-      !comprehensive.completed &&
-      comprehensive.pendingAdvance &&
+      isInspectingActiveCompRun &&
       comprehensive.currentIndex + 1 < comprehensive.scenarioIds.length
     ) {
       const nextIdx = comprehensive.currentIndex + 1;
@@ -701,9 +735,8 @@ export default function App(): React.ReactElement {
       return `下一项：${scen?.name ?? nextId} (${nextIdx + 1}/${comprehensive.scenarioIds.length})`;
     }
     if (
+      isInspectingActivePlaylistRun &&
       activePlaylist &&
-      !activePlaylist.completed &&
-      activePlaylist.pendingAdvance &&
       activePlaylist.currentIndex + 1 < activePlaylist.expandedQueue.length
     ) {
       const nextIdx = activePlaylist.currentIndex + 1;
@@ -711,7 +744,13 @@ export default function App(): React.ReactElement {
       return `下一项：${step.label} (${nextIdx + 1}/${activePlaylist.expandedQueue.length})`;
     }
     return null;
-  }, [activePlaylist, allScenarios, comprehensive]);
+  }, [
+    activePlaylist,
+    allScenarios,
+    comprehensive,
+    isInspectingActiveCompRun,
+    isInspectingActivePlaylistRun,
+  ]);
 
   const cancelSession = useCallback(() => {
     setComprehensive(IDLE_COMPREHENSIVE_STATE);
