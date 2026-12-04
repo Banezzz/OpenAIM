@@ -30,6 +30,7 @@ export interface LeftSidebarProps {
   settings: AppSettings;
   durationSec: number;
   totalScenarioCount: number;
+  actualFov?: { hfov: number; vfov: number };
   onFilterChange: (f: SidebarFilter) => void;
   onSelectScenario: (id: string) => void;
   onToggleFavorite: (id: string) => void;
@@ -58,7 +59,7 @@ const FILTER_TABS: Array<{ id: SidebarFilter; label: string }> = [
 const DURATION_CHOICES = [15, 30, 45, 60] as const;
 const PAGE_SIZE = 5;
 
-export function LeftSidebar({
+export const LeftSidebar = React.memo(function LeftSidebar({
   scenarios,
   activeScenarioId,
   filter,
@@ -67,6 +68,7 @@ export function LeftSidebar({
   settings,
   durationSec,
   totalScenarioCount,
+  actualFov,
   onFilterChange,
   onSelectScenario,
   onToggleFavorite,
@@ -103,11 +105,12 @@ export function LeftSidebar({
     }
   }, [activeSens, settings.game.activeGame]);
 
+  const favoriteSet = useMemo(() => new Set(favorites), [favorites]);
+
   const filteredScenarios = useMemo(() => {
     switch (filter) {
       case 'favorite': {
-        const favSet = new Set(favorites);
-        return scenarios.filter((s) => favSet.has(s.id));
+        return scenarios.filter((s) => favoriteSet.has(s.id));
       }
       case 'strafe':
         return scenarios.filter((s) => s.tags.includes('急停'));
@@ -134,7 +137,7 @@ export function LeftSidebar({
         return ordered;
       }
     }
-  }, [filter, scenarios, favorites, recentIds]);
+  }, [filter, scenarios, favoriteSet, recentIds]);
 
   const totalPages = Math.max(1, Math.ceil(filteredScenarios.length / PAGE_SIZE));
 
@@ -159,11 +162,20 @@ export function LeftSidebar({
   const yaw = getYawForGame(settings.game.activeGame, settings.game.customYaw);
   const edpi = calcEdpi(activeSens, settings.game.dpi);
   const cm360 = calcCmPer360(activeSens, settings.game.dpi, yaw);
-  const fov = computeActualFov(
+  const nominalFov = computeActualFov(
     settings.game.activeGame,
     settings.display.aspectRatio,
     settings.game.customHfov,
   );
+  const displayHfov =
+    actualFov && Number.isFinite(actualFov.hfov) && actualFov.hfov > 0
+      ? actualFov.hfov
+      : nominalFov.hfov;
+  const displayVfov =
+    actualFov && Number.isFinite(actualFov.vfov) && actualFov.vfov > 0
+      ? actualFov.vfov
+      : nominalFov.vfov;
+  const isMeasuredHfovDifferent = Math.abs(displayHfov - nominalFov.hfov) > 1.5;
   const gamePreset = GAME_PRESETS[settings.game.activeGame];
 
   const commitDpi = (raw: string): void => {
@@ -190,7 +202,7 @@ export function LeftSidebar({
 
   return (
     <aside
-      className="ms-scroll flex h-full w-full shrink-0 flex-col gap-3 overflow-y-auto rounded-2xl border p-3 lg:w-[258px]"
+      className="ms-scroll flex h-full w-full shrink-0 flex-col gap-2.5 overflow-y-auto rounded-2xl border p-2.5 lg:w-[258px]"
       style={{
         backgroundColor: 'var(--bg-panel)',
         borderColor: 'var(--border-main)',
@@ -198,7 +210,7 @@ export function LeftSidebar({
       }}
     >
       {/* Top 3 outlined coral-accent action buttons */}
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-1.5">
         {[
           { label: '灵敏度调试', icon: SlidersHorizontal, onClick: onOpenTuner },
           { label: '训练清单', icon: ListChecks, onClick: onOpenPlaylists },
@@ -208,7 +220,7 @@ export function LeftSidebar({
             key={label}
             type="button"
             onClick={onClick}
-            className="flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-l-[3px] px-3 text-[13.5px] font-semibold tracking-wide transition-all hover:translate-y-[-0.5px]"
+            className="flex h-9 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-l-[3px] px-3 text-[13px] font-semibold tracking-wide transition-all hover:translate-y-[-0.5px]"
             style={{
               backgroundColor: 'var(--bg-card)',
               borderColor: 'var(--accent-red-border)',
@@ -285,7 +297,7 @@ export function LeftSidebar({
         ) : (
           pageItems.map((scenario) => {
             const isActive = scenario.id === activeScenarioId;
-            const isFav = favorites.includes(scenario.id);
+            const isFav = favoriteSet.has(scenario.id);
             return (
               <div
                 key={scenario.id}
@@ -308,7 +320,7 @@ export function LeftSidebar({
                 <button
                   type="button"
                   onClick={() => onSelectScenario(scenario.id)}
-                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 px-2.5 py-2.5 text-left"
+                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 px-2.5 py-2 text-left"
                 >
                   <span
                     className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md"
@@ -396,6 +408,9 @@ export function LeftSidebar({
         </button>
         <span className="font-mono-num font-semibold" style={{ color: 'var(--text-muted)' }}>
           {page}/{totalPages}
+          <span className="ml-1 font-sans text-[10px] font-normal opacity-80">
+            · {filteredScenarios.length}项
+          </span>
         </span>
         <button
           type="button"
@@ -620,16 +635,29 @@ export function LeftSidebar({
           className="font-mono-num grid grid-cols-3 gap-1 text-center text-[9.5px]"
           style={{ color: 'var(--text-muted)' }}
         >
-          <div className="rounded border py-1" style={{ borderColor: 'var(--border-main)' }}>
-            <div>HFOV</div>
-            <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-              {fov.hfov.toFixed(1)}°
+          <div
+            className="rounded border py-1"
+            style={{ borderColor: 'var(--border-main)' }}
+            title={
+              isMeasuredHfovDifferent
+                ? `窗口实测 HFOV ${displayHfov.toFixed(1)}°（标称 ${nominalFov.hfov.toFixed(1)}°）`
+                : `HFOV ${displayHfov.toFixed(1)}°`
+            }
+          >
+            <div>{isMeasuredHfovDifferent ? 'HFOV*' : 'HFOV'}</div>
+            <div
+              className="font-semibold"
+              style={{
+                color: isMeasuredHfovDifferent ? 'var(--accent-amber)' : 'var(--text-primary)',
+              }}
+            >
+              {displayHfov.toFixed(1)}°
             </div>
           </div>
           <div className="rounded border py-1" style={{ borderColor: 'var(--border-main)' }}>
             <div>VFOV</div>
             <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-              {fov.vfov.toFixed(1)}°
+              {displayVfov.toFixed(1)}°
             </div>
           </div>
           <div className="rounded border py-1" style={{ borderColor: 'var(--border-main)' }}>
@@ -704,4 +732,6 @@ export function LeftSidebar({
       </section>
     </aside>
   );
-}
+});
+
+LeftSidebar.displayName = 'LeftSidebar';
