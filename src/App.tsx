@@ -17,22 +17,26 @@ import {
   exportRunsToCsv,
   getTunerTrialOverrides,
   hasScenarioShareHash,
+  loadCustomAudio,
   loadCustomPlaylists,
   loadCustomScenarios,
   loadFavorites,
   loadHistory,
   loadRecent,
+  loadScenarioTweaks,
   loadSettings,
   markComprehensiveRetry,
   markPlaylistRetry,
   recordComprehensiveRun,
   recordPlaylistStepRun,
   recordTunerTrial,
+  saveCustomAudio,
   saveCustomPlaylists,
   saveCustomScenarios,
   saveFavorites,
   saveHistory,
   saveRecent,
+  saveScenarioTweaks,
   saveSettings,
   submitTunerChoice,
   validateAndParseFullBackup,
@@ -42,10 +46,16 @@ import type {
   ActivePlaylistRun,
   AppSettings,
   ComprehensiveSessionState,
+  CustomAudioMap,
+  CustomAudioSlot,
   DisplaySettings,
   EngineRunOverrides,
+  FlashAgentType,
+  FlashSoundStyle,
   GameId,
+  GunSoundStyle,
   HitSoundPreset,
+  MeleeWeaponStyle,
   PeripheralProfile,
   QuickTweak,
   RunTelemetry,
@@ -147,14 +157,23 @@ export default function App(): React.ReactElement {
   );
   const [favorites, setFavorites] = useState<string[]>(() => loadFavorites());
   const [recentIds, setRecentIds] = useState<string[]>(() => loadRecent());
+  const [scenarioTweaks, setScenarioTweaks] = useState<Record<string, QuickTweak>>(() =>
+    loadScenarioTweaks(),
+  );
+  const [customAudio, setCustomAudio] = useState<CustomAudioMap>(() => loadCustomAudio());
 
   const [sidebarFilter, setSidebarFilter] = useState<SidebarFilter>('recent');
   const [activeScenarioId, setActiveScenarioId] = useState<string>('four-target');
-  const [quickTweak, setQuickTweak] = useState<QuickTweak>(() => ({
-    sizeMultiplier: 1,
-    speedMultiplier: 1,
-    durationSec: loadSettings().training.defaultDurationSec,
-  }));
+  const [quickTweak, setQuickTweak] = useState<QuickTweak>(() => {
+    const saved = loadScenarioTweaks()['four-target'];
+    return (
+      saved ?? {
+        sizeMultiplier: 1,
+        speedMultiplier: 1,
+        durationSec: loadSettings().training.defaultDurationSec,
+      }
+    );
+  });
 
   const [activeModal, setActiveModal] = useState<ActiveModal>(() =>
     loadSettings().onboardingDone ? null : 'onboarding',
@@ -256,6 +275,20 @@ export default function App(): React.ReactElement {
   }, [recentIds]);
 
   useEffect(() => {
+    if (initialMountRef.current) return;
+    saveScenarioTweaks(scenarioTweaks);
+  }, [scenarioTweaks]);
+
+  useEffect(() => {
+    engineRef.current?.setCustomAudio(customAudio);
+    if (initialMountRef.current) return;
+    const res = saveCustomAudio(customAudio);
+    if (!res.ok && res.error) {
+      showToast(`自定义音频保存失败：${res.error}（建议单个音频小于 300KB）`);
+    }
+  }, [customAudio, showToast]);
+
+  useEffect(() => {
     initialMountRef.current = false;
   }, []);
 
@@ -292,6 +325,7 @@ export default function App(): React.ReactElement {
   const tunerRef = useRef(tunerSession);
   const activeScenarioRef = useRef(activeScenario);
   const quickTweakRef = useRef(quickTweak);
+  const scenarioTweaksRef = useRef(scenarioTweaks);
   settingsRef.current = settings;
   historyRef.current = history;
   comprehensiveRef.current = comprehensive;
@@ -299,6 +333,7 @@ export default function App(): React.ReactElement {
   tunerRef.current = tunerSession;
   activeScenarioRef.current = activeScenario;
   quickTweakRef.current = quickTweak;
+  scenarioTweaksRef.current = scenarioTweaks;
 
   const viewportFrameRef = useRef<HTMLDivElement | null>(null);
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
@@ -403,6 +438,7 @@ export default function App(): React.ReactElement {
     engine.setRunOverrides({
       pbTargetScore: getBestScoreForScenario(historyRef.current, activeScenarioRef.current.id),
     });
+    engine.setCustomAudio(customAudio);
     engineRef.current = engine;
     return () => {
       engine.dispose();
@@ -573,14 +609,21 @@ export default function App(): React.ReactElement {
       }
       setActiveScenarioId(target.id);
       pushRecent(target.id);
-      const nextTweak: QuickTweak = {
-        sizeMultiplier: resetSession ? 1 : quickTweakRef.current.sizeMultiplier,
-        speedMultiplier: resetSession ? 1 : quickTweakRef.current.speedMultiplier,
-        durationSec:
-          durationOverride ??
-          target.defaultDurationSec ??
-          settingsRef.current.training.defaultDurationSec,
-      };
+      const remembered = resetSession ? scenarioTweaksRef.current[target.id] : undefined;
+      const nextTweak: QuickTweak = remembered
+        ? {
+            ...remembered,
+            durationSec: durationOverride ?? remembered.durationSec,
+          }
+        : {
+            sizeMultiplier: resetSession ? 1 : quickTweakRef.current.sizeMultiplier,
+            speedMultiplier: resetSession ? 1 : quickTweakRef.current.speedMultiplier,
+            durationSec:
+              durationOverride ??
+              target.defaultDurationSec ??
+              settingsRef.current.training.defaultDurationSec,
+            forceCounterStrafe: resetSession ? undefined : quickTweakRef.current.forceCounterStrafe,
+          };
       setQuickTweak(nextTweak);
       syncEngineScenarioNow(target, nextTweak);
     },
@@ -1009,22 +1052,50 @@ export default function App(): React.ReactElement {
     setActivePlaylist(null);
     setTunerSession(null);
     setActiveScenarioId('four-target');
+    setScenarioTweaks({});
+    setCustomAudio({});
     setQuickTweak({
       sizeMultiplier: 1,
       speedMultiplier: 1,
       durationSec: fresh.training.defaultDurationSec,
     });
+    engineRef.current?.setCustomAudio({});
     engineRef.current?.setRunOverrides(null);
     setActiveModal(null);
     showToast('已初始化全部本地设置与记录');
   }, [showToast]);
 
+  const handleUpdateCustomAudio = useCallback(
+    (slot: CustomAudioSlot, dataUrl: string | null) => {
+      setCustomAudio((prev) => {
+        const next = { ...prev };
+        if (dataUrl) {
+          next[slot] = dataUrl;
+        } else {
+          delete next[slot];
+        }
+        return next;
+      });
+      showToast(dataUrl ? `已更新自定义 ${slot} 音效` : `已恢复默认 ${slot} 音效`);
+    },
+    [showToast],
+  );
+
   const handleTestSound = useCallback(
-    (kind: 'gunshot' | 'hit' | 'headshot' | 'kill' | 'flash' | 'dodge', preset?: HitSoundPreset) => {
+    (
+      kind: 'gunshot' | 'hit' | 'headshot' | 'kill' | 'flash' | 'dodge' | 'switch',
+      preset?: HitSoundPreset,
+      opts?: {
+        gunStyle?: GunSoundStyle;
+        flashAgent?: FlashAgentType;
+        flashStyle?: FlashSoundStyle;
+        meleeStyle?: MeleeWeaponStyle;
+      },
+    ) => {
       const audio = engineRef.current?.getAudio();
       if (!audio) return;
       audio.unlock();
-      audio.testSound(kind, preset);
+      audio.testSound(kind, preset, opts);
     },
     [],
   );
@@ -1073,13 +1144,26 @@ export default function App(): React.ReactElement {
     }));
   }, []);
   const updateQuickTweak = useCallback((patch: Partial<QuickTweak>) => {
-    setQuickTweak((prev) => ({ ...prev, ...patch }));
+    setQuickTweak((prev) => {
+      const next = { ...prev, ...patch };
+      const id = activeScenarioRef.current.id;
+      setScenarioTweaks((map) => ({ ...map, [id]: next }));
+      return next;
+    });
   }, []);
   const resetQuickTweak = useCallback(() => {
-    setQuickTweak({
+    const id = activeScenarioRef.current.id;
+    const base: QuickTweak = {
       sizeMultiplier: 1,
       speedMultiplier: 1,
       durationSec: activeScenarioRef.current.defaultDurationSec,
+      forceCounterStrafe: false,
+    };
+    setQuickTweak(base);
+    setScenarioTweaks((map) => {
+      const next = { ...map };
+      delete next[id];
+      return next;
     });
   }, []);
   const openEditorForActive = useCallback(() => {
@@ -1160,6 +1244,7 @@ export default function App(): React.ReactElement {
               tunerSession={tunerSession}
               onStartSingle={startSingle}
               onContinueSession={continueActiveSession}
+              onUpdateQuickTweak={updateQuickTweak}
               onStartComprehensive={startComprehensive}
               onOpenTuner={openTuner}
               onResume={resumeEngine}
@@ -1236,6 +1321,8 @@ export default function App(): React.ReactElement {
             onResetAllData={handleResetAllData}
             onOpenConverter={openConverter}
             onTestSound={handleTestSound}
+            customAudio={customAudio}
+            onUpdateCustomAudio={handleUpdateCustomAudio}
           />
         )}
 
@@ -1305,6 +1392,7 @@ export default function App(): React.ReactElement {
           <FlashModal
             open
             flash={settings.flash}
+            flashSoundStyle={settings.audio.flashSoundStyle}
             onClose={() => setActiveModal(null)}
             onChange={(nextFlash) =>
               setSettings((prev) => ({
@@ -1312,7 +1400,19 @@ export default function App(): React.ReactElement {
                 flash: nextFlash,
               }))
             }
+            onChangeFlashSoundStyle={(style) =>
+              setSettings((prev) => ({
+                ...prev,
+                audio: { ...prev.audio, flashSoundStyle: style },
+              }))
+            }
             onTestFlashAudio={() => handleTestSound('flash')}
+            onTestAgentFlash={(agent, style) =>
+              handleTestSound('flash', undefined, {
+                flashAgent: agent,
+                flashStyle: style ?? settings.audio.flashSoundStyle,
+              })
+            }
           />
         )}
 
