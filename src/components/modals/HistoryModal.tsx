@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { GAME_PRESETS } from '../../core/defaults';
 import { formatSens } from '../../core/sensitivity';
+import { FULL_TELEMETRY_RUN_LIMIT, MAX_HISTORY_RUNS } from '../../core/storage';
 import type { GameId, RunTelemetry, ScenarioConfig } from '../../core/types';
 import { ModalShell } from '../common/ModalShell';
 
@@ -331,7 +332,12 @@ function RecentTrendChart({
   );
 }
 
-export function HistoryModal({
+export function HistoryModal(props: HistoryModalProps): React.ReactElement | null {
+  if (!props.open) return null;
+  return <HistoryModalInner {...props} />;
+}
+
+function HistoryModalInner({
   open,
   history,
   scenarios,
@@ -342,7 +348,7 @@ export function HistoryModal({
   onExportCsv,
   onExportJson,
   onImportJson,
-}: HistoryModalProps): React.ReactElement | null {
+}: HistoryModalProps): React.ReactElement {
   const [scenarioFilter, setScenarioFilter] = useState<string>('all');
   const [gameFilter, setGameFilter] = useState<string>('all');
   const [peripheralFilter, setPeripheralFilter] = useState<string>('all');
@@ -352,12 +358,6 @@ export function HistoryModal({
   const [confirmClear, setConfirmClear] = useState(false);
 
   const importRef = useRef<HTMLInputElement | null>(null);
-
-  useEffect(() => {
-    if (!open) {
-      setConfirmClear(false);
-    }
-  }, [open]);
 
   const scenarioOptions = useMemo(() => {
     const map = new Map<string, string>();
@@ -437,8 +437,6 @@ export function HistoryModal({
       avgAcc,
     };
   }, [filteredRuns]);
-
-  if (!open) return null;
 
   const hasActiveFilter =
     scenarioFilter !== 'all' ||
@@ -544,11 +542,21 @@ export function HistoryModal({
       onClose={onClose}
       eyebrow="TRAINING HISTORY · 历史档案"
       title="训练历史记录"
-      subtitle={`本地已保存 ${history.length} 局训练遥测（最多保留 300 局），支持多维筛选、排序与 CSV / JSON 备份`}
+      subtitle={`本地已保存 ${history.length} 局训练遥测（最多保留 ${MAX_HISTORY_RUNS} 局），支持多维筛选、排序与 CSV / JSON 备份`}
       maxWidthClass="max-w-6xl"
+      headerRight={
+        <span className="hidden md:inline-flex items-center rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[10.5px] font-medium text-[var(--text-secondary)]">
+          保留近 {MAX_HISTORY_RUNS} 局 · 最近 {FULL_TELEMETRY_RUN_LIMIT} 局含完整散点/速度曲线
+        </span>
+      }
       footer={footer}
       bodyClassName="p-5 space-y-3.5"
     >
+      <div className="md:hidden">
+        <span className="inline-flex items-center rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[10.5px] font-medium text-[var(--text-secondary)]">
+          保留近 {MAX_HISTORY_RUNS} 局 · 最近 {FULL_TELEMETRY_RUN_LIMIT} 局含完整散点/速度曲线
+        </span>
+      </div>
       <input
         ref={importRef}
         type="file"

@@ -7,5 +7,5 @@ export type { LeftSidebarProps, SidebarFilter } from './LeftSidebar';
 export { RightSidebar } from './RightSidebar';
 export type { RightSidebarProps } from './RightSidebar';
 
-export { ViewportHud } from './ViewportHud';
-export type { ViewportHudProps } from './ViewportHud';
+export { ViewportHud, ViewportFooterMeta } from './ViewportHud';
+export type { ViewportHudProps, ViewportFooterMetaProps } from './ViewportHud';

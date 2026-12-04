@@ -51,17 +51,17 @@ export class SceneBuilder {
     this.arenaGroup.name = 'arena-geometry';
     this.lightsGroup.name = 'arena-lights';
 
-    this.hemiLight = new THREE.HemisphereLight('#DCE8F4', '#26323E', 0.85);
+    this.hemiLight = new THREE.HemisphereLight('#CFE2F7', '#1D2630', 0.92);
     this.hemiLight.position.set(0, 14, 0);
 
-    this.ambientLight = new THREE.AmbientLight('#FFFFFF', 0.36);
+    this.ambientLight = new THREE.AmbientLight('#E8F0F8', 0.12);
 
-    // Front-overhead directional key light so bot armor, visors, and spheres read crisply
-    this.keyLight = new THREE.DirectionalLight('#FFFBF5', 1.15);
+    // Soft warm front-overhead directional key light so bot armor, visors, and spheres hold 3D shading
+    this.keyLight = new THREE.DirectionalLight('#FFF6E8', 1.18);
     this.keyLight.position.set(6, 15, 10);
 
     // Subtle cool back-rim light separating targets cleanly from back wall
-    this.rimLight = new THREE.DirectionalLight('#9AC6FF', 0.42);
+    this.rimLight = new THREE.DirectionalLight('#7FB8FF', 0.48);
     this.rimLight.position.set(-8, 9, -24);
 
     this.lightsGroup.add(this.hemiLight, this.ambientLight, this.keyLight, this.rimLight);
@@ -101,11 +101,13 @@ export class SceneBuilder {
       // Preserve signature Iso Kill Contract deep violet vibe while honoring toggles & gentle tint
       this.hemiLight.color.set('#D8C4FF');
       this.hemiLight.groundColor.set('#180D2B');
-      this.hemiLight.intensity = 0.88;
-      this.keyLight.color.set('#F2E9FF');
-      this.keyLight.intensity = 1.05;
+      this.hemiLight.intensity = 0.8;
+      this.ambientLight.color.set('#E9D5FF');
+      this.ambientLight.intensity = 0.12;
+      this.keyLight.color.set('#F6EEFF');
+      this.keyLight.intensity = 1.02;
       this.rimLight.color.set('#B46BFF');
-      this.rimLight.intensity = 0.72;
+      this.rimLight.intensity = 0.62;
 
       if (this.floorMat) this.floorMat.color.set('#140D24');
       if (this.wallMat) this.wallMat.color.set('#1D1334');
@@ -115,15 +117,18 @@ export class SceneBuilder {
     } else {
       const floorCol = new THREE.Color(sceneSettings.floorColor);
       const wallCol = new THREE.Color(sceneSettings.wallColor);
-      const isBright = floorCol.r * 0.299 + floorCol.g * 0.587 + floorCol.b * 0.114 > 0.55;
+      const isBright = getSrgbLuminance(wallCol) > 0.52 || getSrgbLuminance(floorCol) > 0.55;
 
-      this.hemiLight.color.set(isBright ? '#FFFFFF' : '#DCE8F4');
-      this.hemiLight.groundColor.set(isBright ? '#B8C1CA' : '#1E2832');
-      this.hemiLight.intensity = isBright ? 1.05 : 1.35;
-      this.keyLight.color.set('#FFFDF9');
-      this.keyLight.intensity = isBright ? 1.05 : 1.55;
-      this.rimLight.color.set(isBright ? '#DCE6F2' : '#96C2F5');
-      this.rimLight.intensity = isBright ? 0.35 : 0.65;
+      // Balanced 3-point rig with cool/warm separation so bots keep crisp 3D volume without washing out
+      this.hemiLight.color.set(isBright ? '#F4F8FC' : '#CFE2F7');
+      this.hemiLight.groundColor.set(isBright ? '#A6B1BC' : '#1D2630');
+      this.hemiLight.intensity = isBright ? 0.88 : 0.92;
+      this.ambientLight.color.set(isBright ? '#FFFFFF' : '#E8F0F8');
+      this.ambientLight.intensity = isBright ? 0.14 : 0.12;
+      this.keyLight.color.set(isBright ? '#FFF9F0' : '#FFF6E8');
+      this.keyLight.intensity = isBright ? 1.06 : 1.18;
+      this.rimLight.color.set(isBright ? '#C8DCF2' : '#7FB8FF');
+      this.rimLight.intensity = isBright ? 0.38 : 0.48;
 
       if (this.floorMat) this.floorMat.color.copy(floorCol);
       if (this.wallMat) this.wallMat.color.copy(wallCol);
@@ -152,17 +157,23 @@ export class SceneBuilder {
     return sceneSettings.skyColor;
   }
 
-  public getCoverBoxes(): THREE.Box3[] {
-    if (this.currentLayout === 'iso_duel' && this.isoPlayerShieldHeightFactor > 0.35) {
-      this.isoDynamicBoxes.length = 0;
-      for (const box of this.staticCoverBoxes) {
-        this.isoDynamicBoxes.push(box);
+  public getCoverBoxes(forShooting = false): THREE.Box3[] {
+    if (this.currentLayout === 'iso_duel') {
+      // Immediately clear shot occlusion once ordered to lower so opening shots are never eaten
+      const shieldActive = forShooting
+        ? this.isoPlayerShieldTarget !== 0 && this.isoPlayerShieldHeightFactor > 0.25
+        : this.isoPlayerShieldHeightFactor > 0.25;
+      if (shieldActive) {
+        this.isoDynamicBoxes.length = 0;
+        for (const box of this.staticCoverBoxes) {
+          this.isoDynamicBoxes.push(box);
+        }
+        const topY = 0.08 + 2.62 * this.isoPlayerShieldHeightFactor;
+        this.isoPlayerShieldBox.min.set(-1.25, 0, -3.62);
+        this.isoPlayerShieldBox.max.set(1.25, topY, -3.38);
+        this.isoDynamicBoxes.push(this.isoPlayerShieldBox);
+        return this.isoDynamicBoxes;
       }
-      const topY = 0.08 + 2.62 * this.isoPlayerShieldHeightFactor;
-      this.isoPlayerShieldBox.min.set(-1.25, 0, -3.62);
-      this.isoPlayerShieldBox.max.set(1.25, topY, -3.38);
-      this.isoDynamicBoxes.push(this.isoPlayerShieldBox);
-      return this.isoDynamicBoxes;
     }
     return this.staticCoverBoxes;
   }
@@ -880,6 +891,13 @@ export class SceneBuilder {
     addCrate(-3.8, -11.8, 2.1, 2.35, 1.5);
     addCrate(3.6, -15.8, 2.1, 2.35, 1.5);
   }
+}
+
+const tmpSrgb = { r: 0, g: 0, b: 0 };
+
+function getSrgbLuminance(color: THREE.Color): number {
+  color.getRGB(tmpSrgb, THREE.SRGBColorSpace);
+  return tmpSrgb.r * 0.299 + tmpSrgb.g * 0.587 + tmpSrgb.b * 0.114;
 }
 
 function scalePlaneUV(geo: THREE.PlaneGeometry, scaleX: number, scaleY: number): void {

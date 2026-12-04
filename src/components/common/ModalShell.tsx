@@ -49,7 +49,7 @@ export function ModalShell({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -64,7 +64,7 @@ export function ModalShell({
 
       {/* Modal card */}
       <div
-        className={`relative z-10 flex w-full ${maxWidthClass} max-h-[90vh] flex-col overflow-hidden rounded-2xl border`}
+        className={`relative z-10 flex max-h-[92vh] w-full ${maxWidthClass} flex-col overflow-hidden rounded-2xl border`}
         style={{
           backgroundColor: 'var(--bg-panel)',
           borderColor: 'var(--border-main)',
@@ -79,7 +79,7 @@ export function ModalShell({
 
         {/* Header */}
         <div
-          className="flex shrink-0 items-center justify-between gap-4 border-b px-6 py-4"
+          className="flex shrink-0 items-center justify-between gap-4 border-b px-5 py-3.5 sm:px-6 sm:py-4"
           style={
             darkHeader
               ? {
@@ -156,7 +156,7 @@ export function ModalShell({
         {/* Optional footer */}
         {footer && (
           <div
-            className="shrink-0 border-t px-6 py-3.5"
+            className="shrink-0 border-t px-5 py-3 sm:px-6 sm:py-3.5"
             style={{
               backgroundColor: 'var(--bg-card)',
               borderColor: 'var(--border-main)',

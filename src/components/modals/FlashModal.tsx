@@ -22,13 +22,18 @@ const FLASH_SOURCE_ITEMS: Array<{
   { key: 'peekCorner', label: '掩体探头闪', desc: '模拟铁臂/雷娜近点探头闪，考验架枪时听声反应。' },
 ];
 
-export function FlashModal({
+export function FlashModal(props: FlashModalProps): React.ReactElement | null {
+  if (!props.open) return null;
+  return <FlashModalInner {...props} />;
+}
+
+function FlashModalInner({
   open,
   flash,
   onClose,
   onChange,
   onTestFlashAudio,
-}: FlashModalProps): React.ReactElement | null {
+}: FlashModalProps): React.ReactElement {
   const activeSourceCount =
     Number(flash.flashTypes.popLeftRight) +
     Number(flash.flashTypes.highSky) +
@@ -329,6 +334,9 @@ export function FlashModal({
                 <span>&gt;95° 闪避</span>
               </div>
             </div>
+            <p className="mt-2 pt-2 border-t border-white/10 text-[10px] leading-relaxed text-[#5EEAD4]/90">
+              水平俯视偏航角判定（低头无法逃避高空闪）· 实心掩体后自动免盲 · 支持左右耳立体声辨位
+            </p>
           </div>
         </div>
 

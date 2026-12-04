@@ -144,4 +144,18 @@ export const BUILTIN_PLAYLISTS: TrainingPlaylist[] = [
       { scenarioId: 'iso-duel-defense', durationSec: 60, reps: 1 },
     ],
   },
+  {
+    id: 'pl-valorant-daily',
+    name: '瓦式每日精练',
+    subtitle: '4 项实战 · 3 分钟',
+    description: '融合水平头线微调、正义节奏点射、短点射控枪与闪身骗枪对枪的高效排位日常套餐。',
+    illustration: 'headshot',
+    builtIn: true,
+    items: [
+      { scenarioId: 'micro-horizontal-switch', durationSec: 30, reps: 1 },
+      { scenarioId: 'pistol-tap-rhythm', durationSec: 45, reps: 1 },
+      { scenarioId: 'burst-recoil-control', durationSec: 45, reps: 1 },
+      { scenarioId: 'jiggle-peek-duel', durationSec: 60, reps: 1 },
+    ],
+  },
 ];

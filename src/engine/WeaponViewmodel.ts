@@ -23,10 +23,19 @@ export class WeaponViewmodel {
   private readonly animPivot = new THREE.Group();
   private readonly modelHolder = new THREE.Group();
   private readonly muzzleAnchor = new THREE.Object3D();
+  private readonly muzzleFlashGroup = new THREE.Group();
+  private readonly muzzleFlashGeo: THREE.PlaneGeometry;
+  private readonly muzzleFlashMat: THREE.MeshBasicMaterial;
 
   private currentKey = '';
   private ownedGeometries: THREE.BufferGeometry[] = [];
   private ownedMaterials: THREE.Material[] = [];
+
+  // Muzzle flash state
+  private muzzleFlashTimer = 0;
+  private muzzleFlashDuration = 0.036;
+  private muzzleFlashBaseScale = 0.165;
+  private muzzleFlashPeakOpacity = 0.85;
 
   // Critically damped recoil springs
   private recoilZ = 0;
@@ -59,6 +68,31 @@ export class WeaponViewmodel {
     this.root.add(this.animPivot);
     this.animPivot.add(this.modelHolder);
     this.modelHolder.add(this.muzzleAnchor);
+
+    // Lightweight additive-blended starburst muzzle flash (2 crossed glowing diamond/star planes)
+    this.muzzleFlashGeo = new THREE.PlaneGeometry(1, 1);
+    this.muzzleFlashMat = new THREE.MeshBasicMaterial({
+      color: '#FFE08E',
+      map: getCachedMuzzleFlashTexture(),
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+
+    const flashPlaneA = new THREE.Mesh(this.muzzleFlashGeo, this.muzzleFlashMat);
+    flashPlaneA.renderOrder = 6;
+    const flashPlaneB = new THREE.Mesh(this.muzzleFlashGeo, this.muzzleFlashMat);
+    flashPlaneB.rotation.set(0, 0.55, Math.PI * 0.25);
+    flashPlaneB.position.set(0, 0, -0.018);
+    flashPlaneB.scale.setScalar(0.84);
+    flashPlaneB.renderOrder = 6;
+
+    this.muzzleFlashGroup.position.set(0, 0, -0.025);
+    this.muzzleFlashGroup.visible = false;
+    this.muzzleFlashGroup.add(flashPlaneA, flashPlaneB);
+    this.muzzleAnchor.add(this.muzzleFlashGroup);
   }
 
   public setWeapon(slot: WeaponSlot, weapon: WeaponSpec): void {
@@ -82,6 +116,8 @@ export class WeaponViewmodel {
     this.recoilPitch = Math.min(0.24, this.recoilPitch + 0.065 * clamped);
     this.recoilPitchVel += 0.85 * clamped;
     this.recoilRollVel += (Math.random() - 0.5) * 1.1 * clamped;
+
+    this.triggerMuzzleFlash();
   }
 
   public triggerEquip(): void {
@@ -93,17 +129,20 @@ export class WeaponViewmodel {
     this.recoilZVel = 0;
     this.recoilPitch = 0;
     this.recoilPitchVel = 0;
+    this.hideMuzzleFlash();
   }
 
   public triggerInspect(): void {
     if (this.reloadTimer > 0) return;
     this.inspectTimer = this.inspectDuration;
+    this.hideMuzzleFlash();
   }
 
   public triggerReload(): void {
     if (this.currentKey === 'melee') return;
     this.inspectTimer = 0;
     this.reloadTimer = this.reloadDuration;
+    this.hideMuzzleFlash();
   }
 
   public update(dt: number, state: ViewmodelUpdateState): void {
@@ -215,6 +254,17 @@ export class WeaponViewmodel {
       inspectYaw + slashYaw,
       -this.smoothStrafe * 0.045 + this.recoilRoll + inspectRoll + reloadRoll + slashRoll,
     );
+
+    // Update brief starburst muzzle flash (sample peak frame before decrement so 60Hz stays crisp)
+    if (this.muzzleFlashTimer > 0 && shouldShow && this.currentKey !== 'melee') {
+      const t = Math.max(0, Math.min(1, this.muzzleFlashTimer / this.muzzleFlashDuration));
+      this.muzzleFlashGroup.visible = true;
+      this.muzzleFlashGroup.scale.setScalar(this.muzzleFlashBaseScale * (0.72 + 0.42 * t));
+      this.muzzleFlashMat.opacity = this.muzzleFlashPeakOpacity * Math.pow(t, 0.75);
+      this.muzzleFlashTimer = Math.max(0, this.muzzleFlashTimer - clampedDt);
+    } else if (this.muzzleFlashGroup.visible || this.muzzleFlashTimer > 0) {
+      this.hideMuzzleFlash();
+    }
   }
 
   public getMuzzleWorldPosition(camera: THREE.Camera, out: THREE.Vector3): THREE.Vector3 {
@@ -231,6 +281,30 @@ export class WeaponViewmodel {
 
   public dispose(): void {
     this.clearModel();
+    this.muzzleAnchor.remove(this.muzzleFlashGroup);
+    this.muzzleFlashGeo.dispose();
+    this.muzzleFlashMat.dispose();
+  }
+
+  private triggerMuzzleFlash(): void {
+    if (this.currentKey === 'melee') return;
+    const profile = getMuzzleFlashProfile(this.currentKey);
+    const sizeJitter = 0.9 + Math.random() * 0.22;
+    this.muzzleFlashDuration = profile.duration;
+    this.muzzleFlashTimer = profile.duration;
+    this.muzzleFlashBaseScale = profile.scale * sizeJitter;
+    this.muzzleFlashPeakOpacity = profile.opacity;
+    this.muzzleFlashMat.color.set(profile.color);
+    this.muzzleFlashGroup.rotation.z = Math.random() * Math.PI * 2;
+    this.muzzleFlashGroup.scale.setScalar(this.muzzleFlashBaseScale);
+    this.muzzleFlashMat.opacity = this.muzzleFlashPeakOpacity;
+    this.muzzleFlashGroup.visible = this.root.visible;
+  }
+
+  private hideMuzzleFlash(): void {
+    this.muzzleFlashTimer = 0;
+    this.muzzleFlashMat.opacity = 0;
+    this.muzzleFlashGroup.visible = false;
   }
 
   private clearModel(): void {
@@ -278,10 +352,11 @@ export class WeaponViewmodel {
   private rebuildModel(slot: WeaponSlot, weaponId: WeaponId): void {
     this.clearModel();
 
-    const bodyDark = this.createMat('#1B222A', 0.48, 0.45);
-    const alloyMid = this.createMat('#34404D', 0.38, 0.62);
-    const trimLight = this.createMat('#8C9AA8', 0.3, 0.72);
-    const gripMat = this.createMat('#12171D', 0.82, 0.1);
+    // Balanced gunmetal values tuned for no-envmap PBR so silhouettes stay crisp against dark walls
+    const bodyDark = this.createMat('#2A3440', 0.44, 0.24);
+    const alloyMid = this.createMat('#4D5C6E', 0.34, 0.34);
+    const trimLight = this.createMat('#A9B8C8', 0.26, 0.42);
+    const gripMat = this.createMat('#1A2129', 0.78, 0.06);
     const accentGlow = this.createMat('#FF4655', 0.25, 0.2, '#FF4655');
     const opticGlow = this.createMat('#00E5D0', 0.2, 0.1, '#00B9AA');
 
@@ -446,4 +521,107 @@ export class WeaponViewmodel {
     this.addPart(new THREE.BoxGeometry(0.034, 0.026, 0.062), bodyDark, [0, height * 0.52 + 0.022, -0.01]);
     this.addPart(new THREE.BoxGeometry(0.016, 0.008, 0.006), opticGlow, [0, height * 0.52 + 0.032, -0.025]);
   }
+}
+
+interface MuzzleFlashProfile {
+  scale: number;
+  opacity: number;
+  duration: number;
+  color: string;
+}
+
+function getMuzzleFlashProfile(weaponKey: string): MuzzleFlashProfile {
+  switch (weaponKey) {
+    case 'phantom':
+      // Compact, muted suppressed puff
+      return { scale: 0.085, opacity: 0.42, duration: 0.028, color: '#E2F1FF' };
+    case 'operator':
+      return { scale: 0.28, opacity: 0.98, duration: 0.044, color: '#FFD97D' };
+    case 'marshal':
+      return { scale: 0.22, opacity: 0.92, duration: 0.04, color: '#FFE08A' };
+    case 'sheriff':
+      return { scale: 0.2, opacity: 0.92, duration: 0.038, color: '#FFCF70' };
+    case 'odin':
+      return { scale: 0.19, opacity: 0.88, duration: 0.036, color: '#FFD57A' };
+    case 'guardian':
+      return { scale: 0.175, opacity: 0.86, duration: 0.036, color: '#FFE294' };
+    case 'stinger':
+      return { scale: 0.125, opacity: 0.72, duration: 0.032, color: '#FFE8A8' };
+    default:
+      return { scale: 0.165, opacity: 0.85, duration: 0.036, color: '#FFE08E' };
+  }
+}
+
+let cachedMuzzleFlashTexture: THREE.CanvasTexture | null | undefined;
+
+function getCachedMuzzleFlashTexture(): THREE.CanvasTexture | null {
+  if (cachedMuzzleFlashTexture !== undefined) return cachedMuzzleFlashTexture;
+  if (typeof document === 'undefined') {
+    cachedMuzzleFlashTexture = null;
+    return null;
+  }
+
+  const size = 128;
+  const half = size * 0.5;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    cachedMuzzleFlashTexture = null;
+    return null;
+  }
+
+  ctx.clearRect(0, 0, size, size);
+
+  // Soft outer radial bloom
+  const halo = ctx.createRadialGradient(half, half, 2, half, half, half * 0.92);
+  halo.addColorStop(0, 'rgba(255, 255, 255, 1)');
+  halo.addColorStop(0.2, 'rgba(255, 240, 195, 0.85)');
+  halo.addColorStop(0.5, 'rgba(255, 196, 92, 0.24)');
+  halo.addColorStop(1, 'rgba(255, 160, 40, 0)');
+  ctx.fillStyle = halo;
+  ctx.fillRect(0, 0, size, size);
+
+  // Draw 4 primary + 4 secondary glowing diamond spikes
+  const drawSpike = (angle: number, length: number, width: number, alpha: number): void => {
+    ctx.save();
+    ctx.translate(half, half);
+    ctx.rotate(angle);
+    const grad = ctx.createLinearGradient(-length, 0, length, 0);
+    grad.addColorStop(0, 'rgba(255, 210, 120, 0)');
+    grad.addColorStop(0.32, `rgba(255, 236, 180, ${alpha * 0.65})`);
+    grad.addColorStop(0.5, `rgba(255, 255, 255, ${alpha})`);
+    grad.addColorStop(0.68, `rgba(255, 236, 180, ${alpha * 0.65})`);
+    grad.addColorStop(1, 'rgba(255, 210, 120, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(-length, 0);
+    ctx.quadraticCurveTo(0, -width, length, 0);
+    ctx.quadraticCurveTo(0, width, -length, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  };
+
+  drawSpike(0, half * 0.96, half * 0.16, 0.96);
+  drawSpike(Math.PI * 0.5, half * 0.96, half * 0.16, 0.96);
+  drawSpike(Math.PI * 0.25, half * 0.68, half * 0.11, 0.72);
+  drawSpike(Math.PI * 0.75, half * 0.68, half * 0.11, 0.72);
+
+  // White-hot core diamond
+  const core = ctx.createRadialGradient(half, half, 0, half, half, half * 0.28);
+  core.addColorStop(0, 'rgba(255, 255, 255, 1)');
+  core.addColorStop(0.65, 'rgba(255, 250, 230, 0.8)');
+  core.addColorStop(1, 'rgba(255, 230, 160, 0)');
+  ctx.fillStyle = core;
+  ctx.beginPath();
+  ctx.arc(half, half, half * 0.28, 0, Math.PI * 2);
+  ctx.fill();
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  cachedMuzzleFlashTexture = texture;
+  return texture;
 }

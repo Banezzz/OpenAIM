@@ -27,7 +27,7 @@ const RENDER_SCALES = [0.5, 0.75, 1, 1.25, 1.5];
 const FPS_CAPS = [0, 60, 120, 144, 165, 240, 300, 360, 500];
 
 const HIT_SOUND_PRESETS: Array<{ id: HitSoundPreset; label: string; desc: string }> = [
-  { id: 'valorant', label: '瓦式清脆', desc: '经典双谐波爆头音' },
+  { id: 'valorant', label: '瓦式清脆', desc: '双谐波 + 1–5K 升调' },
   { id: 'crisp', label: '利落脉冲', desc: '短促高频低延迟感' },
   { id: 'glass', label: '玻璃碎鸣', desc: '晶莹通透击中音' },
   { id: 'bubble', label: '气泡轻弹', desc: '柔和护耳水滴音' },
@@ -180,13 +180,22 @@ export function DisplayTab({
             </div>
           </div>
 
-          <ToggleRow
-            label="真实拉伸（Stretched）"
-            description="在非 16:9 比例下横向拉伸填满视口，放大目标视觉宽度（否则两侧保留黑边）"
-            checked={display.stretched}
-            onChange={(checked) => onChange({ ...display, stretched: checked })}
-            compact
-          />
+          <div className="divide-y divide-[var(--border-main)]">
+            <ToggleRow
+              label="真实拉伸（Stretched）"
+              description="在非 16:9 比例下横向拉伸填满视口，放大目标视觉宽度（否则两侧保留黑边）"
+              checked={display.stretched}
+              onChange={(checked) => onChange({ ...display, stretched: checked })}
+              compact
+            />
+            <ToggleRow
+              label="严格锁定画面比例"
+              description="关闭时窗口模式 16:9 自动铺满并显示真实容器 HFOV；开启后严格留黑边锁定目标宽高比"
+              checked={display.strictAspectRatio}
+              onChange={(checked) => onChange({ ...display, strictAspectRatio: checked })}
+              compact
+            />
+          </div>
 
           <div className="space-y-1.5 pt-2 border-t border-[var(--border-main)]">
             <div className="flex items-center justify-between text-xs">
@@ -242,12 +251,15 @@ export function DisplayTab({
                 );
               })}
             </div>
+            <p className="text-[11px] text-[var(--text-muted)] leading-snug">
+              在浏览器 VSync 内采用相位累加节拍限帧（0 / 不限 = 跟随显示器原生刷新率，低延迟首选）。
+            </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 pt-2 border-t border-[var(--border-main)]">
             <ToggleRow
               label="抗锯齿（FXAA / MSAA）"
-              description="平滑目标与轮廓边缘锯齿"
+              description="平滑目标与轮廓边缘锯齿；空闲或保存设置时将安全热重建 WebGL 画布生效"
               checked={display.antiAliasing}
               onChange={(checked) => onChange({ ...display, antiAliasing: checked })}
               compact
@@ -366,9 +378,26 @@ export function AudioTab({
             onChange={(v) => onChange({ ...audio, flash: v })}
           />
         </div>
+
+        <div className="pt-2 border-t border-[var(--border-main)]">
+          <ToggleRow
+            label="立体声空间定位 (StereoPanner)"
+            description="耳机听声辨别左右闪光弹、探头脚步与命中方位"
+            checked={audio.spatialAudio}
+            onChange={(checked) => onChange({ ...audio, spatialAudio: checked })}
+            compact
+          />
+        </div>
       </SettingsCard>
 
-      <SettingsCard title="命中音效风格">
+      <SettingsCard
+        title="命中音效风格"
+        right={
+          <span className="text-[10.5px] font-medium text-[var(--accent-teal)]">
+            支持无畏契约风格 1–5K 连杀升调和弦
+          </span>
+        }
+      >
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
           {HIT_SOUND_PRESETS.map((p) => {
             const active = audio.hitSoundPreset === p.id;
@@ -400,7 +429,9 @@ export function AudioTab({
         </div>
 
         <div className="pt-3 border-t border-[var(--border-main)] space-y-2">
-          <div className="text-[11px] font-medium text-[var(--text-secondary)]">即时试听（基于 Web Audio 实时合成）</div>
+          <div className="text-[11px] font-medium text-[var(--text-secondary)]">
+            即时试听（基于 Web Audio 实时合成 · 连续击杀附带 1–5K 递增升调提示音）
+          </div>
           <div className="flex flex-wrap gap-2">
             {(
               [

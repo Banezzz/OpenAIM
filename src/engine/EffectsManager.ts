@@ -1,40 +1,65 @@
 import * as THREE from 'three';
 import type { DecalConfig } from '../core/types';
 
-interface ActiveTracer {
+interface PooledTracer {
   mesh: THREE.Mesh;
   material: THREE.MeshBasicMaterial;
+  active: boolean;
+  seq: number;
   age: number;
   life: number;
   length: number;
 }
 
-interface ActiveParticle {
+interface PooledParticle {
   mesh: THREE.Mesh;
   material: THREE.MeshBasicMaterial;
   velocity: THREE.Vector3;
   spin: THREE.Vector3;
   baseScale: number;
+  gravity: number;
+  drag: number;
+  peakOpacity: number;
+  isSpark: boolean;
+  active: boolean;
+  seq: number;
   age: number;
   life: number;
 }
 
-interface ActiveDecal {
+interface PooledRing {
   mesh: THREE.Mesh;
   material: THREE.MeshBasicMaterial;
+  startScale: number;
+  endScale: number;
+  peakOpacity: number;
+  active: boolean;
+  seq: number;
+  age: number;
+  life: number;
+}
+
+interface PooledDecal {
+  mesh: THREE.Mesh;
+  material: THREE.MeshBasicMaterial;
+  active: boolean;
+  seq: number;
   age: number;
   life: number;
 }
 
 const MAX_TRACERS = 24;
 const MAX_PARTICLES = 96;
+const MAX_RINGS = 12;
 const MAX_DECALS = 64;
 
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
+const PLAYER_EYE_REF = new THREE.Vector3(0, 1.58, 0);
 
 /**
- * Lightweight auto-expiring visual effects: bullet tracers, kill burst particles, and 3D impact decals.
+ * Pooled auto-expiring visual effects: bullet tracers, kill burst particles,
+ * headshot pop rings, and 3D impact decals. Zero per-shot allocations or disposals.
  */
 export class EffectsManager {
   public readonly group = new THREE.Group();
@@ -42,36 +67,152 @@ export class EffectsManager {
   private readonly tracerGeo: THREE.CylinderGeometry;
   private readonly particleTetraGeo: THREE.TetrahedronGeometry;
   private readonly particleBoxGeo: THREE.BoxGeometry;
+  private readonly particleSparkGeo: THREE.BoxGeometry;
+  private readonly ringGeo: THREE.RingGeometry;
   private readonly decalGeo: THREE.PlaneGeometry;
   private readonly decalTexture: THREE.CanvasTexture | null;
 
-  private tracers: ActiveTracer[] = [];
-  private particles: ActiveParticle[] = [];
-  private decals: ActiveDecal[] = [];
+  private readonly tracerPool: PooledTracer[] = [];
+  private readonly particlePool: PooledParticle[] = [];
+  private readonly ringPool: PooledRing[] = [];
+  private readonly decalPool: PooledDecal[] = [];
+  private nextSeq = 1;
+  private disposed = false;
 
   private readonly tmpDir = new THREE.Vector3();
   private readonly tmpMid = new THREE.Vector3();
   private readonly tmpNormal = new THREE.Vector3();
   private readonly tmpQuat = new THREE.Quaternion();
+  private readonly tmpBaseColor = new THREE.Color();
+  private readonly tmpBrightColor = new THREE.Color();
+  private readonly tmpWhite = new THREE.Color('#FFFFFF');
+  private readonly tmpGoldWarm = new THREE.Color('#FFE066');
+  private readonly tmpGoldHot = new THREE.Color('#FFF3B0');
+  private readonly tmpCyanSpark = new THREE.Color('#67E8F9');
 
   constructor() {
     this.group.name = 'effects-group';
     this.tracerGeo = new THREE.CylinderGeometry(0.0085, 0.0045, 1, 6, 1, true);
     this.particleTetraGeo = new THREE.TetrahedronGeometry(0.055, 0);
     this.particleBoxGeo = new THREE.BoxGeometry(0.06, 0.06, 0.06);
+    this.particleSparkGeo = new THREE.BoxGeometry(0.02, 0.14, 0.02);
+    this.ringGeo = new THREE.RingGeometry(0.72, 1.0, 28);
     this.decalGeo = new THREE.PlaneGeometry(1, 1);
     this.decalTexture = createDecalTexture();
+
+    // Pre-allocate tracer pool
+    for (let i = 0; i < MAX_TRACERS; i++) {
+      const material = new THREE.MeshBasicMaterial({
+        color: '#FFE6A3',
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const mesh = new THREE.Mesh(this.tracerGeo, material);
+      mesh.visible = false;
+      mesh.renderOrder = 4;
+      this.group.add(mesh);
+      this.tracerPool.push({
+        mesh,
+        material,
+        active: false,
+        seq: 0,
+        age: 0,
+        life: 0.085,
+        length: 1,
+      });
+    }
+
+    // Pre-allocate particle pool
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      const material = new THREE.MeshBasicMaterial({
+        color: '#FFFFFF',
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(i % 2 === 0 ? this.particleTetraGeo : this.particleBoxGeo, material);
+      mesh.visible = false;
+      this.group.add(mesh);
+      this.particlePool.push({
+        mesh,
+        material,
+        velocity: new THREE.Vector3(),
+        spin: new THREE.Vector3(),
+        baseScale: 1,
+        gravity: 9.5,
+        drag: 3.6,
+        peakOpacity: 0.96,
+        isSpark: false,
+        active: false,
+        seq: 0,
+        age: 0,
+        life: 0.3,
+      });
+    }
+
+    // Pre-allocate headshot expanding ring pool
+    for (let i = 0; i < MAX_RINGS; i++) {
+      const material = new THREE.MeshBasicMaterial({
+        color: '#FFF2B2',
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      });
+      const mesh = new THREE.Mesh(this.ringGeo, material);
+      mesh.visible = false;
+      mesh.renderOrder = 5;
+      this.group.add(mesh);
+      this.ringPool.push({
+        mesh,
+        material,
+        startScale: 0.08,
+        endScale: 0.48,
+        peakOpacity: 0.92,
+        active: false,
+        seq: 0,
+        age: 0,
+        life: 0.18,
+      });
+    }
+
+    // Pre-allocate impact decal pool
+    for (let i = 0; i < MAX_DECALS; i++) {
+      const material = new THREE.MeshBasicMaterial({
+        color: '#FFFFFF',
+        map: this.decalTexture,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        side: THREE.DoubleSide,
+      });
+      const mesh = new THREE.Mesh(this.decalGeo, material);
+      mesh.visible = false;
+      mesh.renderOrder = 3;
+      this.group.add(mesh);
+      this.decalPool.push({
+        mesh,
+        material,
+        active: false,
+        seq: 0,
+        age: 0,
+        life: 1,
+      });
+    }
   }
 
   public spawnTracer(start: THREE.Vector3, end: THREE.Vector3, colorHex = '#FFE6A3'): void {
+    if (this.disposed || this.tracerPool.length === 0) return;
     this.tmpDir.subVectors(end, start);
     const dist = this.tmpDir.length();
     if (dist < 0.25) return;
 
-    if (this.tracers.length >= MAX_TRACERS) {
-      const oldest = this.tracers.shift();
-      if (oldest) this.removeTracer(oldest);
-    }
+    const slot = acquireSlot(this.tracerPool);
 
     // Offset slightly ahead of muzzle so tracer never clips near plane awkwardly
     const startTrim = Math.min(0.35, dist * 0.12);
@@ -79,90 +220,155 @@ export class EffectsManager {
     this.tmpDir.normalize();
     this.tmpMid.copy(start).addScaledVector(this.tmpDir, startTrim + effectiveLen * 0.5);
 
-    const material = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(colorHex),
-      transparent: true,
-      opacity: 0.88,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-
-    const mesh = new THREE.Mesh(this.tracerGeo, material);
-    mesh.position.copy(this.tmpMid);
+    slot.material.color.set(colorHex);
+    slot.material.opacity = 0.88;
+    slot.mesh.position.copy(this.tmpMid);
     this.tmpQuat.setFromUnitVectors(UP_AXIS, this.tmpDir);
-    mesh.quaternion.copy(this.tmpQuat);
-    mesh.scale.set(1, effectiveLen, 1);
-    mesh.renderOrder = 4;
-
-    this.group.add(mesh);
-    this.tracers.push({
-      mesh,
-      material,
-      age: 0,
-      life: 0.085,
-      length: effectiveLen,
-    });
+    slot.mesh.quaternion.copy(this.tmpQuat);
+    slot.mesh.scale.set(1, effectiveLen, 1);
+    slot.mesh.visible = true;
+    slot.active = true;
+    slot.seq = this.nextSeq++;
+    slot.age = 0;
+    slot.life = 0.085;
+    slot.length = effectiveLen;
   }
 
-  public spawnKillBurst(position: THREE.Vector3, colorHex: string, count = 12): void {
-    const baseColor = new THREE.Color(colorHex);
-    const brightColor = baseColor.clone().lerp(new THREE.Color('#FFFFFF'), 0.45);
+  public spawnKillBurst(
+    position: THREE.Vector3,
+    colorHex: string,
+    count = 12,
+    isHeadshot = false,
+  ): void {
+    if (this.disposed || this.particlePool.length === 0) return;
+    this.tmpBaseColor.set(colorHex);
+    this.tmpBrightColor.copy(this.tmpBaseColor).lerp(this.tmpWhite, 0.45);
 
     for (let i = 0; i < count; i++) {
-      if (this.particles.length >= MAX_PARTICLES) {
-        const oldest = this.particles.shift();
-        if (oldest) this.removeParticle(oldest);
-      }
+      const slot = acquireSlot(this.particlePool);
 
       const theta = Math.random() * Math.PI * 2;
       const phi = Math.acos(2 * Math.random() - 1);
-      const speed = 2.4 + Math.random() * 4.2;
-      const velocity = new THREE.Vector3(
+      const speed = (isHeadshot ? 3.0 : 2.4) + Math.random() * (isHeadshot ? 4.8 : 4.2);
+      slot.velocity.set(
         Math.sin(phi) * Math.cos(theta) * speed,
         Math.cos(phi) * speed * 0.85 + 1.1,
         Math.sin(phi) * Math.sin(theta) * speed,
       );
-
-      const spin = new THREE.Vector3(
+      slot.spin.set(
         (Math.random() - 0.5) * 14,
         (Math.random() - 0.5) * 14,
         (Math.random() - 0.5) * 14,
       );
 
-      const material = new THREE.MeshBasicMaterial({
-        color: i % 3 === 0 ? brightColor : baseColor,
-        transparent: true,
-        opacity: 0.96,
-        depthWrite: false,
-      });
+      if (isHeadshot && i % 4 === 0) {
+        slot.material.color.copy(this.tmpGoldWarm);
+      } else if (isHeadshot && i % 5 === 0) {
+        slot.material.color.copy(this.tmpCyanSpark);
+      } else {
+        slot.material.color.copy(i % 3 === 0 ? this.tmpBrightColor : this.tmpBaseColor);
+      }
+      slot.material.blending = THREE.NormalBlending;
+      slot.material.opacity = 0.96;
 
-      const geo = i % 2 === 0 ? this.particleTetraGeo : this.particleBoxGeo;
-      const mesh = new THREE.Mesh(geo, material);
-      mesh.position.copy(position);
+      slot.mesh.geometry = i % 2 === 0 ? this.particleTetraGeo : this.particleBoxGeo;
+      slot.mesh.position.copy(position);
       const baseScale = 0.7 + Math.random() * 0.85;
-      mesh.scale.setScalar(baseScale);
-      mesh.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+      slot.mesh.scale.setScalar(baseScale);
+      slot.mesh.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+      slot.mesh.renderOrder = 0;
+      slot.mesh.visible = true;
 
-      this.group.add(mesh);
-      this.particles.push({
-        mesh,
-        material,
-        velocity,
-        spin,
-        baseScale,
-        age: 0,
-        life: 0.28 + Math.random() * 0.09,
-      });
+      slot.baseScale = baseScale;
+      slot.gravity = 9.5;
+      slot.drag = 3.6;
+      slot.peakOpacity = 0.96;
+      slot.isSpark = false;
+      slot.active = true;
+      slot.seq = this.nextSeq++;
+      slot.age = 0;
+      slot.life = 0.28 + Math.random() * 0.09;
+    }
+
+    if (isHeadshot) {
+      // High-velocity warm gold & cyan micro-sparks
+      const sparkCount = Math.min(8, Math.max(5, Math.round(count * 0.55)));
+      for (let i = 0; i < sparkCount; i++) {
+        const slot = acquireSlot(this.particlePool);
+        const theta = Math.random() * Math.PI * 2;
+        const phi = Math.acos(2 * Math.random() - 1);
+        const speed = 5.4 + Math.random() * 4.6;
+        slot.velocity.set(
+          Math.sin(phi) * Math.cos(theta) * speed,
+          Math.cos(phi) * speed * 0.85 + 1.4,
+          Math.sin(phi) * Math.sin(theta) * speed,
+        );
+        slot.spin.set(0, 0, 0);
+
+        slot.material.color.copy(
+          i % 3 === 0 ? this.tmpCyanSpark : i % 2 === 0 ? this.tmpGoldHot : this.tmpGoldWarm,
+        );
+        slot.material.blending = THREE.AdditiveBlending;
+        slot.material.opacity = 1;
+
+        slot.mesh.geometry = this.particleSparkGeo;
+        slot.mesh.position.copy(position);
+        this.tmpDir.copy(slot.velocity).normalize();
+        if (this.tmpDir.y < -0.9999) {
+          slot.mesh.quaternion.set(1, 0, 0, 0);
+        } else {
+          this.tmpQuat.setFromUnitVectors(UP_AXIS, this.tmpDir);
+          slot.mesh.quaternion.copy(this.tmpQuat);
+        }
+        const baseScale = 0.85 + Math.random() * 0.7;
+        slot.mesh.scale.set(baseScale * 0.75, baseScale * 1.4, baseScale * 0.75);
+        slot.mesh.renderOrder = 5;
+        slot.mesh.visible = true;
+
+        slot.baseScale = baseScale;
+        slot.gravity = 5.5;
+        slot.drag = 5.2;
+        slot.peakOpacity = 1;
+        slot.isSpark = true;
+        slot.active = true;
+        slot.seq = this.nextSeq++;
+        slot.age = 0;
+        slot.life = 0.16 + Math.random() * 0.09;
+      }
+
+      // Brief expanding crisp pop ring oriented toward the shooting position
+      const ring = acquireSlot(this.ringPool);
+      ring.material.color.copy(this.tmpGoldHot);
+      ring.material.opacity = 0.94;
+      ring.mesh.position.copy(position);
+      this.tmpDir.subVectors(PLAYER_EYE_REF, position);
+      if (this.tmpDir.lengthSq() < 1e-4) {
+        ring.mesh.quaternion.identity();
+      } else {
+        this.tmpDir.normalize();
+        if (this.tmpDir.z < -0.9999) {
+          ring.mesh.quaternion.set(0, 1, 0, 0);
+        } else {
+          this.tmpQuat.setFromUnitVectors(Z_AXIS, this.tmpDir);
+          ring.mesh.quaternion.copy(this.tmpQuat);
+        }
+      }
+      ring.startScale = 0.08;
+      ring.endScale = 0.48;
+      ring.peakOpacity = 0.94;
+      ring.mesh.scale.setScalar(ring.startScale);
+      ring.mesh.visible = true;
+      ring.active = true;
+      ring.seq = this.nextSeq++;
+      ring.age = 0;
+      ring.life = 0.18;
     }
   }
 
   public spawnDecal(position: THREE.Vector3, normal: THREE.Vector3, config: DecalConfig): void {
-    if (!config.enabled || config.durationSec <= 0.02) return;
+    if (this.disposed || this.decalPool.length === 0 || !config.enabled || config.durationSec <= 0.02) return;
 
-    if (this.decals.length >= MAX_DECALS) {
-      const oldest = this.decals.shift();
-      if (oldest) this.removeDecal(oldest);
-    }
+    const slot = acquireSlot(this.decalPool);
 
     this.tmpNormal.copy(normal);
     if (this.tmpNormal.lengthSq() < 1e-5) {
@@ -171,51 +377,38 @@ export class EffectsManager {
       this.tmpNormal.normalize();
     }
 
-    const material = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(config.color),
-      map: this.decalTexture,
-      transparent: true,
-      opacity: 0.92,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      side: THREE.DoubleSide,
-    });
-
-    const mesh = new THREE.Mesh(this.decalGeo, material);
-    mesh.position.copy(position).addScaledVector(this.tmpNormal, 0.018);
+    slot.material.color.set(config.color);
+    slot.material.opacity = 0.92;
+    slot.mesh.position.copy(position).addScaledVector(this.tmpNormal, 0.018);
 
     // Handle antiparallel normal (0, 0, -1) cleanly
     if (this.tmpNormal.z < -0.9999) {
-      mesh.quaternion.set(0, 1, 0, 0);
+      slot.mesh.quaternion.set(0, 1, 0, 0);
     } else {
       this.tmpQuat.setFromUnitVectors(Z_AXIS, this.tmpNormal);
-      mesh.quaternion.copy(this.tmpQuat);
+      slot.mesh.quaternion.copy(this.tmpQuat);
     }
 
     const diameter = Math.max(0.06, 0.22 * config.size);
-    mesh.scale.set(diameter, diameter, 1);
-    mesh.renderOrder = 3;
-
-    this.group.add(mesh);
-    this.decals.push({
-      mesh,
-      material,
-      age: 0,
-      life: Math.max(0.1, config.durationSec),
-    });
+    slot.mesh.scale.set(diameter, diameter, 1);
+    slot.mesh.visible = true;
+    slot.active = true;
+    slot.seq = this.nextSeq++;
+    slot.age = 0;
+    slot.life = Math.max(0.1, config.durationSec);
   }
 
   public update(dt: number): void {
     if (dt <= 0) return;
 
     // Update tracers
-    for (let i = this.tracers.length - 1; i >= 0; i--) {
-      const tr = this.tracers[i];
+    for (let i = 0; i < this.tracerPool.length; i++) {
+      const tr = this.tracerPool[i];
+      if (!tr.active) continue;
       tr.age += dt;
       if (tr.age >= tr.life) {
-        this.removeTracer(tr);
-        this.tracers.splice(i, 1);
+        tr.active = false;
+        tr.mesh.visible = false;
         continue;
       }
       const t = 1 - tr.age / tr.life;
@@ -224,33 +417,58 @@ export class EffectsManager {
       tr.mesh.scale.set(width, tr.length, width);
     }
 
-    // Update kill burst particles
-    for (let i = this.particles.length - 1; i >= 0; i--) {
-      const p = this.particles[i];
+    // Update kill burst particles & headshot sparks
+    for (let i = 0; i < this.particlePool.length; i++) {
+      const p = this.particlePool[i];
+      if (!p.active) continue;
       p.age += dt;
       if (p.age >= p.life) {
-        this.removeParticle(p);
-        this.particles.splice(i, 1);
+        p.active = false;
+        p.mesh.visible = false;
         continue;
       }
       const t = 1 - p.age / p.life;
-      p.velocity.y -= 9.5 * dt;
-      p.velocity.multiplyScalar(Math.max(0, 1 - 3.6 * dt));
+      p.velocity.y -= p.gravity * dt;
+      p.velocity.multiplyScalar(Math.max(0, 1 - p.drag * dt));
       p.mesh.position.addScaledVector(p.velocity, dt);
-      p.mesh.rotation.x += p.spin.x * dt;
-      p.mesh.rotation.y += p.spin.y * dt;
-      p.mesh.rotation.z += p.spin.z * dt;
-      p.mesh.scale.setScalar(p.baseScale * (0.2 + 0.8 * t));
-      p.material.opacity = t * 0.96;
+      if (p.isSpark) {
+        const s = p.baseScale * (0.25 + 0.75 * t);
+        p.mesh.scale.set(s * 0.65, s * (0.6 + 1.15 * t), s * 0.65);
+        p.material.opacity = t * t * p.peakOpacity;
+      } else {
+        p.mesh.rotation.x += p.spin.x * dt;
+        p.mesh.rotation.y += p.spin.y * dt;
+        p.mesh.rotation.z += p.spin.z * dt;
+        p.mesh.scale.setScalar(p.baseScale * (0.2 + 0.8 * t));
+        p.material.opacity = t * p.peakOpacity;
+      }
+    }
+
+    // Update headshot pop rings
+    for (let i = 0; i < this.ringPool.length; i++) {
+      const r = this.ringPool[i];
+      if (!r.active) continue;
+      r.age += dt;
+      if (r.age >= r.life) {
+        r.active = false;
+        r.mesh.visible = false;
+        continue;
+      }
+      const u = r.age / r.life;
+      const easeOut = 1 - Math.pow(1 - u, 3);
+      const scale = r.startScale + (r.endScale - r.startScale) * easeOut;
+      r.mesh.scale.setScalar(scale);
+      r.material.opacity = Math.pow(1 - u, 1.8) * r.peakOpacity;
     }
 
     // Update decals
-    for (let i = this.decals.length - 1; i >= 0; i--) {
-      const d = this.decals[i];
+    for (let i = 0; i < this.decalPool.length; i++) {
+      const d = this.decalPool[i];
+      if (!d.active) continue;
       d.age += dt;
       if (d.age >= d.life) {
-        this.removeDecal(d);
-        this.decals.splice(i, 1);
+        d.active = false;
+        d.mesh.visible = false;
         continue;
       }
       const progress = d.age / d.life;
@@ -262,37 +480,67 @@ export class EffectsManager {
   }
 
   public clear(): void {
-    for (const tr of this.tracers) this.removeTracer(tr);
-    for (const p of this.particles) this.removeParticle(p);
-    for (const d of this.decals) this.removeDecal(d);
-    this.tracers = [];
-    this.particles = [];
-    this.decals = [];
+    for (const tr of this.tracerPool) {
+      tr.active = false;
+      tr.mesh.visible = false;
+    }
+    for (const p of this.particlePool) {
+      p.active = false;
+      p.mesh.visible = false;
+    }
+    for (const r of this.ringPool) {
+      r.active = false;
+      r.mesh.visible = false;
+    }
+    for (const d of this.decalPool) {
+      d.active = false;
+      d.mesh.visible = false;
+    }
   }
 
   public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     this.clear();
+    for (const tr of this.tracerPool) {
+      this.group.remove(tr.mesh);
+      tr.material.dispose();
+    }
+    for (const p of this.particlePool) {
+      this.group.remove(p.mesh);
+      p.material.dispose();
+    }
+    for (const r of this.ringPool) {
+      this.group.remove(r.mesh);
+      r.material.dispose();
+    }
+    for (const d of this.decalPool) {
+      this.group.remove(d.mesh);
+      d.material.dispose();
+    }
+    this.tracerPool.length = 0;
+    this.particlePool.length = 0;
+    this.ringPool.length = 0;
+    this.decalPool.length = 0;
+
     this.tracerGeo.dispose();
     this.particleTetraGeo.dispose();
     this.particleBoxGeo.dispose();
+    this.particleSparkGeo.dispose();
+    this.ringGeo.dispose();
     this.decalGeo.dispose();
     this.decalTexture?.dispose();
   }
+}
 
-  private removeTracer(tr: ActiveTracer): void {
-    this.group.remove(tr.mesh);
-    tr.material.dispose();
+function acquireSlot<T extends { active: boolean; seq: number }>(pool: T[]): T {
+  let oldest = pool[0];
+  for (let i = 0; i < pool.length; i++) {
+    const entry = pool[i];
+    if (!entry.active) return entry;
+    if (entry.seq < oldest.seq) oldest = entry;
   }
-
-  private removeParticle(p: ActiveParticle): void {
-    this.group.remove(p.mesh);
-    p.material.dispose();
-  }
-
-  private removeDecal(d: ActiveDecal): void {
-    this.group.remove(d.mesh);
-    d.material.dispose();
-  }
+  return oldest;
 }
 
 function createDecalTexture(): THREE.CanvasTexture | null {

@@ -395,7 +395,9 @@ function TrialTelemetryPeek({
         <div className="flex justify-between">
           <span className="text-[var(--text-muted)]">路径效率</span>
           <span className="text-[var(--text-secondary)]">
-            {Math.round(run.pathEfficiency * 100)}%
+            {run.pathSampleCount === 0 || (run.scoringMode === 'tracking' && !run.pathSampleCount)
+              ? '未测量'
+              : `${Math.round(run.pathEfficiency * 100)}%`}
           </span>
         </div>
       </div>
@@ -403,7 +405,12 @@ function TrialTelemetryPeek({
   );
 }
 
-export function TunerModal({
+export function TunerModal(props: TunerModalProps): React.ReactElement | null {
+  if (!props.open) return null;
+  return <TunerModalInner {...props} />;
+}
+
+function TunerModalInner({
   open,
   session,
   settings,
@@ -414,12 +421,12 @@ export function TunerModal({
   onSubmitChoice,
   onApplyRecommendation,
   onResetSession,
-}: TunerModalProps): React.ReactElement | null {
+}: TunerModalProps): React.ReactElement {
   const [setupMode, setSetupMode] = useState<TunerMode>('basic');
   const [totalRounds, setTotalRounds] = useState<number>(15);
   const [trialDurationSec, setTrialDurationSec] = useState<number>(18);
   const [baseSensText, setBaseSensText] = useState<string>(() =>
-    String(getActiveSens(settings.game)),
+    getActiveSens(settings.game).toFixed(3),
   );
   const [revealObjective, setRevealObjective] = useState<boolean>(false);
   const [showHistoryTable, setShowHistoryTable] = useState<boolean>(false);
@@ -431,7 +438,6 @@ export function TunerModal({
     setupMode === 'sniper' ? settings.game.sniperMultiplier : getActiveSens(settings.game);
 
   useEffect(() => {
-    if (!open) return;
     setApplied(false);
     setRevealObjective(false);
     if (!session) {
@@ -442,7 +448,7 @@ export function TunerModal({
         ).toFixed(3),
       );
     }
-  }, [open, session, settings.game, setupMode]);
+  }, [session, settings.game, setupMode]);
 
   useEffect(() => {
     // Always re-hide objective metrics at start of each new round
@@ -515,6 +521,18 @@ export function TunerModal({
                   >
                     {card.desc}
                   </p>
+                  {card.id === 'sniper' ? (
+                    <div
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold leading-snug ${
+                        active
+                          ? 'border-[#00B9AA]/55 bg-[#00B9AA]/18 text-[#5EEAD4]'
+                          : 'border-[var(--accent-teal)]/35 bg-[var(--accent-teal-soft)] text-[var(--accent-teal)]'
+                      }`}
+                    >
+                      <Lock className="w-2.5 h-2.5 shrink-0" />
+                      <span>全轮次强制锁定冥驹开镜 · 自动关闭自由练习模式</span>
+                    </div>
+                  ) : null}
                 </div>
                 <div
                   className={`pt-2 border-t text-[10px] space-y-1 ${
@@ -624,10 +642,21 @@ export function TunerModal({
         {/* Blind Test Integrity Notice */}
         <div className="flex items-start gap-3 p-3.5 rounded-xl bg-[var(--accent-teal-soft)] border border-[var(--accent-teal)]/35 text-xs">
           <ShieldCheck className="w-4.5 h-4.5 text-[var(--accent-teal)] shrink-0 mt-0.5" />
-          <div className="space-y-0.5">
-            <div className="font-bold text-[var(--text-primary)]">严格双盲机制（消除心理暗示）</div>
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-bold text-[var(--text-primary)]">
+                严格双盲机制（消除心理暗示）
+              </span>
+              {setupMode === 'sniper' ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-teal)]/45 bg-[var(--bg-card)]/85 px-2 py-0.5 text-[10px] font-bold text-[var(--accent-teal)]">
+                  <Lock className="w-2.5 h-2.5" />
+                  全轮次强制锁定冥驹开镜 · 自动关闭自由练习模式
+                </span>
+              ) : null}
+            </div>
             <p className="text-[var(--text-secondary)] leading-relaxed">
-              调试过程中，每轮 A / B 候选值的高低顺序会随机打乱，且具体数值将被完全隐藏，直到全部轮次结束生成收敛报告时才揭晓。请只依据真实拉枪手感做出选择。
+              调试过程中，每轮 A / B 候选值的高低顺序会随机打乱，且具体数值将被完全隐藏，直到全部轮次结束生成收敛报告时才揭晓。盲测期间会自动绕过全局「自由练习（无限时长）」模式，确保每次试打按设定时长自动结算。
+              {settings.training.freeplayMode ? '（检测到当前已开启自由练习，盲测时将自动临时关闭）' : ''}
             </p>
           </div>
         </div>
@@ -678,6 +707,16 @@ export function TunerModal({
               <span className="px-2 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-secondary)] text-[10px] font-mono-num font-semibold">
                 {s.trialDurationSec}s / 次
               </span>
+              {s.mode === 'sniper' ? (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[var(--accent-teal)]/45 bg-[var(--accent-teal-soft)] text-[var(--accent-teal)] text-[10px] font-bold">
+                  <Lock className="w-2.5 h-2.5" />
+                  全轮次强制锁定冥驹开镜 · 自动关闭自由练习模式
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[var(--border-main)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] text-[10px] font-medium">
+                  自动关闭自由练习模式 · 限时自动结算
+                </span>
+              )}
             </div>
             <p className="text-xs text-[var(--text-secondary)] mt-1">
               {activeScenario?.description ?? '完成 A 与 B 两轮试打后，选择拉枪更自然顺手的一组。'}
@@ -762,10 +801,18 @@ export function TunerModal({
     return (
       <div className="space-y-4">
         <div className="space-y-2">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-bold text-[var(--text-primary)] font-mono-num">
-              第 {s.currentRound} / {s.totalRounds} 轮 · 盲选比较
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-bold text-[var(--text-primary)] font-mono-num">
+                第 {s.currentRound} / {s.totalRounds} 轮 · 盲选比较
+              </span>
+              {s.mode === 'sniper' ? (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[var(--accent-teal)]/45 bg-[var(--accent-teal-soft)] text-[var(--accent-teal)] text-[10px] font-bold">
+                  <Lock className="w-2.5 h-2.5" />
+                  全轮次强制锁定冥驹开镜 · 自动关闭自由练习模式
+                </span>
+              ) : null}
+            </div>
             <span className="text-[11px] text-[var(--text-muted)]">
               项目：{activeScenario?.name ?? s.scenarioId}
             </span>

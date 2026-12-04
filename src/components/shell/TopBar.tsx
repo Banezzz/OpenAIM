@@ -1,5 +1,6 @@
 import React from 'react';
 import { ArrowLeftRight, BookOpen, History, Settings } from 'lucide-react';
+import { MAX_HISTORY_RUNS } from '../../core/storage';
 import type { DisplaySettings } from '../../core/types';
 
 export interface TopBarProps {
@@ -19,7 +20,7 @@ const THEME_OPTIONS: Array<{ id: DisplaySettings['uiTheme']; label: string }> = 
   { id: 'light', label: '经典' },
 ];
 
-export function TopBar({
+export const TopBar = React.memo(function TopBar({
   theme,
   historyCount,
   onCycleTheme,
@@ -173,10 +174,12 @@ export function TopBar({
               color: 'var(--accent-red)',
             }}
           >
-            {historyCount}/300
+            {historyCount}/{MAX_HISTORY_RUNS}
           </span>
         </button>
       </nav>
     </header>
   );
-}
+});
+
+TopBar.displayName = 'TopBar';

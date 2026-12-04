@@ -55,7 +55,7 @@ function formatShortDate(timestamp: number): string {
   return `${mm}/${dd}`;
 }
 
-export function RightSidebar({
+export const RightSidebar = React.memo(function RightSidebar({
   activeScenario,
   history,
   settings,
@@ -256,8 +256,20 @@ export function RightSidebar({
             >
               QUICK TWEAK
             </div>
-            <div className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
-              实时微调
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+                实时微调
+              </span>
+              <span
+                className="rounded px-1.5 py-0.5 text-[9.5px] font-semibold leading-none"
+                style={{
+                  backgroundColor: 'var(--accent-teal-soft)',
+                  color: 'var(--accent-teal)',
+                }}
+                title="调整目标大小、移动速度或时长时保留当前进行中或暂停的对局进度"
+              >
+                不中断对局
+              </span>
             </div>
           </div>
           <button
@@ -603,4 +615,6 @@ export function RightSidebar({
       </section>
     </aside>
   );
-}
+});
+
+RightSidebar.displayName = 'RightSidebar';

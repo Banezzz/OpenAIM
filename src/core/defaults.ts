@@ -355,6 +355,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
     showKillParticles: true,
     headshotOnlyOverride: false,
     freeplayMode: false,
+    metronomeEnabled: false,
+    metronomeBpm: 110,
+    trackingAudioFeedback: true,
+    showPbGhost: true,
+    tacticalRecoilMode: false,
   },
   scene: {
     floorColor: '#18222B',
@@ -400,6 +405,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     largeFont: false,
     aspectRatio: '16:9',
     stretched: false,
+    strictAspectRatio: false,
     renderScale: 1,
     antiAliasing: true,
     fpsCap: 0,
@@ -426,6 +432,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     uiCues: 0.6,
     flash: 0.7,
     hitSoundPreset: 'valorant',
+    spatialAudio: true,
   },
   flash: {
     enabled: false,

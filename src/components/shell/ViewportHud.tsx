@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ArrowRight,
   Home,
@@ -9,21 +9,31 @@ import {
   Settings,
   X,
 } from 'lucide-react';
-import { WEAPON_SPECS } from '../../core/defaults';
+import { GAME_PRESETS, WEAPON_SPECS } from '../../core/defaults';
+import type { HudStore } from '../../core/hudStore';
 import { formatDurationClock, formatKeyCode } from '../../core/keyLabels';
+import {
+  computeActualFov,
+  formatSens,
+  getActiveSens,
+  getYawForGame,
+} from '../../core/sensitivity';
 import type {
   ActivePlaylistRun,
   AppSettings,
   ComprehensiveSessionState,
-  LiveHudSnapshot,
   QuickTweak,
   ScenarioConfig,
   TunerSessionState,
 } from '../../core/types';
 import { CrosshairOverlay } from '../common/CrosshairOverlay';
 
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
 export interface ViewportHudProps {
-  hud: LiveHudSnapshot;
+  hudStore: HudStore;
   scenario: ScenarioConfig;
   settings: AppSettings;
   quickTweak: QuickTweak;
@@ -32,6 +42,7 @@ export interface ViewportHudProps {
   activePlaylist: ActivePlaylistRun | null;
   tunerSession: TunerSessionState | null;
   onStartSingle: () => void;
+  onContinueSession?: () => void;
   onStartComprehensive: () => void;
   onOpenTuner: () => void;
   onResume: () => void;
@@ -43,7 +54,7 @@ export interface ViewportHudProps {
 }
 
 export function ViewportHud({
-  hud,
+  hudStore,
   scenario,
   settings,
   quickTweak,
@@ -52,6 +63,7 @@ export function ViewportHud({
   activePlaylist,
   tunerSession,
   onStartSingle,
+  onContinueSession,
   onStartComprehensive,
   onOpenTuner,
   onResume,
@@ -61,35 +73,138 @@ export function ViewportHud({
   onToggleFullscreen,
   onCancelSession,
 }: ViewportHudProps): React.ReactElement {
+  const hud = useSyncExternalStore(
+    hudStore.subscribe,
+    hudStore.getSnapshot,
+    hudStore.getSnapshot,
+  );
+
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const [containerH, setContainerH] = useState<number>(1080);
+
+  // Track viewport container height only when resolution-based crosshair scaling is enabled
+  useEffect(() => {
+    if (!settings.crosshair.scaleWithResolution) return;
+    const el = rootRef.current;
+    if (!el) return;
+
+    const updateHeight = (nextH: number): void => {
+      if (Number.isFinite(nextH) && nextH > 0) {
+        setContainerH((prev) => (Math.abs(prev - nextH) >= 1 ? nextH : prev));
+      }
+    };
+
+    updateHeight(el.getBoundingClientRect().height);
+
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      updateHeight(entry.contentRect.height);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [settings.crosshair.scaleWithResolution]);
+
+  // Brief visual pulse on each metronome beat sequence increment
+  const [metronomeLit, setMetronomeLit] = useState<boolean>(false);
+  useEffect(() => {
+    if (
+      !settings.training.metronomeEnabled ||
+      hud.phase !== 'running' ||
+      hud.metronomeBeatSeq <= 0
+    ) {
+      setMetronomeLit(false);
+      return;
+    }
+    setMetronomeLit(true);
+    const timer = window.setTimeout(() => setMetronomeLit(false), 110);
+    return () => window.clearTimeout(timer);
+  }, [settings.training.metronomeEnabled, hud.phase, hud.metronomeBeatSeq]);
+
+  const crosshairScale = settings.crosshair.scaleWithResolution
+    ? clamp(containerH / 1080, 0.65, 1.8)
+    : 1;
+
   const effectiveWeaponId = scenario.forcedWeapon ?? settings.game.weapon;
   const weaponSpec = WEAPON_SPECS[effectiveWeaponId];
   const isSniper = Boolean(weaponSpec?.isSniper);
   const crosshairProfile =
     hud.isScoped && !isSniper ? settings.crosshair.ads : settings.crosshair.primary;
 
-  const targetDuration = Math.max(1, quickTweak.durationSec || scenario.defaultDurationSec);
-  const displayClock =
-    settings.training.freeplayMode && hud.phase === 'running'
-      ? `∞ ${formatDurationClock(hud.elapsedSec)}`
-      : formatDurationClock(hud.phase === 'idle' ? targetDuration : hud.timeRemainingSec);
-  const timeProgress =
-    hud.phase === 'idle' || settings.training.freeplayMode
-      ? 1
-      : Math.max(0, Math.min(1, hud.timeRemainingSec / targetDuration));
-
   const isTunerTrial =
     tunerSession !== null &&
     (tunerSession.stage === 'trial_a' || tunerSession.stage === 'trial_b');
+  const isEffectiveFreeplay = settings.training.freeplayMode && !isTunerTrial;
+
+  const targetDuration = Math.max(1, quickTweak.durationSec || scenario.defaultDurationSec);
+  const displayClock =
+    isEffectiveFreeplay && hud.phase === 'running'
+      ? `∞ ${formatDurationClock(hud.elapsedSec)}`
+      : formatDurationClock(hud.phase === 'idle' ? targetDuration : hud.timeRemainingSec);
+  const timeProgress =
+    hud.phase === 'idle' || isEffectiveFreeplay
+      ? 1
+      : clamp(hud.timeRemainingSec / targetDuration, 0, 1);
   const isComprehensiveActive = comprehensive.active && !comprehensive.completed;
+  const isComprehensivePending = isComprehensiveActive && comprehensive.pendingAdvance === true;
   const isPlaylistActive = activePlaylist !== null && !activePlaylist.completed;
+  const isPlaylistPending = isPlaylistActive && activePlaylist.pendingAdvance === true;
+
+  const comprehensiveNextNum = isComprehensiveActive
+    ? Math.min(comprehensive.scenarioIds.length, comprehensive.currentIndex + 2)
+    : 1;
+  const playlistNextNum = isPlaylistActive
+    ? Math.min(activePlaylist.expandedQueue.length, activePlaylist.currentIndex + 2)
+    : 1;
+  const handleContinueSession = onContinueSession ?? onStartSingle;
+
+  const nextSessionLabel = isComprehensivePending
+    ? `继续下一项 (${comprehensiveNextNum}/${comprehensive.scenarioIds.length})`
+    : isPlaylistPending
+      ? `继续下一项 (${playlistNextNum}/${activePlaylist.expandedQueue.length})`
+      : null;
 
   const sessionBannerText = isTunerTrial
     ? `盲测第 ${tunerSession.currentRound}/${tunerSession.totalRounds} 轮 · 灵敏度 ${tunerSession.stage === 'trial_b' ? 'B' : 'A'}（已隐藏数值）`
     : isComprehensiveActive
-      ? `综合测试 · ${comprehensive.currentIndex + 1}/${comprehensive.scenarioIds.length} ${scenario.name}`
+      ? isComprehensivePending
+        ? `综合测试 · 待继续 ${comprehensiveNextNum}/${comprehensive.scenarioIds.length}`
+        : `综合测试 · ${comprehensive.currentIndex + 1}/${comprehensive.scenarioIds.length} ${scenario.name}`
       : isPlaylistActive
-        ? `${activePlaylist.playlist.name} · ${activePlaylist.currentIndex + 1}/${activePlaylist.expandedQueue.length} ${activePlaylist.expandedQueue[activePlaylist.currentIndex]?.label ?? scenario.name}`
+        ? isPlaylistPending
+          ? `${activePlaylist.playlist.name} · 待继续 ${playlistNextNum}/${activePlaylist.expandedQueue.length}`
+          : `${activePlaylist.playlist.name} · ${activePlaylist.currentIndex + 1}/${activePlaylist.expandedQueue.length} ${activePlaylist.expandedQueue[activePlaylist.currentIndex]?.label ?? scenario.name}`
         : null;
+
+  const showPointerLockRecovery =
+    (hud.phase === 'running' || hud.phase === 'countdown') && !hud.pointerLocked;
+  const isPointerLockError = hud.pointerLockStatus === 'error';
+
+  const isRawInputFallback =
+    hud.phase === 'running' &&
+    settings.game.useRawInput &&
+    hud.pointerLockStatus === 'locked_browser';
+  const monitorHz = settings.peripherals.monitorHz;
+  const isBelowTargetHz =
+    hud.phase === 'running' &&
+    monitorHz >= 120 &&
+    hud.fps > 10 &&
+    hud.fps < monitorHz * 0.72;
+
+  const showPbGhostBadge =
+    hud.phase === 'running' &&
+    settings.training.showPbGhost &&
+    hud.pbTargetScore !== null &&
+    hud.pbPaceDelta !== null;
+  const pbDeltaRounded =
+    hud.pbPaceDelta !== null ? Math.round(hud.pbPaceDelta) : 0;
+  const pbDeltaNormalized = Object.is(pbDeltaRounded, -0) ? 0 : pbDeltaRounded;
+  const isPbAhead = pbDeltaNormalized >= 0;
+
+  const showMetronomePulse =
+    settings.training.metronomeEnabled && hud.phase === 'running';
+  const metronomeBpm = Math.round(settings.training.metronomeBpm);
 
   const isTweakModified =
     Math.abs(quickTweak.sizeMultiplier - 1) > 0.001 ||
@@ -98,16 +213,19 @@ export function ViewportHud({
   const restartKey = formatKeyCode(settings.controls.keybinds.restart);
   const moveKeys = `${formatKeyCode(settings.controls.keybinds.forward)}${formatKeyCode(settings.controls.keybinds.left)}${formatKeyCode(settings.controls.keybinds.backward)}${formatKeyCode(settings.controls.keybinds.right)}`;
 
-  const speedPct = Math.max(0, Math.min(100, (hud.playerSpeed / 6.2) * 100));
+  const speedPct = clamp((hud.playerSpeed / 6.2) * 100, 0, 100);
   const warningDir = hud.flashState.warningDir;
-  const blindAlpha = Math.max(0, Math.min(1, hud.flashState.blindAlpha));
+  const blindAlpha = clamp(hud.flashState.blindAlpha, 0, 1);
   const flashFeedback = hud.flashState.feedbackText;
   const flashFeedbackSuccess =
     flashFeedback !== null &&
     (flashFeedback.includes('✓') || flashFeedback.includes('成功') || flashFeedback.includes('背闪'));
 
   return (
-    <div className="pointer-events-none absolute inset-0 overflow-hidden select-none">
+    <div
+      ref={rootRef}
+      className="pointer-events-none absolute inset-0 overflow-hidden select-none"
+    >
       {/* Crosshair Overlay: full opacity in active/countdown, faint preview in idle */}
       {(hud.phase === 'running' || hud.phase === 'countdown') && (
         <CrosshairOverlay
@@ -119,6 +237,7 @@ export function ViewportHud({
           fireErrorNorm={hud.fireErrorNorm}
           hitMarkerKind={settings.training.showHitFeedback ? hud.hitMarker.kind : 'none'}
           hitMarkerSeq={settings.training.showHitFeedback ? hud.hitMarker.seq : 0}
+          previewScale={crosshairScale}
         />
       )}
       {hud.phase === 'idle' && (
@@ -126,6 +245,7 @@ export function ViewportHud({
           <CrosshairOverlay
             profile={settings.crosshair.primary}
             sniper={settings.crosshair.sniper}
+            previewScale={crosshairScale}
           />
         </div>
       )}
@@ -209,32 +329,56 @@ export function ViewportHud({
 
       {/* Top HUD bar */}
       <div className="absolute inset-x-4 top-4 z-30 flex items-start justify-between gap-3">
-        {/* Top-left: TIME REMAINING + FPS / RAW INPUT */}
-        <div className="flex flex-col gap-2">
-          <div
-            className="relative min-w-[144px] overflow-hidden rounded-lg border border-white/8 bg-[#0A0F15]/75 px-3.5 py-2.5 backdrop-blur-xs"
-            style={{ borderTop: '2px solid var(--accent-red)' }}
-          >
-            <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-              TIME REMAINING
+        {/* Top-left: TIME REMAINING + metronome pulse + FPS / RAW INPUT */}
+        <div className="flex flex-col items-start gap-2">
+          <div className="flex items-start gap-2">
+            <div
+              className="relative min-w-[144px] overflow-hidden rounded-lg border border-white/8 bg-[#0A0F15]/75 px-3.5 py-2.5 backdrop-blur-xs"
+              style={{ borderTop: '2px solid var(--accent-red)' }}
+            >
+              <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
+                TIME REMAINING
+              </div>
+              <div className="font-mono-num mt-0.5 text-[28px] font-bold leading-none tracking-tight text-white/92">
+                {displayClock}
+              </div>
+              {/* Teal bottom hairline with live progress */}
+              <div className="mt-2 h-[2px] w-full bg-white/10">
+                <div
+                  className="h-full transition-[width] duration-150 ease-linear"
+                  style={{
+                    width: `${timeProgress * 100}%`,
+                    backgroundColor: 'var(--accent-teal)',
+                  }}
+                />
+              </div>
             </div>
-            <div className="font-mono-num mt-0.5 text-[28px] font-bold leading-none tracking-tight text-white/92">
-              {displayClock}
-            </div>
-            {/* Teal bottom hairline with live progress */}
-            <div className="mt-2 h-[2px] w-full bg-white/10">
+
+            {showMetronomePulse && (
               <div
-                className="h-full transition-[width] duration-150 ease-linear"
-                style={{
-                  width: `${timeProgress * 100}%`,
-                  backgroundColor: 'var(--accent-teal)',
-                }}
-              />
-            </div>
+                className="flex items-center gap-1.5 rounded-lg border border-teal-400/25 bg-[#0A0F15]/70 px-2.5 py-1.5 backdrop-blur-xs"
+                title={`节拍器已开启 · ${metronomeBpm} BPM`}
+              >
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{
+                    backgroundColor: '#2DD4BF',
+                    opacity: metronomeLit ? 1 : 0.3,
+                    transform: metronomeLit ? 'scale(1.28)' : 'scale(0.92)',
+                    boxShadow: metronomeLit ? '0 0 8px rgba(45, 212, 191, 0.72)' : 'none',
+                    transition:
+                      'opacity 150ms ease-out, transform 150ms ease-out, box-shadow 150ms ease-out',
+                  }}
+                />
+                <span className="font-mono-num text-[10px] font-semibold tracking-wider text-teal-200/90">
+                  {metronomeBpm} BPM
+                </span>
+              </div>
+            )}
           </div>
 
           {settings.display.showPerfHud && (
-            <div className="flex items-center gap-2.5 rounded-lg border border-white/8 bg-[#0A0F15]/70 px-3 py-1.5 backdrop-blur-xs">
+            <div className="flex max-w-[360px] flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg border border-white/8 bg-[#0A0F15]/70 px-3 py-1.5 backdrop-blur-xs">
               <div className="font-mono-num flex items-baseline gap-1.5 text-[11px]">
                 <span className="text-[9.5px] font-semibold tracking-wider text-slate-400">
                   FPS
@@ -249,38 +393,97 @@ export function ViewportHud({
                 )}
               </div>
               <span className="h-3 w-[1px] bg-white/12" />
-              <div className="flex items-center gap-1.5 text-[9.5px] font-bold tracking-wider">
+              <div
+                className="flex items-center gap-1.5 text-[9.5px] font-bold tracking-wider"
+                title={
+                  isRawInputFallback
+                    ? '浏览器未授予 unadjustedMovement 原始鼠标输入，当前回退至系统指针通道'
+                    : undefined
+                }
+              >
                 <span
                   className="h-1.5 w-1.5 rounded-full"
                   style={{
-                    backgroundColor: hud.rawInputActive ? '#2DD4BF' : '#F59E0B',
+                    backgroundColor:
+                      hud.rawInputActive && !isRawInputFallback ? '#2DD4BF' : '#F59E0B',
                   }}
                 />
-                <span style={{ color: hud.rawInputActive ? '#99F6E4' : '#FDE68A' }}>
-                  {hud.rawInputActive ? 'RAW INPUT' : 'BROWSER'}
+                <span
+                  style={{
+                    color: hud.rawInputActive && !isRawInputFallback ? '#99F6E4' : '#FDE68A',
+                  }}
+                >
+                  {isRawInputFallback
+                    ? 'BROWSER (原始输入未生效)'
+                    : hud.rawInputActive
+                      ? 'RAW INPUT'
+                      : 'BROWSER'}
                 </span>
               </div>
+              {isBelowTargetHz && (
+                <span
+                  className="rounded border border-amber-400/40 bg-amber-500/18 px-1.5 py-0.5 text-[9.5px] font-semibold leading-none text-amber-200"
+                  title={`当前帧率低于目标刷新率 ${monitorHz}Hz 的 72%，可在设置中调低渲染倍率`}
+                >
+                  低于 {monitorHz}Hz · 可降渲染倍率
+                </span>
+              )}
             </div>
           )}
         </div>
 
-        {/* Top-center: Active session banner */}
-        {sessionBannerText && (
-          <div className="pointer-events-auto flex max-w-[420px] items-center gap-2 rounded-full border border-white/15 bg-[#0B1118]/85 px-3.5 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur-md">
-            <span
-              className="h-2 w-2 shrink-0 animate-pulse rounded-full"
-              style={{ backgroundColor: isTunerTrial ? '#2DD4BF' : 'var(--accent-red)' }}
-            />
-            <span className="truncate">{sessionBannerText}</span>
-            <button
-              type="button"
-              onClick={onCancelSession}
-              aria-label="退出当前流程"
-              title="退出当前流程"
-              className="ml-0.5 flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full bg-white/10 text-slate-200 transition-colors hover:bg-white/20 hover:text-white"
-            >
-              <X className="h-3 w-3" />
-            </button>
+        {/* Top-center: Active session banner & Pointer Lock recovery pill */}
+        {(sessionBannerText || showPointerLockRecovery) && (
+          <div className="pointer-events-none flex min-w-0 flex-col items-center gap-1.5">
+            {sessionBannerText && (
+              <div className="pointer-events-auto flex max-w-[420px] items-center gap-2 rounded-full border border-white/15 bg-[#0B1118]/85 px-3.5 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur-md">
+                <span
+                  className="h-2 w-2 shrink-0 animate-pulse rounded-full"
+                  style={{ backgroundColor: isTunerTrial ? '#2DD4BF' : 'var(--accent-red)' }}
+                />
+                <span className="truncate">{sessionBannerText}</span>
+                <button
+                  type="button"
+                  onClick={onCancelSession}
+                  aria-label="退出当前流程"
+                  title="退出当前流程"
+                  className="ml-0.5 flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full bg-white/10 text-slate-200 transition-colors hover:bg-white/20 hover:text-white"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            )}
+
+            {showPointerLockRecovery && (
+              <div
+                className="pointer-events-none flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold tracking-wide shadow-md backdrop-blur-sm"
+                style={
+                  isPointerLockError
+                    ? {
+                        backgroundColor: 'rgba(245, 158, 11, 0.2)',
+                        borderColor: 'rgba(251, 191, 36, 0.55)',
+                        color: '#FEF3C7',
+                      }
+                    : {
+                        backgroundColor: 'rgba(10, 15, 21, 0.8)',
+                        borderColor: 'rgba(45, 212, 191, 0.45)',
+                        color: '#CCFBF1',
+                      }
+                }
+              >
+                <span
+                  className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full"
+                  style={{
+                    backgroundColor: isPointerLockError ? '#FBBF24' : '#2DD4BF',
+                  }}
+                />
+                <span className="whitespace-nowrap">
+                  {isPointerLockError
+                    ? '鼠标锁定被浏览器拦截 · 点击靶场画面重试'
+                    : '点击靶场画面锁定鼠标开始瞄准'}
+                </span>
+              </div>
+            )}
           </div>
         )}
 
@@ -333,6 +536,30 @@ export function ViewportHud({
                 </>
               )}
             </div>
+            {showPbGhostBadge && hud.pbTargetScore !== null && (
+              <div className="mt-1.5 flex justify-end">
+                <span
+                  className="font-mono-num inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold leading-none"
+                  style={
+                    isPbAhead
+                      ? {
+                          backgroundColor: 'rgba(45, 212, 191, 0.16)',
+                          borderColor: 'rgba(45, 212, 191, 0.45)',
+                          color: '#5EEAD4',
+                        }
+                      : {
+                          backgroundColor: 'rgba(245, 158, 11, 0.16)',
+                          borderColor: 'rgba(251, 191, 36, 0.45)',
+                          color: '#FCD34D',
+                        }
+                  }
+                  title={`对比历史最佳 ${Math.round(hud.pbTargetScore)} 分的实时进度差`}
+                >
+                  PB {isPbAhead ? '+' : ''}
+                  {pbDeltaNormalized}
+                </span>
+              </div>
+            )}
           </div>
 
           <button
@@ -474,26 +701,36 @@ export function ViewportHud({
                   className="text-[11px] font-bold tracking-[0.16em]"
                   style={{ color: 'var(--accent-red)' }}
                 >
-                  综合测试 · 第 {comprehensive.currentIndex + 1}/{comprehensive.scenarioIds.length} 项
+                  {isComprehensivePending
+                    ? `综合测试 · 已完成 ${comprehensive.currentIndex + 1}/${comprehensive.scenarioIds.length} 项`
+                    : `综合测试 · 第 ${comprehensive.currentIndex + 1}/${comprehensive.scenarioIds.length} 项`}
                 </span>
                 <h1 className="mt-2 text-3xl font-extrabold tracking-tight text-white sm:text-[34px]">
-                  {comprehensive.currentIndex === 0
-                    ? '开始鼠标掌控测试'
-                    : scenario.name}
+                  {isComprehensivePending
+                    ? `准备进入第 ${comprehensiveNextNum} 项`
+                    : comprehensive.currentIndex === 0
+                      ? '开始鼠标掌控测试'
+                      : scenario.name}
                 </h1>
                 <p className="mt-2.5 max-w-md text-xs leading-relaxed text-slate-300 sm:text-[13px]">
-                  {comprehensive.currentIndex === 0
-                    ? '依次完成四目标、人物跟枪、三目标、单球连击和反应单球。系统将综合分析点击精度、持续追踪、连续定位与视觉反应，完成后给出灵敏度建议。'
-                    : scenario.description}
+                  {isComprehensivePending
+                    ? `上一项「${scenario.name}」已完成，点击下方按钮加载并开始下一项测试。`
+                    : comprehensive.currentIndex === 0
+                      ? '依次完成四目标、人物跟枪、三目标、单球连击和反应单球。系统将综合分析点击精度、持续追踪、连续定位与视觉反应，完成后给出灵敏度建议。'
+                      : scenario.description}
                 </p>
                 <div className="pointer-events-auto mt-6 flex flex-wrap items-center justify-center gap-3">
                   <button
                     type="button"
-                    onClick={onStartSingle}
+                    onClick={isComprehensivePending ? handleContinueSession : onStartSingle}
                     className="ms-btn-primary-darkring flex h-11 items-center gap-2 px-8 text-sm"
                   >
                     <Play className="h-4 w-4 fill-current" />
-                    <span>开始第 {comprehensive.currentIndex + 1} 项</span>
+                    <span>
+                      {isComprehensivePending
+                        ? `继续下一项 (${comprehensiveNextNum}/${comprehensive.scenarioIds.length})`
+                        : `开始第 ${comprehensive.currentIndex + 1} 项`}
+                    </span>
                   </button>
                 </div>
                 <button
@@ -510,23 +747,34 @@ export function ViewportHud({
                   className="text-[11px] font-bold tracking-[0.16em]"
                   style={{ color: 'var(--accent-red)' }}
                 >
-                  训练清单 · {activePlaylist.playlist.name} ({activePlaylist.currentIndex + 1}/
-                  {activePlaylist.expandedQueue.length})
+                  {isPlaylistPending
+                    ? `训练清单 · ${activePlaylist.playlist.name} (${playlistNextNum}/${activePlaylist.expandedQueue.length})`
+                    : `训练清单 · ${activePlaylist.playlist.name} (${activePlaylist.currentIndex + 1}/${activePlaylist.expandedQueue.length})`}
                 </span>
                 <h1 className="mt-2 text-3xl font-extrabold tracking-tight text-white sm:text-[34px]">
-                  {activePlaylist.expandedQueue[activePlaylist.currentIndex]?.label ?? scenario.name}
+                  {isPlaylistPending
+                    ? activePlaylist.expandedQueue[activePlaylist.currentIndex + 1]?.label ??
+                      `准备进入第 ${playlistNextNum} 项`
+                    : activePlaylist.expandedQueue[activePlaylist.currentIndex]?.label ??
+                      scenario.name}
                 </h1>
                 <p className="mt-2.5 max-w-md text-xs leading-relaxed text-slate-300 sm:text-[13px]">
-                  {scenario.description}
+                  {isPlaylistPending
+                    ? `上一项「${activePlaylist.expandedQueue[activePlaylist.currentIndex]?.label ?? scenario.name}」已完成，点击下方按钮继续下一项训练。`
+                    : scenario.description}
                 </p>
                 <div className="pointer-events-auto mt-6 flex flex-wrap items-center justify-center gap-3">
                   <button
                     type="button"
-                    onClick={onStartSingle}
+                    onClick={isPlaylistPending ? handleContinueSession : onStartSingle}
                     className="ms-btn-primary-darkring flex h-11 items-center gap-2 px-8 text-sm"
                   >
                     <Play className="h-4 w-4 fill-current" />
-                    <span>开始第 {activePlaylist.currentIndex + 1} 项</span>
+                    <span>
+                      {isPlaylistPending
+                        ? `继续下一项 (${playlistNextNum}/${activePlaylist.expandedQueue.length})`
+                        : `开始第 ${activePlaylist.currentIndex + 1} 项`}
+                    </span>
                   </button>
                 </div>
                 <button
@@ -698,6 +946,64 @@ export function ViewportHud({
         </div>
       )}
 
+      {/* Finished fallback overlay (prevents dead-end when result modal is dismissed) */}
+      {hud.phase === 'finished' && (
+        <div className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-[#090D12]/55 p-4 backdrop-blur-[4px]">
+          <div
+            className="w-full max-w-xs overflow-hidden rounded-2xl border border-white/14 bg-[#121922]/90 shadow-2xl"
+            style={{ borderTop: '3px solid var(--accent-teal)' }}
+          >
+            <div className="border-b border-white/10 px-6 py-4 text-center">
+              <div
+                className="text-[10px] font-bold uppercase tracking-[0.18em]"
+                style={{ color: '#2DD4BF' }}
+              >
+                COMPLETED
+              </div>
+              <h2 className="mt-1 text-lg font-bold text-white">本局已完成</h2>
+              <p className="font-mono-num mt-0.5 text-xs text-slate-300">
+                {scenario.name} · {Math.round(hud.score)} 分 ·{' '}
+                {scenario.scoringMode === 'tracking'
+                  ? `贴靶 ${hud.trackingPct.toFixed(1)}%`
+                  : `命中 ${hud.accuracyPct.toFixed(0)}%`}
+              </p>
+            </div>
+            <div className="flex flex-col gap-2.5 p-5">
+              {nextSessionLabel && (
+                <button
+                  type="button"
+                  onClick={handleContinueSession}
+                  className="ms-btn-primary-darkring flex h-10 w-full items-center justify-center gap-2 text-sm"
+                >
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                  <span>{nextSessionLabel}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onRestart}
+                className={
+                  nextSessionLabel
+                    ? 'flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-white/14 bg-white/6 text-xs font-semibold text-slate-100 transition-colors hover:bg-white/12'
+                    : 'ms-btn-primary-darkring flex h-10 w-full items-center justify-center gap-2 text-sm'
+                }
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>再来一局 ({restartKey})</span>
+              </button>
+              <button
+                type="button"
+                onClick={onStopToIdle}
+                className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/4 text-xs font-medium text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
+              >
+                <Home className="h-3.5 w-3.5" />
+                <span>返回准备界面</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Bottom-left tactical watermark */}
       <div className="pointer-events-none absolute bottom-3.5 left-4 z-20 flex flex-col leading-tight">
         <span className="font-mono-num text-[11px] font-semibold tracking-[0.18em] text-white/40">
@@ -717,6 +1023,164 @@ export function ViewportHud({
           </span>
         </div>
       )}
+    </div>
+  );
+}
+
+export interface ViewportFooterMetaProps {
+  hudStore: HudStore;
+  scenario: ScenarioConfig;
+  settings: AppSettings;
+  durationSec: number;
+  isFullscreen: boolean;
+  onToggleFullscreen: () => void;
+}
+
+export function ViewportFooterMeta({
+  hudStore,
+  scenario,
+  settings,
+  durationSec,
+  isFullscreen,
+  onToggleFullscreen,
+}: ViewportFooterMetaProps): React.ReactElement {
+  const hud = useSyncExternalStore(
+    hudStore.subscribe,
+    hudStore.getSnapshot,
+    hudStore.getSnapshot,
+  );
+
+  const preset = GAME_PRESETS[settings.game.activeGame];
+  const activeSens = getActiveSens(settings.game);
+  const yaw = getYawForGame(settings.game.activeGame, settings.game.customYaw);
+  const nominalFov = computeActualFov(
+    settings.game.activeGame,
+    settings.display.aspectRatio,
+    settings.game.customHfov,
+  );
+  const zoomedNominalFov =
+    hud.zoomLevel > 1.01
+      ? computeActualFov(
+          settings.game.activeGame,
+          settings.display.aspectRatio,
+          settings.game.customHfov,
+          hud.zoomLevel,
+        )
+      : nominalFov;
+
+  const renderedHfov =
+    Number.isFinite(hud.actualHfovDeg) && hud.actualHfovDeg > 0
+      ? hud.actualHfovDeg
+      : nominalFov.hfov;
+  const renderedVfov =
+    Number.isFinite(hud.actualVfovDeg) && hud.actualVfovDeg > 0
+      ? hud.actualVfovDeg
+      : nominalFov.vfov;
+
+  const hfovDiff = Math.min(
+    Math.abs(renderedHfov - nominalFov.hfov),
+    Math.abs(renderedHfov - zoomedNominalFov.hfov),
+  );
+  const isMeasuredHfovDifferent = hfovDiff > 1.5;
+
+  const safeDuration = Math.max(1, durationSec || scenario.defaultDurationSec);
+  const isActiveProgress = hud.phase === 'running' || hud.phase === 'paused';
+  const progressPct =
+    hud.phase === 'finished'
+      ? 100
+      : isActiveProgress
+        ? settings.training.freeplayMode
+          ? 100
+          : clamp((hud.elapsedSec / safeDuration) * 100, 0, 100)
+        : 18;
+
+  const metronomeBpm = Math.round(settings.training.metronomeBpm);
+
+  return (
+    <div
+      className="mt-2 flex items-center justify-between gap-2.5 px-1 text-[10.5px] xl:text-[11px]"
+      style={{ color: 'var(--text-muted)' }}
+    >
+      <div className="flex min-w-0 items-center gap-1.5 overflow-hidden sm:gap-2">
+        <div
+          className="hidden h-1 w-14 shrink-0 overflow-hidden rounded-full sm:block xl:w-24"
+          style={{ backgroundColor: 'var(--border-main)' }}
+        >
+          <div
+            className="h-full rounded-full transition-[width] duration-150 ease-linear"
+            style={{
+              width: `${progressPct}%`,
+              backgroundColor:
+                isActiveProgress || hud.phase === 'finished'
+                  ? 'var(--accent-teal)'
+                  : 'var(--border-strong)',
+              opacity: isActiveProgress && settings.training.freeplayMode ? 0.6 : 1,
+            }}
+          />
+        </div>
+        <span className="truncate font-medium" style={{ color: 'var(--text-secondary)' }}>
+          {scenario.name}
+        </span>
+        {settings.flash.enabled && (
+          <span
+            className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold leading-none"
+            style={{
+              backgroundColor: 'var(--accent-teal-soft)',
+              color: 'var(--accent-teal)',
+            }}
+          >
+            背闪开启
+          </span>
+        )}
+        {settings.training.metronomeEnabled && (
+          <span
+            className="font-mono-num shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold leading-none"
+            style={{
+              backgroundColor: 'var(--accent-teal-soft)',
+              color: 'var(--accent-teal)',
+            }}
+          >
+            节拍器 {metronomeBpm}
+          </span>
+        )}
+      </div>
+
+      <div className="font-mono-num flex min-w-0 shrink items-center gap-2 tracking-wide sm:gap-2.5">
+        <span
+          className="truncate"
+          title={
+            isMeasuredHfovDifferent
+              ? `窗口实测 HFOV ${renderedHfov.toFixed(2)}°（标称 ${nominalFov.hfov.toFixed(2)}°）· VFOV ${renderedVfov.toFixed(2)}°`
+              : `${preset.shortName} · SENS ${formatSens(activeSens, settings.game.activeGame)} · ${yaw}° YAW · ${renderedHfov.toFixed(2)}° HFOV · ${renderedVfov.toFixed(2)}° VFOV`
+          }
+        >
+          {preset.shortName} · SENS {formatSens(activeSens, settings.game.activeGame)} · {yaw}° YAW ·{' '}
+          {renderedHfov.toFixed(2)}° HFOV
+          {isMeasuredHfovDifferent && (
+            <span
+              className="ml-0.5 font-sans text-[10px] font-semibold"
+              style={{ color: 'var(--accent-amber)' }}
+            >
+              (窗口实测)
+            </span>
+          )}{' '}
+          · {renderedVfov.toFixed(2)}° VFOV
+        </span>
+        <button
+          type="button"
+          onClick={onToggleFullscreen}
+          className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 font-sans text-[10px] font-medium whitespace-nowrap transition-colors hover:opacity-80"
+          style={{
+            borderColor: 'var(--border-main)',
+            backgroundColor: 'var(--bg-card)',
+            color: 'var(--text-secondary)',
+          }}
+          title="全屏切换 (F11)"
+        >
+          {isFullscreen ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
+          {isFullscreen ? '退出全屏' : '全屏 F11'}
+        </button>
+      </div>
     </div>
   );
 }

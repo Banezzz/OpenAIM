@@ -12,7 +12,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { createBlankCustomScenario } from '../../core/scenarios';
+import { sanitizeSharedScenario } from '../../core/share';
 import type { ScenarioConfig, ScenarioTag, SceneSettings } from '../../core/types';
 import { ModalShell } from '../common/ModalShell';
 import { ScenarioIcon } from '../common/ScenarioIcon';
@@ -52,40 +52,12 @@ const CATEGORY_PILLS: CategoryFilter[] = [
 
 const PAGE_SIZE = 12;
 
-function sanitizeImportedScenario(raw: unknown): ScenarioConfig | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const obj = raw as Partial<ScenarioConfig>;
-  if (typeof obj.name !== 'string' || !obj.name.trim()) return null;
-  const base = createBlankCustomScenario();
-  const mergedTags = Array.isArray(obj.tags)
-    ? (obj.tags.filter((t): t is ScenarioTag => typeof t === 'string') as ScenarioTag[])
-    : base.tags;
-  const tagsWithCustom: ScenarioTag[] = mergedTags.includes('自定义')
-    ? mergedTags
-    : [...mergedTags, '自定义'];
-
-  return {
-    ...base,
-    ...obj,
-    id: base.id,
-    name: obj.name.trim().slice(0, 48),
-    subtitle: typeof obj.subtitle === 'string' ? obj.subtitle.trim().slice(0, 64) : base.subtitle,
-    description:
-      typeof obj.description === 'string' ? obj.description.trim().slice(0, 240) : base.description,
-    builtIn: false,
-    isNew: false,
-    tags: tagsWithCustom,
-    targetCount: Math.max(1, Math.min(24, Math.round(Number(obj.targetCount) || base.targetCount))),
-    targetRadius: Math.max(0.08, Math.min(2.5, Number(obj.targetRadius) || base.targetRadius)),
-    targetHp: Math.max(1, Math.min(99999, Math.round(Number(obj.targetHp) || base.targetHp))),
-    defaultDurationSec: Math.max(
-      10,
-      Math.min(300, Math.round(Number(obj.defaultDurationSec) || base.defaultDurationSec)),
-    ),
-  };
+export function LibraryModal(props: LibraryModalProps): React.ReactElement | null {
+  if (!props.open) return null;
+  return <LibraryModalInner {...props} />;
 }
 
-export function LibraryModal({
+function LibraryModalInner({
   open,
   scenarios,
   activeScenarioId,
@@ -99,7 +71,7 @@ export function LibraryModal({
   onEditScenario,
   onDeleteCustom,
   onImportScenarioJson,
-}: LibraryModalProps): React.ReactElement | null {
+}: LibraryModalProps): React.ReactElement {
   const [category, setCategory] = useState<CategoryFilter>('全部');
   const [showStrafe, setShowStrafe] = useState<boolean>(true);
   const [onlyFavorites, setOnlyFavorites] = useState<boolean>(false);
@@ -110,16 +82,17 @@ export function LibraryModal({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [importNotice, setImportNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const gridScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!open) return;
     setSelectedId(activeScenarioId);
-    setHoveredId(null);
-    setConfirmDeleteId(null);
-    setImportNotice(null);
-  }, [open, activeScenarioId]);
+  }, [activeScenarioId]);
 
   const favoriteSet = useMemo(() => new Set(favorites), [favorites]);
+  const favoriteCount = useMemo(
+    () => scenarios.reduce((acc, s) => acc + (favoriteSet.has(s.id) ? 1 : 0), 0),
+    [scenarios, favoriteSet],
+  );
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -136,7 +109,7 @@ export function LibraryModal({
         return false;
       }
       if (q) {
-        const hay = `${s.name} ${s.subtitle} ${s.description} ${s.tags.join(' ')}`.toLowerCase();
+        const hay = `${s.name} ${s.subtitle} ${s.description} ${s.tags.join(' ')} ${s.id}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -147,17 +120,18 @@ export function LibraryModal({
   const safePage = Math.min(page, totalPages);
 
   useEffect(() => {
-    setPage(1);
-  }, [category, showStrafe, onlyFavorites, query]);
-
-  useEffect(() => {
     if (page > totalPages) setPage(totalPages);
   }, [page, totalPages]);
 
-  const pageItems = useMemo(() => {
-    const start = (safePage - 1) * PAGE_SIZE;
-    return filtered.slice(start, start + PAGE_SIZE);
-  }, [filtered, safePage]);
+  useEffect(() => {
+    gridScrollRef.current?.scrollTo({ top: 0 });
+  }, [safePage, category, onlyFavorites, showStrafe, query]);
+
+  const pageStart = (safePage - 1) * PAGE_SIZE;
+  const pageItems = useMemo(
+    () => filtered.slice(pageStart, pageStart + PAGE_SIZE),
+    [filtered, pageStart],
+  );
 
   const selectedScenario = useMemo(
     () => scenarios.find((s) => s.id === selectedId) ?? filtered[0] ?? scenarios[0] ?? null,
@@ -178,7 +152,7 @@ export function LibraryModal({
     reader.onload = () => {
       try {
         const parsed: unknown = JSON.parse(String(reader.result ?? ''));
-        const sanitized = sanitizeImportedScenario(parsed);
+        const sanitized = sanitizeSharedScenario(parsed);
         if (!sanitized) {
           setImportNotice({ ok: false, text: 'JSON 缺少有效的项目名称或格式不正确。' });
           return;
@@ -186,6 +160,7 @@ export function LibraryModal({
         onImportScenarioJson(sanitized);
         setSelectedId(sanitized.id);
         setCategory('自定义');
+        setPage(1);
         setImportNotice({ ok: true, text: `已导入自定义项目「${sanitized.name}」` });
       } catch {
         setImportNotice({ ok: false, text: '无法解析该 JSON 文件，请检查语法格式。' });
@@ -300,6 +275,7 @@ export function LibraryModal({
           : '浏览全部内置与自定义 3D 瞄准训练项目'
       }
       maxWidthClass="max-w-6xl"
+      bodyClassName="flex min-h-0 flex-1 flex-col overflow-hidden! p-0"
       footer={footer}
       headerRight={
         <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/10 text-white/85 text-[11px] font-mono-num">
@@ -309,9 +285,9 @@ export function LibraryModal({
         </div>
       }
     >
-      <div className="space-y-4">
-        {/* Filter Toolbar */}
-        <div className="flex flex-col gap-3">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden max-h-[min(680px,calc(92vh-148px))]">
+        {/* Sticky Filter Toolbar */}
+        <div className="shrink-0 flex flex-col gap-2.5 border-b border-[var(--border-main)] bg-[var(--bg-panel)] px-5 py-3">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             {/* Category Pills */}
             <div className="flex flex-wrap items-center gap-1.5">
@@ -321,7 +297,10 @@ export function LibraryModal({
                   <button
                     key={cat}
                     type="button"
-                    onClick={() => setCategory(cat)}
+                    onClick={() => {
+                      setCategory(cat);
+                      setPage(1);
+                    }}
                     className={`px-3 py-1 rounded-full text-xs font-semibold border transition cursor-pointer ${
                       active
                         ? 'bg-[var(--bg-dark)] text-white border-[var(--bg-dark)] shadow-xs'
@@ -340,7 +319,10 @@ export function LibraryModal({
               <input
                 type="text"
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setPage(1);
+                }}
                 placeholder="搜索项目名称 / 标签..."
                 className="w-full pl-8 pr-7 py-1.5 text-xs rounded-lg bg-[var(--bg-card)] border border-[var(--border-strong)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-red)]"
               />
@@ -348,7 +330,10 @@ export function LibraryModal({
                 <button
                   type="button"
                   aria-label="清空搜索"
-                  onClick={() => setQuery('')}
+                  onClick={() => {
+                    setQuery('');
+                    setPage(1);
+                  }}
                   className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -363,7 +348,10 @@ export function LibraryModal({
                 <input
                   type="checkbox"
                   checked={showStrafe}
-                  onChange={(e) => setShowStrafe(e.target.checked)}
+                  onChange={(e) => {
+                    setShowStrafe(e.target.checked);
+                    setPage(1);
+                  }}
                   className="w-3.5 h-3.5 accent-[var(--accent-red)] cursor-pointer"
                 />
                 <span>显示急停项目</span>
@@ -373,15 +361,24 @@ export function LibraryModal({
                 <input
                   type="checkbox"
                   checked={onlyFavorites}
-                  onChange={(e) => setOnlyFavorites(e.target.checked)}
+                  onChange={(e) => {
+                    setOnlyFavorites(e.target.checked);
+                    setPage(1);
+                  }}
                   className="w-3.5 h-3.5 accent-[var(--accent-amber)] cursor-pointer"
                 />
-                <span>仅看收藏（{favorites.length}）</span>
+                <span>仅看收藏（{favoriteCount}）</span>
               </label>
             </div>
 
             {/* Pagination Controls */}
             <div className="flex items-center gap-1.5">
+              {filtered.length > 0 ? (
+                <span className="hidden md:inline font-mono-num text-[11px] text-[var(--text-muted)] mr-1">
+                  第 {pageStart + 1}–{Math.min(pageStart + PAGE_SIZE, filtered.length)} /{' '}
+                  {filtered.length} 项
+                </span>
+              ) : null}
               <button
                 type="button"
                 disabled={safePage <= 1}
@@ -391,7 +388,25 @@ export function LibraryModal({
                 <ChevronLeft className="w-3.5 h-3.5" />
                 上一页
               </button>
-              <span className="px-2 font-mono-num text-xs font-semibold text-[var(--text-secondary)]">
+              {totalPages > 1 && totalPages <= 6 ? (
+                <div className="hidden sm:flex items-center gap-1">
+                  {Array.from({ length: totalPages }, (_, idx) => idx + 1).map((num) => (
+                    <button
+                      key={num}
+                      type="button"
+                      onClick={() => setPage(num)}
+                      className={`min-w-[26px] h-[26px] px-1.5 rounded-md font-mono-num text-[11px] font-semibold border transition cursor-pointer ${
+                        safePage === num
+                          ? 'bg-[var(--bg-dark)] text-white border-[var(--bg-dark)]'
+                          : 'bg-[var(--bg-card)] text-[var(--text-secondary)] border-[var(--border-main)] hover:border-[var(--border-strong)]'
+                      }`}
+                    >
+                      {num}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              <span className="px-1.5 font-mono-num text-xs font-semibold text-[var(--text-secondary)]">
                 {safePage}/{totalPages}
               </span>
               <button
@@ -406,6 +421,9 @@ export function LibraryModal({
             </div>
           </div>
         </div>
+
+        {/* Scrollable Card Grid Area */}
+        <div ref={gridScrollRef} className="min-h-0 flex-1 overflow-y-auto ms-scroll px-5 py-4 space-y-3">
 
         {importNotice ? (
           <div
@@ -442,6 +460,7 @@ export function LibraryModal({
                 setShowStrafe(true);
                 setOnlyFavorites(false);
                 setQuery('');
+                setPage(1);
               }}
               className="mt-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[var(--bg-subtle)] text-[var(--text-primary)] hover:bg-[var(--border-main)] cursor-pointer"
             >
@@ -573,6 +592,7 @@ export function LibraryModal({
             })}
           </div>
         )}
+        </div>
       </div>
     </ModalShell>
   );
