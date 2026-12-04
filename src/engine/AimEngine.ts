@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { diagnoseSensitivity } from '../core/analytics';
 import { ASPECT_RATIO_VALUES, WEAPON_SPECS } from '../core/defaults';
+import { computeStereoPan, evaluateFlashDetonation } from '../core/flashMath';
 import {
   calcCmPer360,
   calcEdpi,
@@ -8,14 +9,17 @@ import {
   computeComplementaryHex,
   getActiveSens,
   getYawForGame,
-  mouseDeltaToRadians,
+  vfovToHfov,
 } from '../core/sensitivity';
 import type {
   AppSettings,
+  EngineRunOverrides,
   LiveHudSnapshot,
+  PointerLockStatus,
   QuickTweak,
   RunTelemetry,
   ScenarioConfig,
+  WeaponId,
   WeaponSpec,
 } from '../core/types';
 import { AudioSynth } from './AudioSynth';
@@ -41,6 +45,9 @@ interface ActiveTarget {
   hp: number;
   maxHp: number;
   baseRadius: number;
+  initialGroupScale: number;
+  targetGroupScale: number;
+  spawnSizeMult: number;
   hitFlash: number;
   spawnedAtMs: number;
   visibleAtMs: number | null;
@@ -54,6 +61,8 @@ interface ActiveTarget {
   strafeTimer: number;
   pauseTimer: number;
   stridePhase: number;
+  smoothLeanRad: number;
+  footstepAccumDist: number;
   verticalVel: number;
   jumpTimer: number;
   orbitPhase: number;
@@ -71,6 +80,8 @@ interface ActiveTarget {
 
   // Schulte grid state
   gridNumber: number;
+  gridRow: number;
+  gridCol: number;
   gridCleared: boolean;
   gridErrorTimer: number;
 
@@ -100,6 +111,22 @@ interface ActiveFlashOrb {
   fuseSec: number;
 }
 
+interface CoverHitResult {
+  dist: number;
+  point: THREE.Vector3;
+  normal: THREE.Vector3;
+}
+
+interface TrackingHitResult {
+  point: THREE.Vector3;
+  isHead: boolean;
+}
+
+interface YawPitchDeg {
+  yawDeg: number;
+  pitchDeg: number;
+}
+
 type RequestPointerLockFn = (options?: { unadjustedMovement?: boolean }) => Promise<void> | void;
 
 const RAD_TO_DEG = 180 / Math.PI;
@@ -110,6 +137,22 @@ const MAX_PITCH_RAD = 86 * DEG_TO_RAD;
 const COUNTER_STRAFE_THRESHOLD = 0.75; // m/s horizontal
 const HUD_EMIT_INTERVAL_MS = 33; // ~30 Hz steady-state updates
 const PLAYER_RADIUS = 0.42;
+const PREAIM_BADGE_DURATION_SEC = 1.6;
+const TRACKING_AUDIO_INTERVAL_SEC = 0.14;
+const POINTER_RAW_SUPPRESS_MS = 120;
+
+// Controllable 2–4 shot tactical burst recoil pattern (degrees per shot at Vandal baseline kick 0.32)
+const BURST_PITCH_STEPS_DEG = [0.42, 0.72, 0.92, 0.78, 0.52, 0.36] as const;
+const BURST_YAW_STEPS_DEG = [0.0, 0.08, -0.14, 0.19, -0.22, 0.16] as const;
+
+// Multi-probe bot visibility points in bot-local space (head center, head edges, shoulders)
+const BOT_OCCLUSION_PROBES: ReadonlyArray<readonly [number, number, number]> = [
+  [0, 1.56, 0],
+  [-0.13, 1.56, 0],
+  [0.13, 1.56, 0],
+  [-0.31, 1.29, 0],
+  [0.31, 1.29, 0],
+];
 
 const PREAIM_SPOTS: ReadonlyArray<{ x: number; z: number; lane: 'left' | 'right' | 'mid' }> = [
   { x: -5.6, z: -15.2, lane: 'left' },
@@ -140,10 +183,12 @@ export class AimEngine {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly targetsGroup = new THREE.Group();
   private readonly flashGroup = new THREE.Group();
-  private readonly renderer: THREE.WebGLRenderer | null = null;
-  private readonly canvas: HTMLCanvasElement;
+  private renderer: THREE.WebGLRenderer | null = null;
+  private canvas: HTMLCanvasElement;
   private readonly fallbackEl: HTMLElement | null = null;
   private readonly webglAvailable: boolean = false;
+  private currentAntiAliasing = false;
+  private pendingAaRebuild = false;
   private readonly raycaster = new THREE.Raycaster();
   private resizeObserver: ResizeObserver | null = null;
 
@@ -151,8 +196,17 @@ export class AimEngine {
   private scenario: ScenarioConfig;
   private quickTweak: QuickTweak;
 
+  // Session run overrides (sensitivity tuner, sniper lock, PB pacing, forced finite runs)
   private baseSensOverride: number | null = null;
   private sniperMultOverride: number | null = null;
+  private forcedWeaponOverride: WeaponId | null = null;
+  private requireScopeOverride = false;
+  private disableFreeplayOverride = false;
+  private pbTargetScore: number | null = null;
+
+  // Cached rendered projection FOV
+  private actualHfovDeg = 103;
+  private actualVfovDeg = 70.53;
 
   // Run lifecycle
   private phase: RunPhase = 'idle';
@@ -163,32 +217,44 @@ export class AimEngine {
   private idleTimeSec = 0;
   private disposed = false;
 
-  // Frame loop & FPS smoothing
+  // Frame loop & phase-accumulated FPS pacing
   private rafId: number | null = null;
   private lastFrameTs = 0;
-  private lastRenderTs = 0;
+  private nextRenderTs = 0;
   private lastHudEmitTs = 0;
   private smoothedFrameMs = 16.67;
 
-  // Pointer lock & input state
+  // Pointer lock & high-polling-rate mouse input state
   private pointerLocked = false;
   private rawInputActive = false;
+  private pointerLockStatus: PointerLockStatus = 'unlocked';
+  private pointerLockRequestId = 0;
+  private pointerLockPendingRaw = false;
+  private pointerLockRawIsPromise = false;
   private lockAcquiredAtMs = 0;
+  private readonly pointerRawSupported: boolean;
+  private lastPointerRawTs = -Infinity;
+  private radPerCountX = 0;
+  private radPerCountY = 0;
   private pressedKeys = new Set<string>();
   private lmbDown = false;
   private crouchToggled = false;
   private walkToggled = false;
   private lastWheelSwitchMs = 0;
 
-  // Camera & player physics
+  // Camera, unified recoil & player physics
   private yawRad = 0;
   private pitchRad = 0;
-  private camKickPitch = 0;
+  private recoilPitchRad = 0;
+  private recoilYawRad = 0;
+  private burstShotCount = 0;
+  private burstResetTimerSec = 0;
   private playerPos = new THREE.Vector3(0, 0, 0);
   private playerVel = new THREE.Vector3(0, 0, 0);
   private playerGrounded = true;
   private currentEyeY = STAND_EYE_Y;
   private footstepAccumDist = 0;
+  private isoShieldLowered = true;
 
   // Weapon & firing state
   private activeSlot: WeaponSlot = 'primary';
@@ -199,6 +265,17 @@ export class AimEngine {
   private fireErrorNorm = 0;
   private moveErrorNorm = 0;
   private trackingTickAccum = 0;
+  private trackingAudioAccum = 0;
+
+  // Single per-frame tracking raycast cache
+  private cachedTrackingTargetId: string | null = null;
+  private cachedTrackingHit: TrackingHitResult | null = null;
+  private cachedTrackingValid = false;
+
+  // BPM metronome state
+  private metronomeAccumSec = 0;
+  private metronomeBeatCount = 0;
+  private metronomeBeatSeq = 0;
 
   // Targets
   private targets: ActiveTarget[] = [];
@@ -220,6 +297,7 @@ export class AimEngine {
   private csCleanShots = 0;
   private schulteNext = 0;
   private preaimLastErrorDeg: number | null = null;
+  private preaimErrorTimerSec = 0;
   private hitMarker: LiveHudSnapshot['hitMarker'] = { kind: 'none', seq: 0 };
 
   // Flash-dodge subsystem
@@ -235,19 +313,36 @@ export class AimEngine {
   private flashesDodged = 0;
   private flashesTotal = 0;
 
-  // Reusable scratch math objects
-  private readonly tmpVecA = new THREE.Vector3();
-  private readonly tmpVecB = new THREE.Vector3();
-  private readonly tmpVecC = new THREE.Vector3();
-  private readonly tmpVecD = new THREE.Vector3();
+  // Reusable scratch math objects (zero allocations in hot per-frame paths)
+  private readonly tmpEye = new THREE.Vector3();
+  private readonly tmpShotDir = new THREE.Vector3();
+  private readonly tmpSpreadLocal = new THREE.Vector3();
+  private readonly tmpTracerEnd = new THREE.Vector3();
+  private readonly tmpMuzzle = new THREE.Vector3();
+  private readonly tmpAimPt = new THREE.Vector3();
+  private readonly tmpAuxPt = new THREE.Vector3();
+  private readonly tmpOccDir = new THREE.Vector3();
+  private readonly tmpLocalProbe = new THREE.Vector3();
+  private readonly tmpWorldProbe = new THREE.Vector3();
   private readonly tmpRay = new THREE.Ray();
   private readonly tmpHitPt = new THREE.Vector3();
+  private readonly tmpCoverBestPt = new THREE.Vector3();
+  private readonly tmpCoverNormal = new THREE.Vector3();
+  private readonly tmpCoverHit: CoverHitResult;
+  private readonly tmpHitNormal = new THREE.Vector3();
+  private readonly tmpNormalMat = new THREE.Matrix3();
+  private readonly tmpTrackHitPt = new THREE.Vector3();
+  private readonly tmpTrackHit: TrackingHitResult;
   private readonly tmpQuat = new THREE.Quaternion();
   private readonly tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly tmpAngles: YawPitchDeg = { yawDeg: 0, pitchDeg: 0 };
+  private readonly tmpClosestAngles: YawPitchDeg = { yawDeg: 0, pitchDeg: 0 };
+  private readonly tmpHitMeshes: THREE.Object3D[] = [];
 
   // Bound event listeners for clean teardown
   private readonly boundPointerLockChange: () => void;
   private readonly boundPointerLockError: () => void;
+  private readonly boundPointerRawUpdate: (e: Event) => void;
   private readonly boundMouseMove: (e: MouseEvent) => void;
   private readonly boundMouseDown: (e: MouseEvent) => void;
   private readonly boundMouseUp: (e: MouseEvent) => void;
@@ -270,6 +365,13 @@ export class AimEngine {
     this.scenario = structuredClone(scenario);
     this.quickTweak = { ...quickTweak };
     this.callbacks = callbacks;
+
+    this.tmpCoverHit = { dist: 0, point: this.tmpCoverBestPt, normal: this.tmpCoverNormal };
+    this.tmpTrackHit = { point: this.tmpTrackHitPt, isHead: false };
+    this.pointerRawSupported =
+      typeof document !== 'undefined' &&
+      'onpointerrawupdate' in document &&
+      (typeof window === 'undefined' || Boolean(window.isSecureContext));
 
     this.audio = new AudioSynth(this.settings.audio);
     this.sceneBuilder = new SceneBuilder();
@@ -298,25 +400,12 @@ export class AimEngine {
 
     // Safe WebGL initialization with graceful fallback
     let createdCanvas: HTMLCanvasElement;
+    this.currentAntiAliasing = Boolean(this.settings.display.antiAliasing);
     try {
-      const renderer = new THREE.WebGLRenderer({
-        antialias: this.settings.display.antiAliasing,
-        powerPreference: 'high-performance',
-        alpha: false,
-      });
-      renderer.outputColorSpace = THREE.SRGBColorSpace;
-      renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.04;
+      const renderer = this.createWebGLRenderer(this.currentAntiAliasing);
       this.renderer = renderer;
       this.webglAvailable = true;
       createdCanvas = renderer.domElement;
-      createdCanvas.style.display = 'block';
-      createdCanvas.style.position = 'absolute';
-      createdCanvas.style.left = '50%';
-      createdCanvas.style.top = '50%';
-      createdCanvas.style.transform = 'translate(-50%, -50%)';
-      createdCanvas.style.userSelect = 'none';
-      createdCanvas.style.touchAction = 'none';
       this.container.appendChild(createdCanvas);
     } catch {
       this.renderer = null;
@@ -345,6 +434,7 @@ export class AimEngine {
     // Bind listeners
     this.boundPointerLockChange = this.handlePointerLockChange.bind(this);
     this.boundPointerLockError = this.handlePointerLockError.bind(this);
+    this.boundPointerRawUpdate = this.handlePointerRawUpdate.bind(this);
     this.boundMouseMove = this.handleMouseMove.bind(this);
     this.boundMouseDown = this.handleMouseDown.bind(this);
     this.boundMouseUp = this.handleMouseUp.bind(this);
@@ -357,11 +447,12 @@ export class AimEngine {
 
     document.addEventListener('pointerlockchange', this.boundPointerLockChange);
     document.addEventListener('pointerlockerror', this.boundPointerLockError);
+    if (this.pointerRawSupported) {
+      document.addEventListener('pointerrawupdate', this.boundPointerRawUpdate);
+    }
     document.addEventListener('mousemove', this.boundMouseMove);
-    this.canvas.addEventListener('mousedown', this.boundMouseDown);
+    this.bindCanvasListeners(this.canvas);
     window.addEventListener('mouseup', this.boundMouseUp);
-    this.canvas.addEventListener('wheel', this.boundWheel, { passive: false });
-    this.canvas.addEventListener('contextmenu', this.boundContextMenu);
     window.addEventListener('keydown', this.boundKeyDown);
     window.addEventListener('keyup', this.boundKeyUp);
     window.addEventListener('blur', this.boundWindowBlur);
@@ -375,18 +466,20 @@ export class AimEngine {
     // Build initial arena + attractive live idle scene
     this.applyArenaAndSky();
     this.syncWeaponViewmodel();
+    this.recomputeMouseScale();
     this.updateViewport();
     this.enterIdlePreview();
 
     // Start render loop immediately
     const now = performance.now();
     this.lastFrameTs = now;
-    this.lastRenderTs = now;
+    this.nextRenderTs = 0;
     this.rafId = window.requestAnimationFrame(this.loop);
   }
 
   public updateSettings(settings: AppSettings): void {
     if (this.disposed) return;
+    const prevFpsCap = this.settings.display.fpsCap;
     this.settings = structuredClone(settings);
     this.audio.updateSettings(this.settings.audio);
     this.sceneBuilder.updateColors(this.settings.scene);
@@ -396,7 +489,25 @@ export class AimEngine {
       t.handle.updateSceneStyle(this.settings.scene);
     }
 
+    if (this.settings.display.fpsCap !== prevFpsCap) {
+      this.nextRenderTs = 0;
+    }
+
     this.syncWeaponViewmodel();
+    this.recomputeMouseScale();
+
+    // Hot-rebuild WebGLRenderer when antiAliasing changes (deferred if currently locked/running)
+    const nextAA = Boolean(this.settings.display.antiAliasing);
+    if (this.webglAvailable && nextAA !== this.currentAntiAliasing) {
+      if (this.pointerLocked || this.phase === 'running' || this.phase === 'countdown') {
+        this.pendingAaRebuild = true;
+      } else {
+        this.rebuildRenderer(nextAA);
+      }
+    } else {
+      this.pendingAaRebuild = false;
+    }
+
     this.updateViewport();
     this.emitHud(true);
   }
@@ -418,29 +529,152 @@ export class AimEngine {
     this.zoomLevel = 1;
     this.smoothZoom = 1;
     this.syncWeaponViewmodel();
+    this.recomputeMouseScale();
     this.exitPointerLockSafely();
     this.enterIdlePreview();
   }
 
-  public setSensitivityOverride(value: number | null, mode?: 'base' | 'sniper'): void {
-    if (value === null) {
-      if (mode === 'base') {
-        this.baseSensOverride = null;
-      } else if (mode === 'sniper') {
-        this.sniperMultOverride = null;
-      } else {
-        this.baseSensOverride = null;
-        this.sniperMultOverride = null;
-      }
-      return;
+  /**
+   * Applies run-scoped overrides (tuner blind-test sensitivity, forced sniper scope, PB ghost target, freeplay lock).
+   */
+  public setRunOverrides(overrides: EngineRunOverrides | null): void {
+    if (this.disposed) return;
+    if (!overrides) {
+      this.baseSensOverride = null;
+      this.sniperMultOverride = null;
+      this.forcedWeaponOverride = null;
+      this.requireScopeOverride = false;
+      this.disableFreeplayOverride = false;
+      this.pbTargetScore = null;
+    } else {
+      this.baseSensOverride =
+        typeof overrides.baseSens === 'number' && Number.isFinite(overrides.baseSens)
+          ? Math.max(0.001, overrides.baseSens)
+          : null;
+      this.sniperMultOverride =
+        typeof overrides.sniperMult === 'number' && Number.isFinite(overrides.sniperMult)
+          ? Math.max(0.001, overrides.sniperMult)
+          : null;
+      this.forcedWeaponOverride = overrides.forcedWeapon ?? null;
+      this.requireScopeOverride = Boolean(overrides.requireScope);
+      this.disableFreeplayOverride = Boolean(overrides.disableFreeplay);
+      this.pbTargetScore =
+        typeof overrides.pbTargetScore === 'number' &&
+        Number.isFinite(overrides.pbTargetScore) &&
+        overrides.pbTargetScore > 0
+          ? overrides.pbTargetScore
+          : null;
     }
 
-    const safeVal = Math.max(0.001, value);
-    if (mode === 'sniper') {
-      this.sniperMultOverride = safeVal;
-    } else {
-      this.baseSensOverride = safeVal;
+    const activeWeapon = this.getActiveWeapon();
+    if (this.zoomLevel > 1 && activeWeapon.adsZoom <= 1) {
+      this.zoomLevel = 1;
     }
+
+    this.syncWeaponViewmodel();
+    this.recomputeMouseScale();
+    this.emitHud(true);
+  }
+
+  public setSensitivityOverride(value: number | null, mode?: 'base' | 'sniper'): void {
+    let nextBase = this.baseSensOverride;
+    let nextSniper = this.sniperMultOverride;
+    if (value === null) {
+      if (mode === 'base') {
+        nextBase = null;
+      } else if (mode === 'sniper') {
+        nextSniper = null;
+      } else {
+        nextBase = null;
+        nextSniper = null;
+      }
+    } else {
+      const safeVal = Math.max(0.001, value);
+      if (mode === 'sniper') {
+        nextSniper = safeVal;
+      } else {
+        nextBase = safeVal;
+      }
+    }
+
+    this.setRunOverrides({
+      baseSens: nextBase,
+      sniperMult: nextSniper,
+      forcedWeapon: this.forcedWeaponOverride,
+      requireScope: this.requireScopeOverride,
+      disableFreeplay: this.disableFreeplayOverride,
+      pbTargetScore: this.pbTargetScore,
+    });
+  }
+
+  /**
+   * Non-destructive live quick-tweak update: rescales active targets, adjusts movement speeds,
+   * and updates duration without exiting Pointer Lock or resetting counters.
+   */
+  public updateQuickTweak(quickTweak: QuickTweak): void {
+    if (this.disposed) return;
+    const prevSpeedMult = Math.max(0.1, this.quickTweak.speedMultiplier || 1);
+    const nextSizeMult = clamp(quickTweak.sizeMultiplier || 1, 0.5, 2.0);
+    const nextSpeedMult = clamp(quickTweak.speedMultiplier || 1, 0.5, 2.0);
+
+    this.quickTweak = {
+      sizeMultiplier: nextSizeMult,
+      speedMultiplier: nextSpeedMult,
+      durationSec: quickTweak.durationSec,
+    };
+
+    const newDuration = this.getEffectiveDurationSec();
+    if (this.phase === 'running' || this.phase === 'paused') {
+      this.runDurationSec = Math.max(this.elapsedSec + 1, newDuration);
+    } else {
+      this.runDurationSec = newDuration;
+    }
+
+    const speedRatio = nextSpeedMult / prevSpeedMult;
+    const isSchulte = this.scenario.scoringMode === 'schulte';
+    const schulteScale = clamp(this.scenario.targetRadius * nextSizeMult, 0.45, 1.25);
+    const colStep = Math.max(this.scenario.minSpacing, 1.38 * schulteScale);
+    const rowStep = Math.max(this.scenario.minSpacing * 0.92, 1.28 * schulteScale);
+    const schulteCenterY = Math.max(0.72 + 1.5 * rowStep, this.scenario.spawnCenterY);
+
+    for (const t of this.targets) {
+      if (t.handle.shape === 'sphere') {
+        const effRadius = this.scenario.targetRadius * nextSizeMult;
+        t.baseRadius = effRadius;
+        t.targetGroupScale = t.initialGroupScale * (nextSizeMult / Math.max(0.01, t.spawnSizeMult));
+        const minY = effRadius + 0.45;
+        if (t.position.y < minY) {
+          t.position.y = minY;
+          t.handle.group.position.y = minY;
+        }
+      } else if (t.handle.shape === 'bot') {
+        const origScale = clamp(this.scenario.targetRadius * t.spawnSizeMult, 0.45, 2.2);
+        const nextScale = clamp(this.scenario.targetRadius * nextSizeMult, 0.45, 2.2);
+        t.baseRadius = 0.22 * nextScale;
+        t.targetGroupScale = t.initialGroupScale * (nextScale / origScale);
+      } else if (t.handle.shape === 'grid_number' && isSchulte) {
+        const origScale = clamp(this.scenario.targetRadius * t.spawnSizeMult, 0.45, 1.25);
+        t.baseRadius = 0.6 * schulteScale;
+        t.targetGroupScale = t.initialGroupScale * (schulteScale / origScale);
+        if (t.gridRow >= 0 && t.gridCol >= 0) {
+          t.position.x = (t.gridCol - 1.5) * colStep;
+          t.position.y = schulteCenterY + (1.5 - t.gridRow) * rowStep;
+          t.handle.group.position.copy(t.position);
+        }
+      }
+
+      if (Math.abs(speedRatio - 1) > 1e-4) {
+        t.strafeSpeed *= speedRatio;
+        if (this.scenario.movement === 'floating') {
+          t.velocity.x *= speedRatio;
+          t.velocity.y *= speedRatio;
+        } else if (this.scenario.movement === 'bounce') {
+          t.velocity.x *= speedRatio;
+        }
+      }
+    }
+
+    this.emitHud(true);
   }
 
   public start(): void {
@@ -470,6 +704,7 @@ export class AimEngine {
     this.phase = 'paused';
     this.clearTransientInputs();
     this.exitPointerLockSafely();
+    this.flushPendingAaRebuild();
     this.emitHud(true);
   }
 
@@ -503,11 +738,12 @@ export class AimEngine {
 
     document.removeEventListener('pointerlockchange', this.boundPointerLockChange);
     document.removeEventListener('pointerlockerror', this.boundPointerLockError);
+    if (this.pointerRawSupported) {
+      document.removeEventListener('pointerrawupdate', this.boundPointerRawUpdate);
+    }
     document.removeEventListener('mousemove', this.boundMouseMove);
-    this.canvas.removeEventListener('mousedown', this.boundMouseDown);
+    this.unbindCanvasListeners(this.canvas);
     window.removeEventListener('mouseup', this.boundMouseUp);
-    this.canvas.removeEventListener('wheel', this.boundWheel);
-    this.canvas.removeEventListener('contextmenu', this.boundContextMenu);
     window.removeEventListener('keydown', this.boundKeyDown);
     window.removeEventListener('keyup', this.boundKeyUp);
     window.removeEventListener('blur', this.boundWindowBlur);
@@ -542,6 +778,181 @@ export class AimEngine {
   // Lifecycle & Setup Helpers
   // =========================================================================
 
+  private createWebGLRenderer(antialias: boolean): THREE.WebGLRenderer {
+    const renderer = new THREE.WebGLRenderer({
+      antialias,
+      powerPreference: 'high-performance',
+      alpha: false,
+    });
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.04;
+    const dom = renderer.domElement;
+    dom.style.display = 'block';
+    dom.style.position = 'absolute';
+    dom.style.left = '50%';
+    dom.style.top = '50%';
+    dom.style.transform = 'translate(-50%, -50%)';
+    dom.style.userSelect = 'none';
+    dom.style.touchAction = 'none';
+    return renderer;
+  }
+
+  private bindCanvasListeners(canvas: HTMLCanvasElement): void {
+    canvas.addEventListener('mousedown', this.boundMouseDown);
+    canvas.addEventListener('wheel', this.boundWheel, { passive: false });
+    canvas.addEventListener('contextmenu', this.boundContextMenu);
+  }
+
+  private unbindCanvasListeners(canvas: HTMLCanvasElement): void {
+    canvas.removeEventListener('mousedown', this.boundMouseDown);
+    canvas.removeEventListener('wheel', this.boundWheel);
+    canvas.removeEventListener('contextmenu', this.boundContextMenu);
+  }
+
+  private rebuildRenderer(nextAA: boolean): void {
+    if (this.disposed || !this.webglAvailable || !this.renderer) return;
+    if (nextAA === this.currentAntiAliasing) {
+      this.pendingAaRebuild = false;
+      return;
+    }
+
+    let nextRenderer: THREE.WebGLRenderer;
+    try {
+      nextRenderer = this.createWebGLRenderer(nextAA);
+    } catch {
+      // Keep the existing renderer intact if a fresh WebGL context cannot be allocated
+      this.pendingAaRebuild = false;
+      return;
+    }
+
+    const oldRenderer = this.renderer;
+    const oldCanvas = this.canvas;
+    this.unbindCanvasListeners(oldCanvas);
+    oldRenderer.dispose();
+    if (oldCanvas.parentElement === this.container) {
+      this.container.removeChild(oldCanvas);
+    }
+
+    this.renderer = nextRenderer;
+    this.canvas = nextRenderer.domElement;
+    this.currentAntiAliasing = nextAA;
+    this.pendingAaRebuild = false;
+
+    if (this.fallbackEl && this.fallbackEl.parentElement === this.container) {
+      this.container.insertBefore(this.canvas, this.fallbackEl);
+    } else {
+      this.container.appendChild(this.canvas);
+    }
+    this.bindCanvasListeners(this.canvas);
+    this.updateViewport();
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private flushPendingAaRebuild(): void {
+    if (!this.pendingAaRebuild || this.pointerLocked) return;
+    if (this.phase === 'running' || this.phase === 'countdown') return;
+    this.rebuildRenderer(Boolean(this.settings.display.antiAliasing));
+  }
+
+  private get runClockMs(): number {
+    return this.elapsedSec * 1000;
+  }
+
+  private isFreeplayActive(): boolean {
+    return this.settings.training.freeplayMode && !this.disableFreeplayOverride;
+  }
+
+  private isScopeRequired(): boolean {
+    return Boolean(this.requireScopeOverride || this.scenario.requireScope);
+  }
+
+  private isTacticalRecoilEnabled(): boolean {
+    return Boolean(this.settings.training.tacticalRecoilMode || this.scenario.enableRecoilPattern);
+  }
+
+  private getEffectiveYawRad(): number {
+    return this.yawRad + this.recoilYawRad;
+  }
+
+  private getEffectivePitchRad(): number {
+    return clamp(this.pitchRad + this.recoilPitchRad, -MAX_PITCH_RAD, MAX_PITCH_RAD);
+  }
+
+  private getEffectiveYawDeg(): number {
+    return this.getEffectiveYawRad() * RAD_TO_DEG;
+  }
+
+  private getEffectivePitchDeg(): number {
+    return this.getEffectivePitchRad() * RAD_TO_DEG;
+  }
+
+  private resetRecoil(): void {
+    this.recoilPitchRad = 0;
+    this.recoilYawRad = 0;
+    this.burstShotCount = 0;
+    this.burstResetTimerSec = 0;
+  }
+
+  private applyShotRecoilKick(weapon: WeaponSpec): void {
+    if (this.isTacticalRecoilEnabled()) {
+      if (weapon.automatic) {
+        const idx = Math.min(this.burstShotCount, BURST_PITCH_STEPS_DEG.length - 1);
+        const scale = clamp(weapon.recoilKick / 0.32, 0.55, 1.45);
+        this.recoilPitchRad = clamp(
+          this.recoilPitchRad + BURST_PITCH_STEPS_DEG[idx] * scale * DEG_TO_RAD,
+          0,
+          4.2 * DEG_TO_RAD,
+        );
+        this.recoilYawRad = clamp(
+          this.recoilYawRad + BURST_YAW_STEPS_DEG[idx] * scale * DEG_TO_RAD,
+          -1.8 * DEG_TO_RAD,
+          1.8 * DEG_TO_RAD,
+        );
+      } else {
+        this.recoilPitchRad = clamp(
+          this.recoilPitchRad + weapon.recoilKick * 0.018,
+          0,
+          2.8 * DEG_TO_RAD,
+        );
+      }
+      this.burstShotCount = Math.min(12, this.burstShotCount + 1);
+      this.burstResetTimerSec = Math.max(0.28, (weapon.fireRateMs / 1000) * 2.8);
+      return;
+    }
+
+    this.recoilPitchRad = Math.min(0.024, this.recoilPitchRad + weapon.recoilKick * 0.0085);
+    this.recoilYawRad = 0;
+    this.burstShotCount = 0;
+    this.burstResetTimerSec = 0;
+  }
+
+  private setIsoPlayerShield(lowered: boolean, playSound: boolean): void {
+    if (this.scenario.arena !== 'iso_duel') return;
+    this.sceneBuilder.setIsoPlayerShieldLowered(lowered);
+    if (playSound && this.isoShieldLowered !== lowered) {
+      this.audio.playIsoShield(lowered);
+    }
+    this.isoShieldLowered = lowered;
+  }
+
+  private recomputeMouseScale(): void {
+    const sensX = this.getEffectiveBaseSens();
+    const sensY = this.settings.game.separateXY
+      ? sensX * Math.max(0.1, this.settings.game.sensYRatio)
+      : sensX;
+    const yawDegPerCount = getYawForGame(this.settings.game.activeGame, this.settings.game.customYaw);
+    const activeWeapon = this.getActiveWeapon();
+    const scopeMultiplier = activeWeapon.isSniper
+      ? this.getEffectiveSniperMult()
+      : Math.max(0.1, this.settings.game.adsMultiplier);
+    const zoomScale = this.zoomLevel > 1 ? scopeMultiplier / this.zoomLevel : 1;
+    const signX = this.settings.controls.invertX ? 1 : -1;
+    const signY = this.settings.controls.invertY ? 1 : -1;
+    this.radPerCountX = signX * sensX * yawDegPerCount * zoomScale * DEG_TO_RAD;
+    this.radPerCountY = signY * sensY * yawDegPerCount * zoomScale * DEG_TO_RAD;
+  }
+
   private applyArenaAndSky(): void {
     this.sceneBuilder.setArena(this.scenario.arena, this.settings.scene);
     this.updateIsoShieldForIdle();
@@ -560,7 +971,7 @@ export class AimEngine {
   private updateIsoShieldForIdle(): void {
     if (this.scenario.arena !== 'iso_duel') return;
     // Lower the player-side center shield during preview/defense so both glowing hex shields are cleanly visible
-    this.sceneBuilder.setIsoPlayerShieldLowered(true);
+    this.setIsoPlayerShield(true, false);
   }
 
   private getEffectiveDurationSec(): number {
@@ -570,7 +981,7 @@ export class AimEngine {
   }
 
   private getPrimaryWeapon(): WeaponSpec {
-    const id = this.scenario.forcedWeapon ?? this.settings.game.weapon;
+    const id = this.forcedWeaponOverride ?? this.scenario.forcedWeapon ?? this.settings.game.weapon;
     return WEAPON_SPECS[id] ?? WEAPON_SPECS.vandal;
   }
 
@@ -600,7 +1011,7 @@ export class AimEngine {
     this.playerVel.set(0, 0, 0);
     this.playerGrounded = true;
     this.currentEyeY = STAND_EYE_Y;
-    this.camKickPitch = 0;
+    this.resetRecoil();
     this.footstepAccumDist = 0;
     this.crouchToggled = false;
     this.walkToggled = false;
@@ -621,12 +1032,21 @@ export class AimEngine {
     this.csCleanShots = 0;
     this.schulteNext = 0;
     this.preaimLastErrorDeg = null;
+    this.preaimErrorTimerSec = 0;
     this.fireErrorNorm = 0;
     this.moveErrorNorm = 0;
     this.trackingTickAccum = 0;
+    this.trackingAudioAccum = 0;
+    this.cachedTrackingValid = false;
+    this.cachedTrackingTargetId = null;
+    this.cachedTrackingHit = null;
+    this.metronomeAccumSec = 0;
+    this.metronomeBeatCount = 0;
+    this.metronomeBeatSeq = 0;
     this.nextIsCenter = true;
     this.lastPreaimLane = 'mid';
     this.hitMarker = { kind: 'none', seq: this.hitMarker.seq };
+    this.resetRecoil();
 
     this.clearActiveFlash();
     this.blindAlpha = 0;
@@ -638,7 +1058,7 @@ export class AimEngine {
     this.flashesTotal = 0;
     this.scheduleNextFlash(true);
 
-    this.tracker.reset(this.yawRad * RAD_TO_DEG, this.pitchRad * RAD_TO_DEG);
+    this.tracker.reset(this.getEffectiveYawDeg(), this.getEffectivePitchDeg());
   }
 
   private enterIdlePreview(): void {
@@ -652,8 +1072,10 @@ export class AimEngine {
     this.resetCounters();
     this.zoomLevel = 1;
     this.smoothZoom = 1;
+    this.recomputeMouseScale();
     this.updateIsoShieldForIdle();
     this.updateCameraProjection();
+    this.flushPendingAaRebuild();
 
     // Populate attractive live idle preview targets for the selected scenario
     this.spawnIdlePreviewTargets();
@@ -670,13 +1092,14 @@ export class AimEngine {
     this.zoomLevel = 1;
     this.smoothZoom = 1;
     this.syncWeaponViewmodel();
+    this.recomputeMouseScale();
     this.resetPlayerTransform(false);
     this.resetCounters();
 
     const cd = Math.max(0, Math.round(this.settings.training.countdownSec));
     if (this.scenario.arena === 'iso_duel') {
       // Raise player shield during countdown in attack mode, keep lowered in stationary defense
-      this.sceneBuilder.setIsoPlayerShieldLowered(!this.scenario.allowPlayerMove);
+      this.setIsoPlayerShield(!this.scenario.allowPlayerMove, this.scenario.allowPlayerMove);
     }
 
     if (cd > 0) {
@@ -704,22 +1127,21 @@ export class AimEngine {
     this.audio.playCountdown(true);
 
     if (this.scenario.arena === 'iso_duel') {
-      this.sceneBuilder.setIsoPlayerShieldLowered(true);
+      this.setIsoPlayerShield(true, true);
     }
 
     if (this.targets.length === 0 && this.pendingSpawns.length === 0) {
       this.spawnInitialRunTargets(true);
     } else {
-      // Refresh spawn timestamps so reaction time starts when the run begins
-      const now = performance.now();
+      // Refresh pause-safe spawn timestamps so reaction time starts when the run begins
+      const runNow = this.runClockMs;
       for (const t of this.targets) {
-        t.spawnedAtMs = now;
-        t.visibleAtMs = t.wasOccluded ? null : now;
+        t.spawnedAtMs = runNow;
+        t.visibleAtMs = t.wasOccluded ? null : runNow;
       }
     }
 
-    this.tracker.reset(this.yawRad * RAD_TO_DEG, this.pitchRad * RAD_TO_DEG);
-    this.seedInitialFlick();
+    this.tracker.reset(this.getEffectiveYawDeg(), this.getEffectivePitchDeg());
     this.emitHud(true);
   }
 
@@ -728,11 +1150,14 @@ export class AimEngine {
     this.phase = 'finished';
     this.score = Math.max(0, this.score + earlyClearBonus);
     this.clearTransientInputs();
+    this.resetRecoil();
     this.clearActiveFlash();
     this.blindAlpha = 0;
     this.flashWarningDir = null;
     this.zoomLevel = 1;
+    this.recomputeMouseScale();
     this.exitPointerLockSafely();
+    this.flushPendingAaRebuild();
     this.audio.playFinish();
 
     const telemetry = this.buildRunTelemetry();
@@ -743,74 +1168,141 @@ export class AimEngine {
   private clearTransientInputs(): void {
     this.pressedKeys.clear();
     this.lmbDown = false;
-    if (this.settings.controls.adsMode === 'hold') {
+    if (this.settings.controls.adsMode === 'hold' && this.zoomLevel !== 1) {
       this.zoomLevel = 1;
+      this.recomputeMouseScale();
     }
   }
 
   // =========================================================================
-  // Pointer Lock & Event Handlers
+  // Pointer Lock & High-Polling-Rate Input Handlers
   // =========================================================================
 
   private requestPointerLock(): void {
     if (this.disposed || typeof document === 'undefined') return;
     if (document.pointerLockElement === this.canvas) {
       this.pointerLocked = true;
+      this.pointerLockStatus = this.rawInputActive ? 'locked_raw' : 'locked_browser';
       return;
     }
 
+    const reqId = ++this.pointerLockRequestId;
     const requestLock = this.canvas.requestPointerLock as unknown as RequestPointerLockFn | undefined;
     if (typeof requestLock !== 'function') {
       this.rawInputActive = false;
+      this.pointerLockPendingRaw = false;
+      this.pointerLockRawIsPromise = false;
+      this.pointerLockStatus = isAutomatedBrowser() ? 'pending' : 'error';
+      this.emitHud(true);
       return;
     }
 
+    this.pointerLockStatus = 'pending';
+
     if (this.settings.game.useRawInput) {
+      this.pointerLockPendingRaw = true;
+      this.pointerLockRawIsPromise = false;
       try {
         const result = requestLock.call(this.canvas, { unadjustedMovement: true });
         if (result && typeof result.then === 'function') {
+          this.pointerLockRawIsPromise = true;
           result
             .then(() => {
-              if (!this.disposed && document.pointerLockElement === this.canvas) {
+              if (this.disposed || reqId !== this.pointerLockRequestId) return;
+              this.pointerLockPendingRaw = false;
+              this.pointerLockRawIsPromise = false;
+              if (document.pointerLockElement === this.canvas) {
+                this.pointerLocked = true;
                 this.rawInputActive = true;
+                this.pointerLockStatus = 'locked_raw';
                 this.emitHud(true);
               }
             })
-            .catch(() => {
-              if (this.disposed) return;
+            .catch((err: unknown) => {
+              if (this.disposed || reqId !== this.pointerLockRequestId) return;
               this.rawInputActive = false;
-              this.requestPlainPointerLock();
+              this.pointerLockPendingRaw = false;
+              this.pointerLockRawIsPromise = false;
+              const errName =
+                err && typeof err === 'object' && 'name' in err
+                  ? String((err as { name?: unknown }).name)
+                  : '';
+              if (errName === 'SecurityError' || errName === 'NotAllowedError') {
+                this.handleExplicitPointerLockReject(reqId);
+                return;
+              }
+              // Fall back to standard browser pointer lock (e.g., NotSupportedError on macOS/older drivers)
+              this.requestPlainPointerLock(reqId);
             });
-        } else {
-          // Synchronous implementation without Promise return
-          this.rawInputActive = true;
         }
       } catch {
         this.rawInputActive = false;
-        this.requestPlainPointerLock();
+        this.pointerLockPendingRaw = false;
+        this.pointerLockRawIsPromise = false;
+        this.requestPlainPointerLock(reqId);
       }
     } else {
       this.rawInputActive = false;
-      this.requestPlainPointerLock();
+      this.pointerLockPendingRaw = false;
+      this.pointerLockRawIsPromise = false;
+      this.requestPlainPointerLock(reqId);
     }
   }
 
-  private requestPlainPointerLock(): void {
+  private requestPlainPointerLock(reqId: number): void {
+    if (this.disposed || reqId !== this.pointerLockRequestId) return;
     try {
       const requestLock = this.canvas.requestPointerLock as unknown as RequestPointerLockFn | undefined;
       if (typeof requestLock !== 'function') return;
       const res = requestLock.call(this.canvas);
-      if (res && typeof res.catch === 'function') {
-        res.catch(() => {
-          // Ignore rejection cleanly (e.g. user hit ESC immediately or headless environment)
-        });
+      if (res && typeof res.then === 'function') {
+        res
+          .then(() => {
+            if (this.disposed || reqId !== this.pointerLockRequestId) return;
+            if (document.pointerLockElement === this.canvas) {
+              this.pointerLocked = true;
+              this.rawInputActive = false;
+              this.pointerLockStatus = 'locked_browser';
+              this.emitHud(true);
+            }
+          })
+          .catch(() => {
+            if (this.disposed || reqId !== this.pointerLockRequestId) return;
+            this.handleExplicitPointerLockReject(reqId);
+          });
       }
     } catch {
-      // Ignore safely
+      this.handleExplicitPointerLockReject(reqId);
     }
   }
 
+  private handleExplicitPointerLockReject(reqId: number): void {
+    if (this.disposed || reqId !== this.pointerLockRequestId) return;
+    if (document.pointerLockElement === this.canvas) return;
+    this.rawInputActive = false;
+    this.pointerLockPendingRaw = false;
+    this.pointerLockRawIsPromise = false;
+    this.pointerLocked = false;
+
+    // Allow headless automated browsers (where Pointer Lock is unavailable) to run without stalling
+    if (isAutomatedBrowser()) {
+      this.pointerLockStatus = 'pending';
+      this.emitHud(true);
+      return;
+    }
+
+    this.pointerLockStatus = 'error';
+    if (this.phase === 'running' || this.phase === 'countdown') {
+      this.phase = 'paused';
+      this.clearTransientInputs();
+    }
+    this.emitHud(true);
+  }
+
   private exitPointerLockSafely(): void {
+    this.pointerLockRequestId += 1;
+    this.pointerLockPendingRaw = false;
+    this.pointerLockRawIsPromise = false;
     if (typeof document === 'undefined') return;
     if (document.pointerLockElement === this.canvas && typeof document.exitPointerLock === 'function') {
       try {
@@ -818,6 +1310,10 @@ export class AimEngine {
       } catch {
         // Ignore safely
       }
+    } else {
+      this.pointerLocked = false;
+      this.rawInputActive = false;
+      this.pointerLockStatus = 'unlocked';
     }
   }
 
@@ -829,66 +1325,119 @@ export class AimEngine {
 
     if (isLocked && !wasLocked) {
       this.lockAcquiredAtMs = performance.now();
+      this.lastPointerRawTs = -Infinity;
+      this.rawInputActive = this.pointerLockPendingRaw;
+      this.pointerLockStatus = this.rawInputActive ? 'locked_raw' : 'locked_browser';
       this.emitHud(true);
       return;
     }
 
     if (!isLocked && wasLocked) {
+      this.pointerLockRequestId += 1;
       this.rawInputActive = false;
+      this.pointerLockPendingRaw = false;
+      this.pointerLockRawIsPromise = false;
+      this.lastPointerRawTs = -Infinity;
+      this.pointerLockStatus = 'unlocked';
       if (this.phase === 'running' || this.phase === 'countdown') {
         this.phase = 'paused';
         this.clearTransientInputs();
       }
+      this.flushPendingAaRebuild();
       this.emitHud(true);
     }
   }
 
   private handlePointerLockError(): void {
     if (this.disposed) return;
-    this.rawInputActive = false;
-    this.emitHud(true);
+    if (this.pointerLockPendingRaw) {
+      if (this.pointerLockRawIsPromise) {
+        // Promise rejection handler will fall back to plain Pointer Lock or surface error
+        return;
+      }
+      this.pointerLockPendingRaw = false;
+      this.rawInputActive = false;
+      this.requestPlainPointerLock(this.pointerLockRequestId);
+      return;
+    }
+    this.handleExplicitPointerLockReject(this.pointerLockRequestId);
+  }
+
+  private handlePointerRawUpdate(e: Event): void {
+    if (this.disposed || !this.pointerLocked) return;
+    if (this.phase !== 'running' && this.phase !== 'countdown') return;
+    const pe = e as PointerEvent;
+    if (pe.pointerType && pe.pointerType !== 'mouse') return;
+
+    const now = performance.now();
+    this.lastPointerRawTs = now;
+    this.consumeMouseEvent(pe, now);
   }
 
   private handleMouseMove(e: MouseEvent): void {
     if (this.disposed || !this.pointerLocked) return;
     if (this.phase !== 'running' && this.phase !== 'countdown') return;
 
-    const dx = e.movementX;
-    const dy = e.movementY;
-    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
-
-    // Filter out single-frame browser pointer-lock spike deltas
-    if (Math.abs(dx) > 500 || Math.abs(dy) > 500) return;
-    if (performance.now() - this.lockAcquiredAtMs < 40 && (Math.abs(dx) > 180 || Math.abs(dy) > 180)) {
+    const now = performance.now();
+    // Suppress mousemove while pointerrawupdate is actively delivering deltas to avoid double-counting
+    if (this.pointerRawSupported && now - this.lastPointerRawTs < POINTER_RAW_SUPPRESS_MS) {
       return;
     }
 
-    const sensX = this.getEffectiveBaseSens();
-    const sensY = this.settings.game.separateXY
-      ? sensX * Math.max(0.1, this.settings.game.sensYRatio)
-      : sensX;
-    const yawDegPerCount = getYawForGame(this.settings.game.activeGame, this.settings.game.customYaw);
-    const activeWeapon = this.getActiveWeapon();
-    const scopeMultiplier = activeWeapon.isSniper
-      ? this.getEffectiveSniperMult()
-      : Math.max(0.1, this.settings.game.adsMultiplier);
+    this.consumeMouseEvent(e, now);
+  }
 
-    const { dYaw, dPitch } = mouseDeltaToRadians(dx, dy, {
-      sensX,
-      sensY,
-      yawDegPerCount,
-      zoomFactor: this.zoomLevel,
-      scopeMultiplier,
-      invertX: this.settings.controls.invertX,
-      invertY: this.settings.controls.invertY,
-    });
+  private consumeMouseEvent(e: MouseEvent | PointerEvent, now: number): void {
+    const maybePointer = e as PointerEvent;
+    if (typeof maybePointer.getCoalescedEvents === 'function') {
+      const coalesced = maybePointer.getCoalescedEvents();
+      if (coalesced && coalesced.length > 0) {
+        let hasNonZero = false;
+        for (let i = 0; i < coalesced.length; i++) {
+          if (coalesced[i].movementX !== 0 || coalesced[i].movementY !== 0) {
+            hasNonZero = true;
+            break;
+          }
+        }
+        if (hasNonZero) {
+          for (let i = 0; i < coalesced.length; i++) {
+            this.applyMouseDelta(coalesced[i].movementX, coalesced[i].movementY, now);
+          }
+          return;
+        }
+      }
+    }
+    this.applyMouseDelta(e.movementX, e.movementY, now);
+  }
 
-    this.yawRad += dYaw;
-    this.pitchRad = clamp(this.pitchRad + dPitch, -MAX_PITCH_RAD, MAX_PITCH_RAD);
+  private applyMouseDelta(dx: number, dy: number, now: number): void {
+    if (dx === 0 && dy === 0) return;
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+
+    // DPI-adaptive OS warp guard: rejects browser pointer-centering spikes without dropping fast high-DPI flicks
+    const dpi = Math.max(400, this.settings.game.dpi || 800);
+    if (now - this.lockAcquiredAtMs < 45) {
+      const initialGuard = Math.max(450, dpi * 0.4);
+      if (Math.abs(dx) > initialGuard || Math.abs(dy) > initialGuard) return;
+    } else {
+      const warpGuard = Math.max(1800, dpi * 1.4);
+      if (Math.abs(dx) > warpGuard || Math.abs(dy) > warpGuard) return;
+    }
+
+    this.yawRad += dx * this.radPerCountX;
+    this.pitchRad = clamp(this.pitchRad + dy * this.radPerCountY, -MAX_PITCH_RAD, MAX_PITCH_RAD);
   }
 
   private handleMouseDown(e: MouseEvent): void {
     if (this.disposed) return;
+
+    if (this.phase === 'paused') {
+      if (e.button === 0) {
+        this.resume();
+      }
+      return;
+    }
+
     if (this.phase !== 'running' && this.phase !== 'countdown') return;
 
     this.audio.unlock();
@@ -919,6 +1468,7 @@ export class AimEngine {
     } else if (e.button === 2) {
       if (this.settings.controls.adsMode === 'hold' && this.zoomLevel > 1) {
         this.zoomLevel = 1;
+        this.recomputeMouseScale();
         this.emitHud(true);
       }
     }
@@ -953,7 +1503,7 @@ export class AimEngine {
       if (
         this.phase === 'running' ||
         this.phase === 'countdown' ||
-        (this.phase === 'paused' && !dialogOpen)
+        ((this.phase === 'paused' || this.phase === 'finished') && !dialogOpen)
       ) {
         e.preventDefault();
         this.restart();
@@ -1024,6 +1574,7 @@ export class AimEngine {
         this.zoomLevel = 1;
       }
     }
+    this.recomputeMouseScale();
     this.emitHud(true);
   }
 
@@ -1032,7 +1583,9 @@ export class AimEngine {
     this.lastSlot = this.activeSlot;
     this.activeSlot = next;
     this.zoomLevel = 1;
+    this.resetRecoil();
     this.syncWeaponViewmodel();
+    this.recomputeMouseScale();
     this.audio.playWeaponSwitch();
     this.emitHud(true);
   }
@@ -1050,6 +1603,7 @@ export class AimEngine {
     const aspectId = this.settings.display.aspectRatio;
     const targetAspect = ASPECT_RATIO_VALUES[aspectId] ?? 16 / 9;
     const stretched = this.settings.display.stretched;
+    const strictAspect = Boolean(this.settings.display.strictAspectRatio);
     const renderScale = clamp(this.settings.display.renderScale || 1, 0.5, 1.5);
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
@@ -1061,7 +1615,7 @@ export class AimEngine {
       cssW = containerW;
       cssH = containerH;
       camAspect = targetAspect;
-    } else if (aspectId !== '16:9') {
+    } else if (strictAspect || aspectId !== '16:9') {
       const containerAspect = containerW / containerH;
       if (containerAspect > targetAspect) {
         cssH = containerH;
@@ -1098,6 +1652,8 @@ export class AimEngine {
       this.camera.fov = vfov;
     }
     this.camera.updateProjectionMatrix();
+    this.actualVfovDeg = Math.round(vfov * 100) / 100;
+    this.actualHfovDeg = Math.round(vfovToHfov(vfov, this.camera.aspect) * 100) / 100;
   }
 
   // =========================================================================
@@ -1108,25 +1664,37 @@ export class AimEngine {
     if (this.disposed) return;
     this.rafId = window.requestAnimationFrame(this.loop);
 
-    // Optional FPS cap
+    // Phase-accumulated FPS pacing (avoids beat-frequency halving such as 120 cap on 144Hz -> 72 FPS)
     const cap = this.settings.display.fpsCap;
     if (cap > 0) {
       const minIntervalMs = 1000 / cap;
-      if (now - this.lastRenderTs < minIntervalMs - 0.6) {
+      const toleranceMs = minIntervalMs * 0.15;
+      if (this.nextRenderTs === 0) {
+        this.nextRenderTs = now;
+      }
+      if (now < this.nextRenderTs - toleranceMs) {
         return;
       }
+      if (now - this.nextRenderTs > minIntervalMs * 2) {
+        this.nextRenderTs = now + minIntervalMs;
+      } else {
+        this.nextRenderTs += minIntervalMs;
+      }
+    } else {
+      this.nextRenderTs = 0;
     }
 
     const rawDtMs = Math.max(0.2, now - this.lastFrameTs);
     this.lastFrameTs = now;
-    this.lastRenderTs = now;
 
     // Smooth FPS/frametime with gentle EMA
     const clampedFrameMs = Math.min(200, rawDtMs);
     this.smoothedFrameMs += (clampedFrameMs - this.smoothedFrameMs) * 0.14;
 
+    // Separate wall-clock delta (capped at 0.25s) from fixed stability physics delta (capped at 0.05s)
+    const wallDt = Math.min(0.25, rawDtMs / 1000);
     const dt = Math.min(0.05, rawDtMs / 1000);
-    this.stepSimulation(dt, now);
+    this.stepSimulation(dt, wallDt, now);
 
     if (this.renderer && this.webglAvailable) {
       this.renderer.render(this.scene, this.camera);
@@ -1137,10 +1705,23 @@ export class AimEngine {
     }
   };
 
-  private stepSimulation(dt: number, now: number): void {
+  private stepSimulation(dt: number, wallDt: number, now: number): void {
     this.idleTimeSec += dt;
     this.sceneBuilder.update(dt, this.idleTimeSec);
     this.effects.update(dt);
+
+    // Smooth live quick-tweak target rescaling across all phases (idle/running/paused)
+    const scaleLerp = 1 - Math.exp(-18 * dt);
+    for (let i = 0; i < this.targets.length; i++) {
+      const t = this.targets[i];
+      const curScale = t.handle.group.scale.x;
+      const diff = t.targetGroupScale - curScale;
+      if (Math.abs(diff) > 0.001) {
+        t.handle.group.scale.setScalar(curScale + diff * scaleLerp);
+      } else if (curScale !== t.targetGroupScale) {
+        t.handle.group.scale.setScalar(t.targetGroupScale);
+      }
+    }
 
     // Smooth zoom FOV interpolation (instant feel for snipers, crisp transition for rifles)
     const activeWeapon = this.getActiveWeapon();
@@ -1154,8 +1735,24 @@ export class AimEngine {
       this.updateCameraProjection();
     }
 
-    // Visual camera recoil & dynamic crosshair error recovery
-    this.camKickPitch *= Math.exp(-22 * dt);
+    // Unified camera recoil & dynamic crosshair error recovery
+    if (this.burstResetTimerSec > 0) {
+      this.burstResetTimerSec = Math.max(0, this.burstResetTimerSec - dt);
+      if (this.burstResetTimerSec === 0) {
+        this.burstShotCount = 0;
+      }
+    }
+    const recoilRate = this.isTacticalRecoilEnabled()
+      ? this.lmbDown && this.burstResetTimerSec > 0.14
+        ? 5.5
+        : 13.5
+      : 22;
+    const recoilDecay = Math.exp(-recoilRate * dt);
+    this.recoilPitchRad *= recoilDecay;
+    this.recoilYawRad *= recoilDecay;
+    if (Math.abs(this.recoilPitchRad) < 1e-5) this.recoilPitchRad = 0;
+    if (Math.abs(this.recoilYawRad) < 1e-5) this.recoilYawRad = 0;
+
     this.fireErrorNorm = Math.max(0, this.fireErrorNorm - dt * 4.2);
 
     if (this.phase === 'idle') {
@@ -1174,15 +1771,17 @@ export class AimEngine {
     }
 
     if (this.phase === 'countdown') {
-      this.countdownRemaining -= dt;
-      const ceilInt = Math.ceil(this.countdownRemaining);
-      if (ceilInt > 0 && ceilInt < this.lastCountdownInt) {
-        this.lastCountdownInt = ceilInt;
-        this.audio.playCountdown(false);
-        this.emitHud(true, now);
-      }
-      if (this.countdownRemaining <= 0) {
-        this.enterRunningPhase();
+      if (this.pointerLockStatus !== 'error' || isAutomatedBrowser()) {
+        this.countdownRemaining -= wallDt;
+        const ceilInt = Math.ceil(this.countdownRemaining);
+        if (ceilInt > 0 && ceilInt < this.lastCountdownInt) {
+          this.lastCountdownInt = ceilInt;
+          this.audio.playCountdown(false);
+          this.emitHud(true, now);
+        }
+        if (this.countdownRemaining <= 0) {
+          this.enterRunningPhase();
+        }
       }
       this.applyCameraTransform(0);
       this.viewmodel.update(dt, {
@@ -1202,14 +1801,53 @@ export class AimEngine {
       return;
     }
 
-    // Active running phase
-    this.elapsedSec += dt;
+    if (this.pointerLockStatus === 'error' && !isAutomatedBrowser()) {
+      this.applyCameraTransform(0);
+      return;
+    }
+
+    // Active running phase (pause-safe wall clock)
+    this.elapsedSec += wallDt;
+    this.cachedTrackingValid = false;
+    this.cachedTrackingTargetId = null;
+    this.cachedTrackingHit = null;
+
+    // Auto-clear preaim angular error HUD badge after 1.6s
+    if (this.preaimErrorTimerSec > 0) {
+      this.preaimErrorTimerSec -= wallDt;
+      if (this.preaimErrorTimerSec <= 0) {
+        this.preaimErrorTimerSec = 0;
+        this.preaimLastErrorDeg = null;
+      }
+    }
+
+    // BPM metronome pulse
+    if (this.settings.training.metronomeEnabled) {
+      const bpm = clamp(this.settings.training.metronomeBpm || 120, 60, 220);
+      const beatIntervalSec = 60 / bpm;
+      this.metronomeAccumSec += wallDt;
+      if (this.metronomeAccumSec >= beatIntervalSec) {
+        if (this.metronomeAccumSec >= beatIntervalSec * 2) {
+          this.metronomeAccumSec %= beatIntervalSec;
+        } else {
+          this.metronomeAccumSec -= beatIntervalSec;
+        }
+        const accent = this.metronomeBeatCount % 4 === 0;
+        this.metronomeBeatCount += 1;
+        this.metronomeBeatSeq += 1;
+        this.audio.playMetronomeTick(accent);
+        this.emitHud(true, now);
+      }
+    } else if (this.metronomeAccumSec > 0 || this.metronomeBeatCount > 0) {
+      this.metronomeAccumSec = 0;
+      this.metronomeBeatCount = 0;
+    }
 
     // Player movement & counter-strafe physics
     const strafeSign = this.updatePlayerMovement(dt);
     const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
     this.moveErrorNorm = clamp(
-      (Math.max(0, horizSpeed - COUNTER_STRAFE_THRESHOLD) / 4.65) + (this.playerGrounded ? 0 : 0.65),
+      Math.max(0, horizSpeed - COUNTER_STRAFE_THRESHOLD) / 4.65 + (this.playerGrounded ? 0 : 0.65),
       0,
       1,
     );
@@ -1225,62 +1863,58 @@ export class AimEngine {
       }
     }
 
-    // Update target movement, peek occlusion, preaim measurement, and despawn timers
+    // Update target movement, multi-probe peek occlusion, preaim measurement, and despawn timers
     this.updateActiveTargets(dt, now);
 
-    // Auto-fire for automatic weapons (non-tracking, or subtle ticks for tracking)
+    // Auto-fire for automatic weapons (or continuous tracking evaluation)
     if (this.scenario.scoringMode === 'tracking') {
-      this.updateTracking(dt, now);
+      this.updateTracking(dt, wallDt);
     } else if (this.lmbDown && this.pointerLocked) {
       if (this.activeSlot !== 'melee' && this.getActiveWeapon().automatic) {
         this.tryFire(false);
       }
     }
 
-    // Record angular trajectory frame for biomechanics & sensitivity diagnosis
+    // Record angular trajectory frame for biomechanics & sensitivity diagnosis (using unified effective pose)
+    const effYawDeg = this.getEffectiveYawDeg();
+    const effPitchDeg = this.getEffectivePitchDeg();
+    const isTrackingMode = this.scenario.scoringMode === 'tracking';
     const primaryTarget = this.findClosestTargetForTrajectory();
     if (primaryTarget) {
-      const eye = this.getEyePosition(this.tmpVecA);
+      const eye = this.getEyePosition(this.tmpEye);
       const aimPt = primaryTarget.handle.getAimPointWorld(
-        this.tmpVecB,
+        this.tmpAimPt,
         primaryTarget.handle.shape === 'bot',
       );
-      const angles = worldPointToYawPitchDeg(eye, aimPt);
+      worldPointToYawPitchDegInto(eye, aimPt, this.tmpAngles);
       let velYaw = 0;
       let velPitch = 0;
       if (primaryTarget.hasPrevAngles && dt > 1e-4) {
-        velYaw = wrapDeg(angles.yawDeg - primaryTarget.prevYawDeg) / dt;
-        velPitch = (angles.pitchDeg - primaryTarget.prevPitchDeg) / dt;
+        velYaw = wrapDeg(this.tmpAngles.yawDeg - primaryTarget.prevYawDeg) / dt;
+        velPitch = (this.tmpAngles.pitchDeg - primaryTarget.prevPitchDeg) / dt;
       }
-      primaryTarget.prevYawDeg = angles.yawDeg;
-      primaryTarget.prevPitchDeg = angles.pitchDeg;
+      primaryTarget.prevYawDeg = this.tmpAngles.yawDeg;
+      primaryTarget.prevPitchDeg = this.tmpAngles.pitchDeg;
       primaryTarget.hasPrevAngles = true;
 
-      const onTarget =
-        this.scenario.scoringMode === 'tracking' ? this.isCrosshairOnTarget(primaryTarget) !== null : false;
+      const onTarget = isTrackingMode ? this.getTrackingHitCached(primaryTarget) !== null : false;
 
       this.tracker.recordFrame(
         dt,
-        this.yawRad * RAD_TO_DEG,
-        this.pitchRad * RAD_TO_DEG,
+        effYawDeg,
+        effPitchDeg,
         {
           id: primaryTarget.id,
-          yawDeg: angles.yawDeg,
-          pitchDeg: angles.pitchDeg,
+          yawDeg: this.tmpAngles.yawDeg,
+          pitchDeg: this.tmpAngles.pitchDeg,
           velYawDegPerSec: velYaw,
           velPitchDegPerSec: velPitch,
           onTarget,
         },
-        this.scenario.scoringMode === 'tracking',
+        isTrackingMode,
       );
     } else {
-      this.tracker.recordFrame(
-        dt,
-        this.yawRad * RAD_TO_DEG,
-        this.pitchRad * RAD_TO_DEG,
-        null,
-        this.scenario.scoringMode === 'tracking',
-      );
+      this.tracker.recordFrame(dt, effYawDeg, effPitchDeg, null, isTrackingMode);
     }
 
     // Flash-dodge subsystem
@@ -1298,8 +1932,8 @@ export class AimEngine {
       leftHanded: this.settings.display.leftHanded,
     });
 
-    // Check run time limit (skipped in freeplay mode)
-    if (!this.settings.training.freeplayMode && this.elapsedSec >= this.runDurationSec) {
+    // Check run time limit (skipped only in active freeplay mode without session override)
+    if (!this.isFreeplayActive() && this.elapsedSec >= this.runDurationSec) {
       this.elapsedSec = this.runDurationSec;
       this.finishRun(0);
     }
@@ -1318,8 +1952,8 @@ export class AimEngine {
       this.playerPos.z,
     );
     this.camera.rotation.set(
-      clamp(this.pitchRad + this.camKickPitch + idlePitch, -MAX_PITCH_RAD, MAX_PITCH_RAD),
-      this.yawRad + idleYaw,
+      clamp(this.getEffectivePitchRad() + idlePitch, -MAX_PITCH_RAD, MAX_PITCH_RAD),
+      this.getEffectiveYawRad() + idleYaw,
       0,
       'YXZ',
     );
@@ -1439,8 +2073,8 @@ export class AimEngine {
       this.playerVel.z = Math.min(0, this.playerVel.z);
     }
 
-    // Circle vs AABB collision clamp against solid cover boxes
-    const boxes = this.sceneBuilder.getCoverBoxes();
+    // Circle vs AABB collision clamp against solid cover boxes (movement collision uses forShooting = false)
+    const boxes = this.sceneBuilder.getCoverBoxes(false);
     for (const box of boxes) {
       const closestX = clamp(this.playerPos.x, box.min.x, box.max.x);
       const closestZ = clamp(this.playerPos.z, box.min.z, box.max.z);
@@ -1503,11 +2137,13 @@ export class AimEngine {
     if (now - this.lastFireMs < weapon.fireRateMs) return;
     this.lastFireMs = now;
 
-    // Audio & recoil kick
-    this.audio.playGunshot(weapon.soundProfile);
-    this.viewmodel.triggerRecoil(weapon.recoilKick, false);
-    this.camKickPitch = Math.min(0.024, this.camKickPitch + weapon.recoilKick * 0.0085);
-    this.fireErrorNorm = Math.min(1, this.fireErrorNorm + 0.35 + weapon.recoilKick * 0.45);
+    // Sync camera immediately so mouse deltas received since the previous rAF take effect with zero 1-frame lag
+    this.applyCameraTransform(this.idleTimeSec);
+    this.camera.updateMatrixWorld();
+
+    // Capture exact effective aiming pose matching camera center crosshair BEFORE adding this shot's recoil kick
+    const shotYawDeg = this.getEffectiveYawDeg();
+    const shotPitchDeg = this.getEffectivePitchDeg();
 
     // Counter-strafe evaluation
     const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
@@ -1524,37 +2160,43 @@ export class AimEngine {
       spreadDeg += weapon.moveSpreadDeg * moveRatio;
       if (!this.playerGrounded) spreadDeg += weapon.moveSpreadDeg * 0.65;
     }
-    if (this.scenario.requireScope && this.zoomLevel <= 1.01) {
+    if (this.isScopeRequired() && this.zoomLevel <= 1.01) {
       spreadDeg += Math.max(5.5, weapon.moveSpreadDeg);
     }
 
-    const eye = this.getEyePosition(this.tmpVecA);
-    const shotDir = this.computeShotDirection(spreadDeg, this.tmpVecB);
+    const eye = this.getEyePosition(this.tmpEye);
+    const shotDir = this.computeShotDirection(spreadDeg, this.tmpShotDir);
+    const muzzleWorld = this.viewmodel.getMuzzleWorldPosition(this.camera, this.tmpMuzzle);
 
-    // 1. Check solid cover occlusion first
-    const coverHit = this.raycastCoverBoxes(eye, shotDir, 90);
+    // 1. Check solid cover occlusion first (forShooting = true clears lowering Iso shield immediately)
+    const coverHit = this.raycastCoverBoxes(eye, shotDir, 90, true);
     const maxTargetDist = coverHit ? coverHit.dist : 90;
 
     // 2. Raycast against visible active targets
-    const hitMeshes: THREE.Object3D[] = [];
-    for (const t of this.targets) {
+    this.tmpHitMeshes.length = 0;
+    for (let i = 0; i < this.targets.length; i++) {
+      const t = this.targets[i];
       if (!t.handle.group.visible) continue;
-      for (const m of t.handle.hitMeshes) hitMeshes.push(m);
+      const meshes = t.handle.hitMeshes;
+      for (let j = 0; j < meshes.length; j++) {
+        this.tmpHitMeshes.push(meshes[j]);
+      }
     }
 
     this.raycaster.set(eye, shotDir);
     this.raycaster.near = 0.05;
     this.raycaster.far = maxTargetDist;
-    const intersections = this.raycaster.intersectObjects(hitMeshes, false);
+    const intersections = this.raycaster.intersectObjects(this.tmpHitMeshes, false);
 
-    let tracerEnd = this.tmpVecC.copy(eye).addScaledVector(shotDir, 45);
-    const muzzleWorld = this.viewmodel.getMuzzleWorldPosition(this.camera, this.tmpVecD);
+    // Trigger gunshot audio, viewmodel impulse, and dynamic crosshair bloom
+    this.audio.playGunshot(weapon.soundProfile);
+    this.viewmodel.triggerRecoil(weapon.recoilKick, false);
+    this.fireErrorNorm = Math.min(1, this.fireErrorNorm + 0.35 + weapon.recoilKick * 0.45);
 
+    const tracerEnd = this.tmpTracerEnd.copy(eye).addScaledVector(shotDir, 45);
     this.shots += 1;
 
-    // Identify reference target for biomechanics missOffset recording
-    const refTarget = this.findClosestTargetForTrajectory();
-
+    let resolvedTargetHit = false;
     if (intersections.length > 0) {
       const hit = intersections[0];
       const userData = hit.object.userData as TargetUserData | undefined;
@@ -1566,56 +2208,81 @@ export class AimEngine {
       }
 
       if (target && userData) {
-        const worldNormal = this.getIntersectionWorldNormal(hit, shotDir);
-        this.processTargetShotHit(target, userData.zone === 'head', hit.point, worldNormal, now);
-        this.emitHud(true, now);
-        return;
+        const worldNormal = this.getIntersectionWorldNormal(hit, shotDir, this.tmpHitNormal);
+        this.processTargetShotHit(
+          target,
+          userData.zone === 'head',
+          hit.point,
+          worldNormal,
+          shotYawDeg,
+          shotPitchDeg,
+        );
+        resolvedTargetHit = true;
       }
     }
 
-    // Shot missed targets (either hit cover wall, room environment, or sky)
-    if (coverHit) {
-      tracerEnd.copy(coverHit.point);
-      this.effects.spawnDecal(coverHit.point, coverHit.normal, this.settings.display.missDecal);
-    } else {
-      this.raycaster.set(eye, shotDir);
-      this.raycaster.near = 0.1;
-      this.raycaster.far = 90;
-      const envHits = this.raycaster.intersectObjects(this.sceneBuilder.getEnvironmentMeshes(), false);
-      if (envHits.length > 0) {
-        const eh = envHits[0];
-        tracerEnd.copy(eh.point);
-        const normal = this.getIntersectionWorldNormal(eh, shotDir);
-        this.effects.spawnDecal(eh.point, normal, this.settings.display.missDecal);
+    if (!resolvedTargetHit) {
+      // Shot missed targets (either hit cover wall, room environment, or sky)
+      if (coverHit) {
+        tracerEnd.copy(coverHit.point);
+        this.effects.spawnDecal(coverHit.point, coverHit.normal, this.settings.display.missDecal);
+      } else {
+        this.raycaster.set(eye, shotDir);
+        this.raycaster.near = 0.1;
+        this.raycaster.far = 90;
+        const envHits = this.raycaster.intersectObjects(
+          this.sceneBuilder.getEnvironmentMeshes(),
+          false,
+        );
+        if (envHits.length > 0) {
+          const eh = envHits[0];
+          tracerEnd.copy(eh.point);
+          const normal = this.getIntersectionWorldNormal(eh, shotDir, this.tmpHitNormal);
+          this.effects.spawnDecal(eh.point, normal, this.settings.display.missDecal);
+        }
+      }
+
+      if (this.settings.training.showTracers) {
+        this.effects.spawnTracer(muzzleWorld, tracerEnd);
+      }
+
+      this.streak = 0;
+      const refTarget = this.findClosestTargetForTrajectory();
+      if (refTarget) {
+        const isBotRef = refTarget.handle.shape === 'bot';
+        const aimPt = refTarget.handle.getAimPointWorld(this.tmpAimPt, isBotRef);
+        worldPointToYawPitchDegInto(eye, aimPt, this.tmpAngles);
+        const dist = Math.max(1, eye.distanceTo(aimPt));
+        const approxRadiusDeg = this.computeTargetRadiusDeg(refTarget, isBotRef, dist);
+        this.tracker.recordShot({
+          yawDeg: shotYawDeg,
+          pitchDeg: shotPitchDeg,
+          targetYawDeg: this.tmpAngles.yawDeg,
+          targetPitchDeg: this.tmpAngles.pitchDeg,
+          hit: false,
+          headshot: false,
+          isKill: false,
+          targetRadiusDeg: approxRadiusDeg,
+        });
       }
     }
 
-    if (this.settings.training.showTracers) {
-      this.effects.spawnTracer(muzzleWorld, tracerEnd);
-    }
-
-    this.streak = 0;
-    if (refTarget) {
-      const aimPt = refTarget.handle.getAimPointWorld(
-        new THREE.Vector3(),
-        refTarget.handle.shape === 'bot',
-      );
-      const tAngles = worldPointToYawPitchDeg(eye, aimPt);
-      const dist = Math.max(1, eye.distanceTo(aimPt));
-      const approxRadiusDeg = Math.atan2(refTarget.baseRadius, dist) * RAD_TO_DEG;
-      this.tracker.recordShot({
-        yawDeg: this.yawRad * RAD_TO_DEG,
-        pitchDeg: this.pitchRad * RAD_TO_DEG,
-        targetYawDeg: tAngles.yawDeg,
-        targetPitchDeg: tAngles.pitchDeg,
-        hit: false,
-        headshot: false,
-        isKill: false,
-        targetRadiusDeg: approxRadiusDeg,
-      });
+    // Apply this shot's recoil kick AFTER evaluating hit detection and recording shot telemetry
+    if (this.phase === 'running') {
+      this.applyShotRecoilKick(weapon);
     }
 
     this.emitHud(true, now);
+  }
+
+  private computeTargetRadiusDeg(target: ActiveTarget, isHeadAim: boolean, dist: number): number {
+    const safeDist = Math.max(1, dist);
+    if (target.handle.shape === 'bot') {
+      const botScale = clamp(this.scenario.targetRadius * this.quickTweak.sizeMultiplier, 0.45, 2.2);
+      const radiusM = (isHeadAim ? 0.15 : 0.24) * botScale;
+      return Math.atan2(radiusM, safeDist) * RAD_TO_DEG;
+    }
+    return Math.atan2(target.baseRadius, safeDist) * RAD_TO_DEG;
   }
 
   private processTargetShotHit(
@@ -1623,9 +2290,12 @@ export class AimEngine {
     isHeadZone: boolean,
     hitPoint: THREE.Vector3,
     hitNormal: THREE.Vector3,
-    now: number,
+    shotYawDeg: number,
+    shotPitchDeg: number,
   ): void {
-    const eye = this.getEyePosition(new THREE.Vector3());
+    const eye = this.getEyePosition(this.tmpEye);
+    const runNow = this.runClockMs;
+    const pan = computeStereoPan(eye, this.yawRad, hitPoint);
 
     // Special Schulte 4x4 grid handling
     if (this.scenario.scoringMode === 'schulte') {
@@ -1634,8 +2304,9 @@ export class AimEngine {
         return;
       }
 
-      const aimPt = target.handle.getAimPointWorld(new THREE.Vector3(), false);
-      const tAngles = worldPointToYawPitchDeg(eye, aimPt);
+      const aimPt = target.handle.getAimPointWorld(this.tmpAimPt, false);
+      worldPointToYawPitchDegInto(eye, aimPt, this.tmpAngles);
+      const dist = Math.max(1, eye.distanceTo(aimPt));
 
       if (target.gridNumber === this.schulteNext) {
         target.gridCleared = true;
@@ -1650,45 +2321,32 @@ export class AimEngine {
 
         const refMs = target.visibleAtMs ?? target.spawnedAtMs;
         if (this.hits === 1) {
-          this.tracker.recordReaction(now - refMs);
+          this.tracker.recordReaction(runNow - refMs);
         }
 
         this.score += 150 + Math.min(80, this.streak * 8);
         this.triggerHitMarker(isFinalTile ? 'kill' : 'body');
-        this.audio.playHit(isFinalTile, isFinalTile);
+        this.audio.playHit(isFinalTile, isFinalTile, { pan, comboStreak: this.streak });
         this.effects.spawnDecal(hitPoint, hitNormal, this.settings.display.hitDecal);
         if (this.settings.training.showKillParticles) {
-          this.effects.spawnKillBurst(hitPoint, '#00D4C0', isFinalTile ? 14 : 10);
+          this.effects.spawnKillBurst(hitPoint, '#00D4C0', isFinalTile ? 14 : 10, false);
         }
 
         this.tracker.recordShot({
-          yawDeg: this.yawRad * RAD_TO_DEG,
-          pitchDeg: this.pitchRad * RAD_TO_DEG,
-          targetYawDeg: tAngles.yawDeg,
-          targetPitchDeg: tAngles.pitchDeg,
+          yawDeg: shotYawDeg,
+          pitchDeg: shotPitchDeg,
+          targetYawDeg: this.tmpAngles.yawDeg,
+          targetPitchDeg: this.tmpAngles.pitchDeg,
           hit: true,
           headshot: false,
           isKill: true,
+          targetRadiusDeg: this.computeTargetRadiusDeg(target, false, dist),
         });
 
         if (this.schulteNext >= 16) {
           const remaining = Math.max(0, this.runDurationSec - this.elapsedSec);
           const speedBonus = Math.round(remaining * 45);
           this.finishRun(speedBonus);
-        } else {
-          // Point trajectory flick tracker toward the next number tile
-          const nextTile = this.targets.find((t) => t.gridNumber === this.schulteNext);
-          if (nextTile) {
-            const np = nextTile.handle.getAimPointWorld(new THREE.Vector3(), false);
-            const na = worldPointToYawPitchDeg(eye, np);
-            this.tracker.beginFlick(
-              this.yawRad * RAD_TO_DEG,
-              this.pitchRad * RAD_TO_DEG,
-              nextTile.id,
-              na.yawDeg,
-              na.pitchDeg,
-            );
-          }
         }
       } else {
         // Out-of-order click -> amber error flash
@@ -1709,16 +2367,18 @@ export class AimEngine {
     if (headshotOnly && !isHeadZone) {
       this.streak = 0;
       this.effects.spawnDecal(hitPoint, hitNormal, this.settings.display.missDecal);
-      const headPt = target.handle.getAimPointWorld(new THREE.Vector3(), true);
-      const tAngles = worldPointToYawPitchDeg(eye, headPt);
+      const headPt = target.handle.getAimPointWorld(this.tmpAimPt, true);
+      worldPointToYawPitchDegInto(eye, headPt, this.tmpAngles);
+      const dist = Math.max(1, eye.distanceTo(headPt));
       this.tracker.recordShot({
-        yawDeg: this.yawRad * RAD_TO_DEG,
-        pitchDeg: this.pitchRad * RAD_TO_DEG,
-        targetYawDeg: tAngles.yawDeg,
-        targetPitchDeg: tAngles.pitchDeg,
+        yawDeg: shotYawDeg,
+        pitchDeg: shotPitchDeg,
+        targetYawDeg: this.tmpAngles.yawDeg,
+        targetPitchDeg: this.tmpAngles.pitchDeg,
         hit: false,
         headshot: false,
         isKill: false,
+        targetRadiusDeg: this.computeTargetRadiusDeg(target, true, dist),
       });
       return;
     }
@@ -1733,10 +2393,10 @@ export class AimEngine {
     this.streak += 1;
     this.maxStreak = Math.max(this.maxStreak, this.streak);
 
+    const reactionBaseMs = target.visibleAtMs ?? target.spawnedAtMs;
     if (target.firstHitAtMs === null) {
-      target.firstHitAtMs = now;
-      const reactionBase = target.visibleAtMs ?? target.spawnedAtMs;
-      this.tracker.recordReaction(now - reactionBase);
+      target.firstHitAtMs = runNow;
+      this.tracker.recordReaction(runNow - reactionBaseMs);
     }
 
     target.hp = Math.max(0, target.hp - damage);
@@ -1747,46 +2407,53 @@ export class AimEngine {
     const hitColor = this.getEffectiveHitColor();
     this.effects.spawnDecal(hitPoint, hitNormal, this.settings.display.hitDecal);
 
-    const aimPt = target.handle.getAimPointWorld(new THREE.Vector3(), isHead || target.handle.shape === 'bot');
-    const tAngles = worldPointToYawPitchDeg(eye, aimPt);
+    const preferHead = isHead || target.handle.shape === 'bot';
+    const aimPt = target.handle.getAimPointWorld(this.tmpAimPt, preferHead);
+    worldPointToYawPitchDegInto(eye, aimPt, this.tmpAngles);
+    const dist = Math.max(1, eye.distanceTo(aimPt));
     this.tracker.recordShot({
-      yawDeg: this.yawRad * RAD_TO_DEG,
-      pitchDeg: this.pitchRad * RAD_TO_DEG,
-      targetYawDeg: tAngles.yawDeg,
-      targetPitchDeg: tAngles.pitchDeg,
+      yawDeg: shotYawDeg,
+      pitchDeg: shotPitchDeg,
+      targetYawDeg: this.tmpAngles.yawDeg,
+      targetPitchDeg: this.tmpAngles.pitchDeg,
       hit: true,
       headshot: isHead,
       isKill,
+      targetRadiusDeg: this.computeTargetRadiusDeg(target, preferHead, dist),
     });
 
     if (isKill) {
       this.kills += 1;
-      const ttkMs = target.firstHitAtMs !== null ? now - target.firstHitAtMs : 0;
+      // Pause-safe TTK from target spawn/visible to kill (1-tap kills report TTK == reactionMs)
+      const ttkMs = Math.max(0, runNow - reactionBaseMs);
       this.tracker.recordTtk(ttkMs);
 
       const basePts = this.scenario.scoringMode === 'reaction' ? 160 : 100;
       const headBonus = isHead ? 45 : 0;
-      const reactionMs = now - (target.visibleAtMs ?? target.spawnedAtMs);
       const speedBonus =
         this.scenario.scoringMode === 'reaction' || this.scenario.scoringMode === 'duel'
-          ? Math.round(clamp((850 - reactionMs) / 8, 0, 90))
+          ? Math.round(clamp((850 - ttkMs) / 8, 0, 90))
           : Math.min(40, this.streak * 2);
       this.score += basePts + headBonus + speedBonus;
 
       this.triggerHitMarker('kill');
-      this.audio.playHit(isHead, true);
+      this.audio.playHit(isHead, true, { pan, comboStreak: this.streak });
 
       if (this.settings.training.showKillParticles) {
-        const burstPos =
-          target.handle.shape === 'bot' ? hitPoint : target.position;
-        this.effects.spawnKillBurst(burstPos, isHead ? '#FFE066' : hitColor, 12);
+        const burstPos = target.handle.shape === 'bot' ? hitPoint : target.position;
+        this.effects.spawnKillBurst(
+          burstPos,
+          isHead ? '#FFE066' : hitColor,
+          isHead ? 16 : 12,
+          isHead,
+        );
       }
 
       this.removeTarget(target);
 
-      // Check finite target kill limit (e.g., custom duel limits)
+      // Check finite target kill limit (bypassed only in active freeplay mode without session override)
       if (
-        !this.settings.training.freeplayMode &&
+        !this.isFreeplayActive() &&
         this.scenario.totalTargetsLimit &&
         this.kills >= this.scenario.totalTargetsLimit
       ) {
@@ -1795,31 +2462,45 @@ export class AimEngine {
       }
 
       this.scheduleReplacementSpawn();
-      this.seedInitialFlick();
     } else {
       // Non-lethal hit (e.g. target switching / duel body shot)
       this.score += isHead ? 35 : 18;
       this.triggerHitMarker(isHead ? 'head' : 'body');
-      this.audio.playHit(isHead, false);
+      this.audio.playHit(isHead, false, { pan, comboStreak: this.streak });
     }
   }
 
-  private updateTracking(dt: number, now: number): void {
+  private updateTracking(dt: number, wallDt: number): void {
     if (this.targets.length === 0) return;
 
     const target = this.targets[0];
-    const hitInfo = this.isCrosshairOnTarget(target);
+    const hitInfo = this.getTrackingHitCached(target);
     const onTarget = hitInfo !== null;
+    const eye = this.getEyePosition(this.tmpEye);
 
     if (onTarget) {
-      this.onTargetSec += dt;
+      this.onTargetSec = Math.min(this.elapsedSec, this.onTargetSec + wallDt);
       const isHead = hitInfo.isHead;
       this.score += (isHead ? 135 : 100) * dt;
       target.hitFlash = Math.min(1, target.hitFlash + dt * 11);
       if (target.firstHitAtMs === null) {
-        target.firstHitAtMs = now;
-        this.tracker.recordReaction(now - (target.visibleAtMs ?? target.spawnedAtMs));
+        const runNow = this.runClockMs;
+        target.firstHitAtMs = runNow;
+        this.tracker.recordReaction(runNow - (target.visibleAtMs ?? target.spawnedAtMs));
       }
+
+      if (this.settings.training.trackingAudioFeedback) {
+        this.trackingAudioAccum += dt;
+        if (this.trackingAudioAccum >= TRACKING_AUDIO_INTERVAL_SEC) {
+          this.trackingAudioAccum -= TRACKING_AUDIO_INTERVAL_SEC;
+          const pan = computeStereoPan(eye, this.yawRad, hitInfo.point);
+          this.audio.playTrackingTick(isHead, { pan });
+        }
+      } else {
+        this.trackingAudioAccum = 0;
+      }
+    } else {
+      this.trackingAudioAccum = Math.min(this.trackingAudioAccum, TRACKING_AUDIO_INTERVAL_SEC * 0.5);
     }
 
     // Both hovering AND holding LMB score cleanly; holding LMB adds tactile hit ticks & tracers
@@ -1836,17 +2517,17 @@ export class AimEngine {
         if (onTarget) {
           this.hits += 1;
           if (hitInfo.isHead) this.headshots += 1;
-          this.audio.playHit(hitInfo.isHead, false);
+          const pan = computeStereoPan(eye, this.yawRad, hitInfo.point);
+          this.audio.playHit(hitInfo.isHead, false, { pan });
           this.triggerHitMarker(hitInfo.isHead ? 'head' : 'body');
           if (this.settings.training.showTracers) {
-            const muzzle = this.viewmodel.getMuzzleWorldPosition(this.camera, this.tmpVecD);
+            const muzzle = this.viewmodel.getMuzzleWorldPosition(this.camera, this.tmpMuzzle);
             this.effects.spawnTracer(muzzle, hitInfo.point, '#80FFEA');
           }
         } else if (this.settings.training.showTracers) {
-          const eye = this.getEyePosition(this.tmpVecA);
-          const fwd = this.computeShotDirection(0, this.tmpVecB);
-          const muzzle = this.viewmodel.getMuzzleWorldPosition(this.camera, this.tmpVecD);
-          this.effects.spawnTracer(muzzle, this.tmpVecC.copy(eye).addScaledVector(fwd, 32));
+          const fwd = this.computeShotDirection(0, this.tmpShotDir);
+          const muzzle = this.viewmodel.getMuzzleWorldPosition(this.camera, this.tmpMuzzle);
+          this.effects.spawnTracer(muzzle, this.tmpTracerEnd.copy(eye).addScaledVector(fwd, 32));
         }
       }
     } else {
@@ -1854,37 +2535,44 @@ export class AimEngine {
     }
   }
 
-  private isCrosshairOnTarget(target: ActiveTarget): { point: THREE.Vector3; isHead: boolean } | null {
+  private getTrackingHitCached(target: ActiveTarget): TrackingHitResult | null {
+    if (this.cachedTrackingValid && this.cachedTrackingTargetId === target.id) {
+      return this.cachedTrackingHit;
+    }
+    this.cachedTrackingTargetId = target.id;
+    this.cachedTrackingHit = this.isCrosshairOnTarget(target);
+    this.cachedTrackingValid = true;
+    return this.cachedTrackingHit;
+  }
+
+  private isCrosshairOnTarget(target: ActiveTarget): TrackingHitResult | null {
     if (!target.handle.group.visible) return null;
-    const eye = this.getEyePosition(this.tmpVecA);
-    const fwd = this.computeShotDirection(0, this.tmpVecB);
-    const coverHit = this.raycastCoverBoxes(eye, fwd, 90);
+    const eye = this.getEyePosition(this.tmpEye);
+    const fwd = this.computeShotDirection(0, this.tmpShotDir);
+    const coverHit = this.raycastCoverBoxes(eye, fwd, 90, true);
     this.raycaster.set(eye, fwd);
     this.raycaster.near = 0.05;
     this.raycaster.far = coverHit ? coverHit.dist : 90;
     const hits = this.raycaster.intersectObjects(target.handle.hitMeshes, false);
     if (hits.length === 0) return null;
     const ud = hits[0].object.userData as TargetUserData | undefined;
-    return {
-      point: hits[0].point.clone(),
-      isHead: target.handle.shape === 'bot' && ud?.zone === 'head',
-    };
+    this.tmpTrackHitPt.copy(hits[0].point);
+    this.tmpTrackHit.isHead = target.handle.shape === 'bot' && ud?.zone === 'head';
+    return this.tmpTrackHit;
   }
 
   private computeShotDirection(spreadDeg: number, out: THREE.Vector3): THREE.Vector3 {
-    this.tmpEuler.set(this.pitchRad, this.yawRad, 0, 'YXZ');
+    this.tmpEuler.set(this.getEffectivePitchRad(), this.getEffectiveYawRad(), 0, 'YXZ');
     this.tmpQuat.setFromEuler(this.tmpEuler);
     out.set(0, 0, -1).applyQuaternion(this.tmpQuat);
 
     if (spreadDeg > 0.001) {
       const r = Math.sqrt(Math.random()) * spreadDeg * DEG_TO_RAD;
       const theta = Math.random() * Math.PI * 2;
-      const localSpread = new THREE.Vector3(
-        Math.sin(r) * Math.cos(theta),
-        Math.sin(r) * Math.sin(theta),
-        -Math.cos(r),
-      ).applyQuaternion(this.tmpQuat);
-      out.copy(localSpread).normalize();
+      this.tmpSpreadLocal
+        .set(Math.sin(r) * Math.cos(theta), Math.sin(r) * Math.sin(theta), -Math.cos(r))
+        .applyQuaternion(this.tmpQuat);
+      out.copy(this.tmpSpreadLocal).normalize();
     }
     return out;
   }
@@ -1893,53 +2581,78 @@ export class AimEngine {
     origin: THREE.Vector3,
     dir: THREE.Vector3,
     maxDist: number,
-  ): { dist: number; point: THREE.Vector3; normal: THREE.Vector3 } | null {
-    const boxes = this.sceneBuilder.getCoverBoxes();
+    forShooting = true,
+  ): CoverHitResult | null {
+    const boxes = this.sceneBuilder.getCoverBoxes(forShooting);
     if (boxes.length === 0) return null;
 
     this.tmpRay.set(origin, dir);
     let bestDist = maxDist;
-    let bestPoint: THREE.Vector3 | null = null;
     let bestBox: THREE.Box3 | null = null;
 
-    for (const box of boxes) {
+    for (let i = 0; i < boxes.length; i++) {
+      const box = boxes[i];
       const hit = this.tmpRay.intersectBox(box, this.tmpHitPt);
       if (!hit) continue;
       const d = origin.distanceTo(hit);
       if (d > 0.01 && d < bestDist) {
         bestDist = d;
-        bestPoint = hit.clone();
+        this.tmpCoverBestPt.copy(hit);
         bestBox = box;
       }
     }
 
-    if (!bestPoint || !bestBox) return null;
-    return {
-      dist: bestDist,
-      point: bestPoint,
-      normal: computeBoxHitNormal(bestBox, bestPoint),
-    };
+    if (!bestBox) return null;
+    this.tmpCoverHit.dist = bestDist;
+    computeBoxHitNormalInto(bestBox, this.tmpCoverBestPt, this.tmpCoverNormal);
+    return this.tmpCoverHit;
   }
 
-  private isPointOccludedFromEye(eye: THREE.Vector3, worldPoint: THREE.Vector3): boolean {
-    const dir = worldPoint.clone().sub(eye);
-    const dist = dir.length();
+  private isPointOccludedFromEye(
+    eye: THREE.Vector3,
+    worldPoint: THREE.Vector3,
+    forShooting = true,
+  ): boolean {
+    this.tmpOccDir.subVectors(worldPoint, eye);
+    const dist = this.tmpOccDir.length();
     if (dist < 0.2) return false;
-    dir.divideScalar(dist);
-    return this.raycastCoverBoxes(eye, dir, dist - 0.12) !== null;
+    this.tmpOccDir.divideScalar(dist);
+    return this.raycastCoverBoxes(eye, this.tmpOccDir, dist - 0.12, forShooting) !== null;
+  }
+
+  /**
+   * Multi-probe bot cover occlusion: checks head center, left/right head edges, and left/right shoulders.
+   * Returns false (visible) as soon as the first probe has clear line of sight.
+   */
+  private isTargetOccludedFromEye(eye: THREE.Vector3, handle: TargetHandle): boolean {
+    if (handle.shape === 'bot') {
+      handle.group.updateMatrixWorld();
+      for (let i = 0; i < BOT_OCCLUSION_PROBES.length; i++) {
+        const probe = BOT_OCCLUSION_PROBES[i];
+        this.tmpLocalProbe.set(probe[0], probe[1], probe[2]);
+        this.tmpWorldProbe.copy(this.tmpLocalProbe).applyMatrix4(handle.group.matrixWorld);
+        if (!this.isPointOccludedFromEye(eye, this.tmpWorldProbe, true)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    const aimPt = handle.getAimPointWorld(this.tmpWorldProbe, false);
+    return this.isPointOccludedFromEye(eye, aimPt, true);
   }
 
   private getIntersectionWorldNormal(
     hit: THREE.Intersection,
     shotDir: THREE.Vector3,
+    out: THREE.Vector3,
   ): THREE.Vector3 {
     if (hit.face) {
-      const normalMatrix = new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld);
-      const n = hit.face.normal.clone().applyMatrix3(normalMatrix).normalize();
-      if (n.dot(shotDir) > 0) n.negate();
-      return n;
+      this.tmpNormalMat.getNormalMatrix(hit.object.matrixWorld);
+      out.copy(hit.face.normal).applyMatrix3(this.tmpNormalMat).normalize();
+      if (out.dot(shotDir) > 0) out.negate();
+      return out;
     }
-    return shotDir.clone().negate();
+    return out.copy(shotDir).negate();
   }
 
   private triggerHitMarker(kind: LiveHudSnapshot['hitMarker']['kind']): void {
@@ -1989,7 +2702,7 @@ export class AimEngine {
   private scheduleReplacementSpawn(): void {
     if (this.scenario.arena === 'iso_duel' && this.scenario.allowPlayerMove) {
       // Briefly pulse up the player-side hex barrier between attack rounds
-      this.sceneBuilder.setIsoPlayerShieldLowered(false);
+      this.setIsoPlayerShield(false, true);
     }
     if (this.scenario.spawnDelayMaxMs > 0) {
       const delayMs = randRange(this.scenario.spawnDelayMinMs, this.scenario.spawnDelayMaxMs);
@@ -2008,13 +2721,14 @@ export class AimEngine {
       numbers[j] = tmp;
     }
 
-    const scale = clamp(this.scenario.targetRadius * this.quickTweak.sizeMultiplier, 0.45, 1.25);
+    const sizeMult = clamp(this.quickTweak.sizeMultiplier || 1, 0.5, 2.0);
+    const scale = clamp(this.scenario.targetRadius * sizeMult, 0.45, 1.25);
     const colStep = Math.max(this.scenario.minSpacing, 1.38 * scale);
     const rowStep = Math.max(this.scenario.minSpacing * 0.92, 1.28 * scale);
     const z = -Math.max(8, this.scenario.distanceMin);
     const minCenterY = 0.72 + 1.5 * rowStep;
     const centerY = Math.max(minCenterY, this.scenario.spawnCenterY);
-    const now = performance.now();
+    const runNow = this.runClockMs;
 
     for (let idx = 0; idx < 16; idx++) {
       const row = Math.floor(idx / 4);
@@ -2034,6 +2748,7 @@ export class AimEngine {
       });
       handle.group.position.set(x, y, z);
       this.targetsGroup.add(handle.group);
+      const initialGroupScale = handle.group.scale.x || 1;
 
       this.targets.push({
         id,
@@ -2043,9 +2758,12 @@ export class AimEngine {
         hp: 1,
         maxHp: 1,
         baseRadius: 0.6 * scale,
+        initialGroupScale,
+        targetGroupScale: initialGroupScale,
+        spawnSizeMult: sizeMult,
         hitFlash: 0,
-        spawnedAtMs: now,
-        visibleAtMs: now,
+        spawnedAtMs: runNow,
+        visibleAtMs: runNow,
         firstHitAtMs: null,
         lifetimeRemainingSec: 0,
         hasLifetime: false,
@@ -2054,6 +2772,8 @@ export class AimEngine {
         strafeTimer: 0,
         pauseTimer: 0,
         stridePhase: 0,
+        smoothLeanRad: 0,
+        footstepAccumDist: 0,
         verticalVel: 0,
         jumpTimer: 0,
         orbitPhase: 0,
@@ -2067,6 +2787,8 @@ export class AimEngine {
         peekTargetX: x,
         peekHoldTimer: 0,
         gridNumber,
+        gridRow: row,
+        gridCol: col,
         gridCleared: false,
         gridErrorTimer: 0,
         wasOccluded: false,
@@ -2080,9 +2802,10 @@ export class AimEngine {
 
   private spawnSingleTarget(forIdlePreview: boolean): void {
     const id = `t-${++this.targetSeq}`;
-    const effRadius = this.scenario.targetRadius * this.quickTweak.sizeMultiplier;
+    const sizeMult = clamp(this.quickTweak.sizeMultiplier || 1, 0.5, 2.0);
+    const effRadius = this.scenario.targetRadius * sizeMult;
     const maxHp = Math.max(1, this.scenario.targetHp);
-    const speedMult = this.quickTweak.speedMultiplier;
+    const speedMult = clamp(this.quickTweak.speedMultiplier || 1, 0.5, 2.0);
 
     const handle = createTarget({
       targetId: id,
@@ -2091,6 +2814,7 @@ export class AimEngine {
       maxHp,
       sceneSettings: this.settings.scene,
     });
+    const initialGroupScale = handle.group.scale.x || 1;
 
     const isBot = this.scenario.targetShape === 'bot';
     const distMin = Math.max(6, this.scenario.distanceMin);
@@ -2110,9 +2834,11 @@ export class AimEngine {
     let peekHoldTimer = 0;
 
     const move = this.scenario.movement;
+    const isPreaimSpawn =
+      this.scenario.spawnStyle === 'preaim_corridor' || this.scenario.arena === 'preaim_corridor';
 
     if (move === 'peek') {
-      // angle-hold: emerges right from behind peek_corner wall (x in [-11.6, -0.6], z = -14.5)
+      // angle-hold / jiggle-peek: emerges from behind peek_corner wall (x in [-11.6, -0.6], z = -14.5)
       z = -16.0;
       peekHideX = -2.15;
       const roll = Math.random();
@@ -2134,7 +2860,7 @@ export class AimEngine {
     } else if (move === 'iso_peek') {
       // iso_duel: 2 enemy glowing hex shields at x = ±2.8, z = -14.6 (width 3.4 each)
       if (this.scenario.arena === 'iso_duel' && this.scenario.allowPlayerMove && !forIdlePreview) {
-        this.sceneBuilder.setIsoPlayerShieldLowered(true);
+        this.setIsoPlayerShield(true, true);
       }
       z = -randRange(Math.max(15.8, distMin), Math.max(16.6, distMax));
       peekSide = Math.random() < 0.5 ? -1 : 1;
@@ -2151,8 +2877,8 @@ export class AimEngine {
         peekStage = 'peeking_out';
       }
       peekHoldTimer = Math.max(0.55, this.scenario.targetLifetimeSec * 0.75 || 1.3);
-    } else if (this.scenario.arena === 'preaim_corridor' && this.scenario.id === 'preaim-peek') {
-      const eye = this.getEyePosition(new THREE.Vector3());
+    } else if (isPreaimSpawn) {
+      const eye = this.getEyePosition(this.tmpEye);
       const spot = this.pickPreaimSpot(eye, forIdlePreview);
       x = spot.x;
       z = spot.z;
@@ -2185,6 +2911,12 @@ export class AimEngine {
       handle.group.rotation.y = Math.atan2(this.playerPos.x - x, this.playerPos.z - z);
     }
     this.targetsGroup.add(handle.group);
+    handle.group.updateMatrixWorld();
+
+    const eye = this.getEyePosition(this.tmpEye);
+    if (isBot) {
+      handle.updateOutlineDistance?.(eye.distanceTo(handle.group.position));
+    }
 
     const speed = randRange(this.scenario.speedMin, this.scenario.speedMax) * speedMult;
     const strafeDir = Math.random() < 0.5 ? -1 : 1;
@@ -2198,10 +2930,8 @@ export class AimEngine {
       );
     }
 
-    const eye = this.getEyePosition(new THREE.Vector3());
-    const aimPt = handle.getAimPointWorld(new THREE.Vector3(), isBot);
-    const occluded = this.isPointOccludedFromEye(eye, aimPt);
-    const now = performance.now();
+    const occluded = this.isTargetOccludedFromEye(eye, handle);
+    const runNow = this.runClockMs;
 
     const hasLifetime =
       !forIdlePreview &&
@@ -2209,6 +2939,7 @@ export class AimEngine {
       move !== 'peek' &&
       move !== 'iso_peek';
 
+    const botScale = clamp(effRadius, 0.45, 2.2);
     this.targets.push({
       id,
       handle,
@@ -2216,10 +2947,13 @@ export class AimEngine {
       velocity,
       hp: maxHp,
       maxHp,
-      baseRadius: isBot ? 0.22 * effRadius : effRadius,
+      baseRadius: isBot ? 0.22 * botScale : effRadius,
+      initialGroupScale,
+      targetGroupScale: initialGroupScale,
+      spawnSizeMult: sizeMult,
       hitFlash: 0,
-      spawnedAtMs: now,
-      visibleAtMs: occluded ? null : now,
+      spawnedAtMs: runNow,
+      visibleAtMs: occluded ? null : runNow,
       firstHitAtMs: null,
       lifetimeRemainingSec: this.scenario.targetLifetimeSec,
       hasLifetime,
@@ -2231,6 +2965,8 @@ export class AimEngine {
       ),
       pauseTimer: 0,
       stridePhase: Math.random() * Math.PI * 2,
+      smoothLeanRad: 0,
+      footstepAccumDist: peekStage === 'peeking_out' ? 0.75 : 0,
       verticalVel: 0,
       jumpTimer: randRange(1.6, 3.4),
       orbitPhase: Math.random() * Math.PI * 2,
@@ -2244,6 +2980,8 @@ export class AimEngine {
       peekTargetX,
       peekHoldTimer,
       gridNumber: -1,
+      gridRow: -1,
+      gridCol: -1,
       gridCleared: false,
       gridErrorTimer: 0,
       wasOccluded: occluded,
@@ -2252,6 +2990,11 @@ export class AimEngine {
       prevPitchDeg: 0,
       hasPrevAngles: false,
     });
+
+    // For single-target scenarios, anchor the flick segment right when the lone target spawns visibly
+    if (!forIdlePreview && this.phase === 'running' && this.targets.length === 1 && !occluded) {
+      this.tracker.setAnchor(this.getEffectiveYawDeg(), this.getEffectivePitchDeg());
+    }
   }
 
   private pickPreaimSpot(
@@ -2264,11 +3007,20 @@ export class AimEngine {
     const opposite = PREAIM_SPOTS.filter((s) => s.lane !== this.lastPreaimLane);
     const pool = opposite.length > 0 ? opposite : PREAIM_SPOTS;
 
-    // Prefer spots currently occluded from player eye so peeking out measures authentic preaim error
-    const occluded = pool.filter((s) =>
-      this.isPointOccludedFromEye(eye, new THREE.Vector3(s.x, 1.56, s.z)),
+    // Prefer spots fully occluded (head + shoulders) so peeking out measures authentic preaim error
+    const fullyOccluded = pool.filter(
+      (s) =>
+        this.isPointOccludedFromEye(eye, this.tmpAuxPt.set(s.x, 1.56, s.z), true) &&
+        this.isPointOccludedFromEye(eye, this.tmpAuxPt.set(s.x - 0.3, 1.29, s.z), true) &&
+        this.isPointOccludedFromEye(eye, this.tmpAuxPt.set(s.x + 0.3, 1.29, s.z), true),
     );
-    const candidates = occluded.length > 0 ? occluded : pool;
+    const headOccluded =
+      fullyOccluded.length > 0
+        ? fullyOccluded
+        : pool.filter((s) =>
+            this.isPointOccludedFromEye(eye, this.tmpAuxPt.set(s.x, 1.56, s.z), true),
+          );
+    const candidates = headOccluded.length > 0 ? headOccluded : pool;
     const chosen = candidates[Math.floor(Math.random() * candidates.length)];
     this.lastPreaimLane = chosen.lane;
     return chosen;
@@ -2320,6 +3072,7 @@ export class AimEngine {
 
   private updateIdleTargets(dt: number): void {
     const move = this.scenario.movement;
+    const eye = this.getEyePosition(this.tmpEye);
     for (let i = 0; i < this.targets.length; i++) {
       const t = this.targets[i];
       if (t.handle.shape === 'sphere' && move !== 'static' && move !== 'center_return') {
@@ -2330,11 +3083,13 @@ export class AimEngine {
         t.stridePhase += dt * 1.6;
         if (move === 'strafe' || move === 'erratic' || move === 'kinetic') {
           const offset = Math.sin(this.idleTimeSec * 0.85 + i * 1.7) * 1.1;
+          const vel = Math.cos(this.idleTimeSec * 0.85 + i * 1.7) * 0.85 * 1.1;
           t.handle.group.position.x = t.position.x + offset;
-          t.handle.setStride(this.idleTimeSec * 4.2 + i, 0.35);
+          t.handle.setStride(this.idleTimeSec * 4.2 + i, 0.35, clamp(-vel * 0.04, -0.1, 0.1));
         } else {
-          t.handle.setStride(t.stridePhase, 0.04);
+          t.handle.setStride(t.stridePhase, 0.04, 0);
         }
+        t.handle.updateOutlineDistance?.(eye.distanceTo(t.handle.group.position));
       }
     }
   }
@@ -2343,10 +3098,14 @@ export class AimEngine {
     const move = this.scenario.movement;
     const halfW = Math.max(1.0, this.scenario.spawnWidth * 0.5);
     const halfH = Math.max(0.2, this.scenario.spawnHeight * 0.5);
-    const speedMult = this.quickTweak.speedMultiplier;
+    const speedMult = clamp(this.quickTweak.speedMultiplier || 1, 0.5, 2.0);
     const hitColor = this.getEffectiveHitColor();
     const baseColor = this.settings.scene.targetColor;
-    const eye = this.getEyePosition(new THREE.Vector3());
+    const eye = this.getEyePosition(this.tmpEye);
+    const runNow = this.runClockMs;
+    const botCounterStrafePause = Boolean(this.scenario.botCounterStrafePause);
+    const measurePreaim = Boolean(this.scenario.measurePreaim);
+    const leanLerp = 1 - Math.exp(-14 * dt);
 
     for (let i = this.targets.length - 1; i >= 0; i--) {
       const t = this.targets[i];
@@ -2388,8 +3147,8 @@ export class AimEngine {
               Math.max(0.2, this.scenario.strafeIntervalMin),
               Math.max(0.35, this.scenario.strafeIntervalMax),
             );
-            // Realistic occasional counter-strafe micro-pause in 1v1 duel
-            if (this.scenario.id === 'adad-duel' && Math.random() < 0.48) {
+            // Realistic occasional counter-strafe micro-pause when enabled declaratively on scenario
+            if (botCounterStrafePause && Math.random() < 0.48) {
               t.pauseTimer = randRange(0.12, 0.24);
             }
           }
@@ -2581,45 +3340,67 @@ export class AimEngine {
         }
       }
 
-      // Sync mesh transform & bot animations
+      // Sync mesh transform, distance-aware bot outline, lateral strafe lean, and peek footsteps
       t.handle.group.position.copy(t.position);
       if (isBot) {
-        t.handle.group.rotation.y = Math.atan2(
-          this.playerPos.x - t.position.x,
-          this.playerPos.z - t.position.z,
-        );
-        const movedDist = Math.hypot(t.position.x - prevX, t.position.z - prevZ);
+        const toPlayerX = this.playerPos.x - t.position.x;
+        const toPlayerZ = this.playerPos.z - t.position.z;
+        t.handle.group.rotation.y = Math.atan2(toPlayerX, toPlayerZ);
+
+        const dist = eye.distanceTo(t.position);
+        t.handle.updateOutlineDistance?.(dist);
+
+        const moveDx = t.position.x - prevX;
+        const moveDz = t.position.z - prevZ;
+        const movedDist = Math.hypot(moveDx, moveDz);
         const instSpeed = dt > 1e-4 ? movedDist / dt : 0;
+
+        // Compute horizontal strafe lean relative to bot's facing right axis
+        const fwdLen = Math.max(1e-4, Math.hypot(toPlayerX, toPlayerZ));
+        const botRightX = toPlayerZ / fwdLen;
+        const botRightZ = -toPlayerX / fwdLen;
+        const latVel = dt > 1e-4 ? (moveDx * botRightX + moveDz * botRightZ) / dt : 0;
+        const targetLean =
+          instSpeed > 0.25 && t.position.y <= 0.05
+            ? clamp((-latVel / 5.4) * 0.11, -0.14, 0.14)
+            : 0;
+        t.smoothLeanRad += (targetLean - t.smoothLeanRad) * leanLerp;
+
         if (instSpeed > 0.25 && t.position.y <= 0.05) {
           t.stridePhase += dt * (4.5 + instSpeed * 1.65);
-          t.handle.setStride(t.stridePhase, clamp(instSpeed / 5.4, 0, 1));
+          t.handle.setStride(t.stridePhase, clamp(instSpeed / 5.4, 0, 1), t.smoothLeanRad);
+
+          if ((move === 'peek' || move === 'iso_peek') && t.peekStage === 'peeking_out') {
+            t.footstepAccumDist += movedDist;
+            if (t.footstepAccumDist >= 1.35) {
+              t.footstepAccumDist = 0;
+              const pan = computeStereoPan(eye, this.yawRad, t.position);
+              const distanceAtten = clamp(16 / Math.max(8, dist), 0.35, 0.9);
+              this.audio.playBotFootstep({ pan, distanceAtten });
+            }
+          }
         } else {
-          t.handle.setStride(t.stridePhase, 0);
+          t.handle.setStride(t.stridePhase, 0, t.smoothLeanRad);
         }
       }
 
-      // Exact occlusion transition detection (pure reaction time + preaim-peek angular error!)
-      const aimPt = t.handle.getAimPointWorld(new THREE.Vector3(), isBot);
-      const nowOccluded = this.isPointOccludedFromEye(eye, aimPt);
+      // Multi-probe cover occlusion detection (pause-safe pure reaction time + preaim angular error)
+      const nowOccluded = this.isTargetOccludedFromEye(eye, t.handle);
       if (t.visibleAtMs === null && !nowOccluded) {
-        t.visibleAtMs = now;
-        // Start flick segment cleanly right as peeking target becomes visible
-        const angles = worldPointToYawPitchDeg(eye, aimPt);
-        this.tracker.beginFlick(
-          this.yawRad * RAD_TO_DEG,
-          this.pitchRad * RAD_TO_DEG,
-          t.id,
-          angles.yawDeg,
-          angles.pitchDeg,
-        );
+        t.visibleAtMs = runNow;
+        if (this.targets.length === 1) {
+          this.tracker.setAnchor(this.getEffectiveYawDeg(), this.getEffectivePitchDeg());
+        }
       }
 
-      if (this.scenario.id === 'preaim-peek' && !t.preaimMeasured && t.wasOccluded && !nowOccluded) {
+      if (measurePreaim && !t.preaimMeasured && t.wasOccluded && !nowOccluded) {
         t.preaimMeasured = true;
-        const camFwd = this.computeShotDirection(0, new THREE.Vector3());
-        const toHead = aimPt.clone().sub(eye).normalize();
-        const errDeg = Math.acos(clamp(camFwd.dot(toHead), -1, 1)) * RAD_TO_DEG;
+        const aimPt = t.handle.getAimPointWorld(this.tmpAimPt, isBot);
+        const camFwd = this.computeShotDirection(0, this.tmpShotDir);
+        this.tmpAuxPt.subVectors(aimPt, eye).normalize();
+        const errDeg = Math.acos(clamp(camFwd.dot(this.tmpAuxPt), -1, 1)) * RAD_TO_DEG;
         this.preaimLastErrorDeg = Math.round(errDeg * 10) / 10;
+        this.preaimErrorTimerSec = PREAIM_BADGE_DURATION_SEC;
         this.tracker.recordPreaimError(errDeg);
         this.emitHud(true, now);
       }
@@ -2660,18 +3441,22 @@ export class AimEngine {
       return this.targets.find((t) => t.gridNumber === this.schulteNext && !t.gridCleared) ?? null;
     }
 
-    const eye = this.getEyePosition(new THREE.Vector3());
-    const curYaw = this.yawRad * RAD_TO_DEG;
-    const curPitch = this.pitchRad * RAD_TO_DEG;
+    const eye = this.getEyePosition(this.tmpEye);
+    const curYaw = this.getEffectiveYawDeg();
+    const curPitch = this.getEffectivePitchDeg();
 
     let best: ActiveTarget | null = null;
     let bestDist = Infinity;
 
-    for (const t of this.targets) {
+    for (let i = 0; i < this.targets.length; i++) {
+      const t = this.targets[i];
       if (t.visibleAtMs === null) continue;
-      const aimPt = t.handle.getAimPointWorld(new THREE.Vector3(), t.handle.shape === 'bot');
-      const ang = worldPointToYawPitchDeg(eye, aimPt);
-      const d = Math.hypot(wrapDeg(curYaw - ang.yawDeg), curPitch - ang.pitchDeg);
+      const aimPt = t.handle.getAimPointWorld(this.tmpAuxPt, t.handle.shape === 'bot');
+      worldPointToYawPitchDegInto(eye, aimPt, this.tmpClosestAngles);
+      const d = Math.hypot(
+        wrapDeg(curYaw - this.tmpClosestAngles.yawDeg),
+        curPitch - this.tmpClosestAngles.pitchDeg,
+      );
       if (d < bestDist) {
         bestDist = d;
         best = t;
@@ -2679,21 +3464,6 @@ export class AimEngine {
     }
 
     return best;
-  }
-
-  private seedInitialFlick(): void {
-    const t = this.findClosestTargetForTrajectory();
-    if (!t) return;
-    const eye = this.getEyePosition(new THREE.Vector3());
-    const aimPt = t.handle.getAimPointWorld(new THREE.Vector3(), t.handle.shape === 'bot');
-    const ang = worldPointToYawPitchDeg(eye, aimPt);
-    this.tracker.beginFlick(
-      this.yawRad * RAD_TO_DEG,
-      this.pitchRad * RAD_TO_DEG,
-      t.id,
-      ang.yawDeg,
-      ang.pitchDeg,
-    );
   }
 
   // =========================================================================
@@ -2827,51 +3597,67 @@ export class AimEngine {
     };
 
     this.flashWarningDir = this.computeFlashWarningDir(endPos);
-    this.audio.playFlashThrow();
+    const eye = this.getEyePosition(this.tmpEye);
+    const throwPan = computeStereoPan(eye, this.yawRad, startPos);
+    this.audio.playFlashThrow({ pan: throwPan });
     this.emitHud(true);
   }
 
   private computeFlashWarningDir(orbPos: THREE.Vector3): 'left' | 'right' | 'center' {
-    const eye = this.getEyePosition(new THREE.Vector3());
-    const toOrb = orbPos.clone().sub(eye);
-    toOrb.y = 0;
-    if (toOrb.lengthSq() < 1e-4) return 'center';
-    toOrb.normalize();
+    const dx = orbPos.x - this.playerPos.x;
+    const dz = orbPos.z - this.playerPos.z;
+    const len = Math.hypot(dx, dz);
+    if (len < 1e-4) return 'center';
 
-    const right = new THREE.Vector3(Math.cos(this.yawRad), 0, -Math.sin(this.yawRad));
-    const lat = toOrb.dot(right);
+    const lat = (dx * Math.cos(this.yawRad) - dz * Math.sin(this.yawRad)) / len;
     if (lat < -0.22) return 'left';
     if (lat > 0.22) return 'right';
     return 'center';
   }
 
   private detonateFlashOrb(orbPos: THREE.Vector3): void {
-    const eye = this.getEyePosition(new THREE.Vector3());
-    const toOrb = orbPos.clone().sub(eye).normalize();
-    const camFwd = this.computeShotDirection(0, new THREE.Vector3());
-    const angleDeg = Math.acos(clamp(camFwd.dot(toOrb), -1, 1)) * RAD_TO_DEG;
+    const eye = this.getEyePosition(this.tmpEye);
+    const occluded = this.isPointOccludedFromEye(eye, orbPos, true);
+    const evaluation = evaluateFlashDetonation({
+      eyePos: eye,
+      camYawRad: this.yawRad,
+      orbPos,
+      occluded,
+    });
 
     this.flashesTotal += 1;
 
-    if (angleDeg > 95) {
-      this.flashesDodged += 1;
-      this.flashFeedbackText = '成功背闪！';
-      this.flashFeedbackTimerSec = 1.35;
-      this.audio.playFlashDodge();
-    } else if (angleDeg >= 50) {
-      const ratio = 1 - (angleDeg - 50) / 45;
-      const blind = 0.38 + ratio * 0.4;
-      this.blindAlpha = Math.max(this.blindAlpha, blind);
-      this.blindHoldSec = Math.max(this.blindHoldSec, 0.06);
-      this.flashFeedbackText = '部分致盲';
-      this.flashFeedbackTimerSec = 1.35;
-      this.audio.playFlashPop(blind);
-    } else {
-      this.blindAlpha = 1.0;
-      this.blindHoldSec = 0.18;
-      this.flashFeedbackText = '全白致盲！';
-      this.flashFeedbackTimerSec = 1.45;
-      this.audio.playFlashPop(1.0);
+    switch (evaluation.outcome) {
+      case 'occluded':
+        this.flashesDodged += 1;
+        this.flashFeedbackText = '掩体遮挡免盲！';
+        this.flashFeedbackTimerSec = 1.35;
+        this.audio.playFlashDodge();
+        break;
+
+      case 'dodged':
+        this.flashesDodged += 1;
+        this.blindAlpha = Math.max(this.blindAlpha, evaluation.blindRatio);
+        this.flashFeedbackText = '成功背闪！';
+        this.flashFeedbackTimerSec = 1.35;
+        this.audio.playFlashDodge();
+        break;
+
+      case 'partial':
+        this.blindAlpha = Math.max(this.blindAlpha, evaluation.blindRatio);
+        this.blindHoldSec = Math.max(this.blindHoldSec, evaluation.holdSec);
+        this.flashFeedbackText = '部分致盲';
+        this.flashFeedbackTimerSec = 1.35;
+        this.audio.playFlashPop(evaluation.blindRatio, { pan: evaluation.pan });
+        break;
+
+      case 'blind':
+        this.blindAlpha = Math.max(this.blindAlpha, evaluation.blindRatio);
+        this.blindHoldSec = Math.max(this.blindHoldSec, evaluation.holdSec);
+        this.flashFeedbackText = '全白致盲！';
+        this.flashFeedbackTimerSec = 1.45;
+        this.audio.playFlashPop(evaluation.blindRatio, { pan: evaluation.pan });
+        break;
     }
   }
 
@@ -2916,9 +3702,15 @@ export class AimEngine {
     const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
     const frameTimeMs = Math.round(this.smoothedFrameMs * 10) / 10;
     const fps = frameTimeMs > 0.1 ? Math.round(1000 / frameTimeMs) : 0;
-    const remaining = this.settings.training.freeplayMode
+    const remaining = this.isFreeplayActive()
       ? this.runDurationSec
       : Math.max(0, this.runDurationSec - this.elapsedSec);
+    const pbPaceDelta =
+      this.pbTargetScore !== null && this.runDurationSec > 0
+        ? Math.round(
+            this.score - this.pbTargetScore * clamp(this.elapsedSec / this.runDurationSec, 0, 1),
+          )
+        : null;
 
     return {
       phase: this.phase,
@@ -2938,6 +3730,12 @@ export class AimEngine {
       frameTimeMs,
       rawInputActive: this.rawInputActive,
       pointerLocked: this.pointerLocked,
+      pointerLockStatus: this.pointerLockStatus,
+      actualHfovDeg: this.actualHfovDeg,
+      actualVfovDeg: this.actualVfovDeg,
+      pbTargetScore: this.pbTargetScore,
+      pbPaceDelta,
+      metronomeBeatSeq: this.metronomeBeatSeq,
       playerSpeed: Math.round(horizSpeed * 100) / 100,
       counterStrafeClean: horizSpeed <= COUNTER_STRAFE_THRESHOLD && this.playerGrounded,
       isScoped: this.activeSlot === 'primary' && this.zoomLevel > 1.01,
@@ -2952,8 +3750,7 @@ export class AimEngine {
       },
       hitMarker: { ...this.hitMarker },
       schulteNext: this.scenario.scoringMode === 'schulte' ? this.schulteNext : undefined,
-      preaimLastErrorDeg:
-        this.scenario.id === 'preaim-peek' ? this.preaimLastErrorDeg : undefined,
+      preaimLastErrorDeg: this.scenario.measurePreaim ? this.preaimLastErrorDeg : undefined,
       moveErrorNorm: this.moveErrorNorm,
       fireErrorNorm: this.fireErrorNorm,
     };
@@ -3000,6 +3797,8 @@ export class AimEngine {
       undershootRate: summary.undershootRate,
       pathEfficiency: summary.pathEfficiency,
       durationSec,
+      pathSampleCount: summary.pathSampleCount,
+      trackingSampleSec: summary.trackingSampleSec,
     });
 
     const p = this.settings.peripherals;
@@ -3040,26 +3839,34 @@ export class AimEngine {
       maxStreak: this.maxStreak,
       missOffsets: summary.missOffsets,
       velocitySamples: summary.velocitySamples,
+      pathSampleCount: summary.pathSampleCount,
+      trackingSampleSec: summary.trackingSampleSec,
+      metricsVersion: 2,
       diagnosis,
       peripheralTag,
     };
   }
 }
 
-function worldPointToYawPitchDeg(
+function worldPointToYawPitchDegInto(
   eye: THREE.Vector3,
   target: THREE.Vector3,
-): { yawDeg: number; pitchDeg: number } {
+  out: YawPitchDeg,
+): YawPitchDeg {
   const dx = target.x - eye.x;
   const dy = target.y - eye.y;
   const dz = target.z - eye.z;
   const horiz = Math.hypot(dx, dz);
-  const yawDeg = Math.atan2(-dx, -dz) * RAD_TO_DEG;
-  const pitchDeg = Math.atan2(dy, Math.max(1e-5, horiz)) * RAD_TO_DEG;
-  return { yawDeg, pitchDeg };
+  out.yawDeg = Math.atan2(-dx, -dz) * RAD_TO_DEG;
+  out.pitchDeg = Math.atan2(dy, Math.max(1e-5, horiz)) * RAD_TO_DEG;
+  return out;
 }
 
-function computeBoxHitNormal(box: THREE.Box3, pt: THREE.Vector3): THREE.Vector3 {
+function computeBoxHitNormalInto(
+  box: THREE.Box3,
+  pt: THREE.Vector3,
+  out: THREE.Vector3,
+): THREE.Vector3 {
   const dMinX = Math.abs(pt.x - box.min.x);
   const dMaxX = Math.abs(pt.x - box.max.x);
   const dMinY = Math.abs(pt.y - box.min.y);
@@ -3067,12 +3874,16 @@ function computeBoxHitNormal(box: THREE.Box3, pt: THREE.Vector3): THREE.Vector3 
   const dMinZ = Math.abs(pt.z - box.min.z);
   const dMaxZ = Math.abs(pt.z - box.max.z);
   const minD = Math.min(dMinX, dMaxX, dMinY, dMaxY, dMinZ, dMaxZ);
-  if (minD === dMinX) return new THREE.Vector3(-1, 0, 0);
-  if (minD === dMaxX) return new THREE.Vector3(1, 0, 0);
-  if (minD === dMinY) return new THREE.Vector3(0, -1, 0);
-  if (minD === dMaxY) return new THREE.Vector3(0, 1, 0);
-  if (minD === dMinZ) return new THREE.Vector3(0, 0, -1);
-  return new THREE.Vector3(0, 0, 1);
+  if (minD === dMinX) return out.set(-1, 0, 0);
+  if (minD === dMaxX) return out.set(1, 0, 0);
+  if (minD === dMinY) return out.set(0, -1, 0);
+  if (minD === dMaxY) return out.set(0, 1, 0);
+  if (minD === dMinZ) return out.set(0, 0, -1);
+  return out.set(0, 0, 1);
+}
+
+function isAutomatedBrowser(): boolean {
+  return typeof navigator !== 'undefined' && Boolean(navigator.webdriver);
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
