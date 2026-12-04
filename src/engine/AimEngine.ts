@@ -5151,6 +5151,7 @@ export class AimEngine {
       maxStreak: this.maxStreak,
       missOffsets: summary.missOffsets,
       velocitySamples: summary.velocitySamples,
+      replayFrames: summary.replayFrames,
       pathSampleCount: summary.pathSampleCount,
       trackingSampleSec: summary.trackingSampleSec,
       metricsVersion: 2,
