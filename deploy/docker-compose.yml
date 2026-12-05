@@ -1,7 +1,7 @@
 services:
   web:
     image: nginx:1.27-alpine
-    container_name: mslab-local-web
+    container_name: openaim-web
     restart: unless-stopped
     ports:
       - "127.0.0.1:41880:80"
