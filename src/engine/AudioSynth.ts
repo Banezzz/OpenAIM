@@ -12,6 +12,17 @@ import type {
 } from '../core/types';
 
 type GunshotProfile = WeaponSpec['soundProfile'];
+export type ExtendedHitSoundPreset =
+  | HitSoundPreset
+  | 'crisp'
+  | 'bell'
+  | 'valorant'
+  | 'soft'
+  | 'pop'
+  | 'woodblock'
+  | 'glass';
+type InternalHitSoundPreset = ExtendedHitSoundPreset | 'bubble' | 'wood';
+
 export type TestSoundKind = 'gunshot' | 'hit' | 'headshot' | 'kill' | 'flash' | 'dodge' | 'switch';
 
 export interface TestSoundOptions {
@@ -19,9 +30,164 @@ export interface TestSoundOptions {
   flashAgent?: FlashAgentType;
   flashStyle?: FlashSoundStyle;
   meleeStyle?: MeleeWeaponStyle;
+  comboStreak?: number;
 }
 
+export const RANGE_IR_DEFAULT_DURATION_SEC = 0.082;
+export const GUNSHOT_REVERB_WET_STANDARD = 0.18;
+export const GUNSHOT_REVERB_WET_SNIPER = 0.23;
+
 const CUSTOM_AUDIO_SLOTS: readonly CustomAudioSlot[] = ['gunshot', 'hit', 'headshot', 'kill', 'flash'];
+
+/**
+ * Builds a symmetric, bounded [-1, 1] nonlinear soft-clipping transfer curve
+ * using normalized hyperbolic tangent saturation.
+ */
+export function buildSoftClipCurve(drive = 2.15, samples = 1025): Float32Array<ArrayBuffer> {
+  const count = Math.max(3, Math.floor(samples));
+  const k = Math.max(0.25, Number.isFinite(drive) ? drive : 2.15);
+  const norm = Math.tanh(k) || 1;
+  const curve = new Float32Array(count);
+  const half = (count - 1) / 2;
+  const limit = Math.floor(count / 2);
+
+  for (let i = 0; i < limit; i++) {
+    const x = (i - half) / half; // strictly negative in [-1, 0)
+    const y = clamp(Math.tanh(x * k) / norm, -1, 1);
+    curve[i] = y;
+    curve[count - 1 - i] = -y;
+  }
+  if (count % 2 === 1) {
+    curve[(count - 1) >> 1] = 0;
+  }
+  return curve;
+}
+
+/**
+ * Deterministically populates a stereo shooting-range early-reflection impulse response
+ * (~65-95ms) combining decorrelated concrete/baffle multi-tap reflections with an
+ * exponentially decaying, air-damped high-frequency tail.
+ */
+export function populateRangeImpulseResponse(
+  left: Float32Array,
+  right: Float32Array,
+  sampleRate: number,
+): void {
+  const len = Math.min(left.length, right.length);
+  if (len <= 0) return;
+  const sr = Math.max(8000, Number.isFinite(sampleRate) ? sampleRate : 48000);
+  left.fill(0);
+  right.fill(0);
+
+  // Discrete indoor/semi-open tactical range early reflections [delaySec, gain]
+  const leftTaps: ReadonlyArray<readonly [number, number]> = [
+    [0.0042, 0.48], // Booth table / concrete floor bounce
+    [0.0089, -0.35], // Left lane acoustic baffle
+    [0.0146, 0.28], // Overhead ceiling baffle
+    [0.0214, -0.22], // Side wall secondary reflection
+    [0.0298, 0.16], // Rear booth reflection
+    [0.0415, -0.11], // Mid-range pillar slap
+    [0.0552, 0.075], // Downrange backstop reflection
+  ];
+  const rightTaps: ReadonlyArray<readonly [number, number]> = [
+    [0.0048, 0.46],
+    [0.0098, -0.33],
+    [0.0138, 0.29],
+    [0.0227, -0.21],
+    [0.0312, 0.155],
+    [0.0431, -0.105],
+    [0.0568, 0.072],
+  ];
+
+  const stampTaps = (channel: Float32Array, taps: ReadonlyArray<readonly [number, number]>) => {
+    for (const [delaySec, amp] of taps) {
+      const idx = Math.round(delaySec * sr);
+      if (idx >= 1 && idx < len - 1) {
+        channel[idx - 1] += amp * 0.24;
+        channel[idx] += amp;
+        channel[idx + 1] += amp * 0.34;
+      } else if (idx >= 0 && idx < len) {
+        channel[idx] += amp;
+      }
+    }
+  };
+
+  stampTaps(left, leftTaps);
+  stampTaps(right, rightTaps);
+
+  // Deterministic Mulberry32 PRNG for reproducible stereo diffuse air tail
+  let seed = 0x52414e47; // "RANG"
+  const nextRand = (): number => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  let lpL = 0;
+  let lpR = 0;
+  let subL = 0;
+  let subR = 0;
+  const preDelaySec = 0.0028;
+  const decayTauSec = 0.021;
+
+  for (let i = 0; i < len; i++) {
+    const t = i / sr;
+    const progress = i / len;
+    const onset = t < preDelaySec ? t / preDelaySec : 1;
+    const env = onset * Math.exp(-t / decayTauSec) * 0.34;
+
+    const rawL = nextRand() * 2 - 1;
+    const rawR = nextRand() * 2 - 1;
+
+    // Progressive air-absorption lowpass (damps harsh highs faster over time)
+    const lpAlpha = 0.54 - progress * 0.36;
+    lpL += lpAlpha * (rawL - lpL);
+    lpR += lpAlpha * (rawR - lpR);
+
+    // Gentle highpass (~150Hz) to prevent low-end mud during rapid rifle fire
+    subL += 0.022 * (lpL - subL);
+    subR += 0.022 * (lpR - subR);
+
+    left[i] += (lpL - subL) * env;
+    right[i] += (lpR - subR) * env;
+  }
+
+  // Deterministic peak normalization to a conservative 0.68 ceiling
+  let peak = 0;
+  for (let i = 0; i < len; i++) {
+    const aL = Math.abs(left[i]);
+    const aR = Math.abs(right[i]);
+    if (aL > peak) peak = aL;
+    if (aR > peak) peak = aR;
+  }
+  if (peak > 1e-6) {
+    const scale = 0.68 / peak;
+    for (let i = 0; i < len; i++) {
+      left[i] *= scale;
+      right[i] *= scale;
+    }
+  }
+}
+
+/**
+ * Allocates and fills a 2-channel shooting-range early-reflection AudioBuffer (clamped to 65-95ms).
+ */
+export function buildRangeImpulseBuffer(
+  ctx: Pick<BaseAudioContext, 'sampleRate' | 'createBuffer'>,
+  durationSec = RANGE_IR_DEFAULT_DURATION_SEC,
+): AudioBuffer {
+  const clampedDur = clamp(
+    Number.isFinite(durationSec) ? durationSec : RANGE_IR_DEFAULT_DURATION_SEC,
+    0.065,
+    0.095,
+  );
+  const sr = Math.max(8000, ctx.sampleRate || 48000);
+  const length = Math.max(64, Math.round(sr * clampedDur));
+  const buffer = ctx.createBuffer(2, length, sr);
+  populateRangeImpulseResponse(buffer.getChannelData(0), buffer.getChannelData(1), sr);
+  return buffer;
+}
 
 interface WebkitWindow extends Window {
   webkitAudioContext?: typeof AudioContext;
@@ -37,7 +203,12 @@ export class AudioSynth {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private compressor: DynamicsCompressorNode | null = null;
+  private gunBus: AudioNode | null = null;
+  private gunSniperBus: AudioNode | null = null;
+  private gunSaturator: WaveShaperNode | null = null;
+  private rangeConvolver: ConvolverNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private killPreviewStreak = 0;
   private readonly spatialRefCounts = new WeakMap<AudioNode, number>();
   private readonly customDataUrls = new Map<CustomAudioSlot, string>();
   private readonly customBuffers = new Map<CustomAudioSlot, AudioBuffer>();
@@ -107,237 +278,232 @@ export class AudioSynth {
     const now = ctx.currentTime;
     const pitchJitter = 0.97 + Math.random() * 0.06;
     const style: GunSoundStyle = styleOverride ?? this.settings.gunSoundStyle ?? 'classic';
+    const isHeavyRangeTail =
+      profile === 'operator' || profile === 'marshal' || profile === 'sheriff';
+    const gunDest = (isHeavyRangeTail ? this.gunSniperBus : this.gunBus) ?? this.masterGain;
+    const w = getGunProfileWeight(profile);
+
+    // Crisp 3-7ms mechanical hammer/chamber striker transient driving soft-clip saturation
+    this.playGunMechanicalTransient(ctx, now, style, w, vol, pitchJitter, gunDest);
 
     if (style === 'classic') {
-      this.playClassicGunshot(ctx, now, profile, vol, pitchJitter);
+      this.playClassicGunshot(ctx, now, profile, vol, pitchJitter, gunDest);
       return;
     }
 
-    const w = getGunProfileWeight(profile);
     const v = vol * w.gainScale;
     const d = w.durScale;
     const p = w.pitchScale * pitchJitter;
 
     switch (style) {
       case 'reaver': {
-        // Dark heavy sub-bass + resonant metallic bell undertone (290 -> 145 Hz eerie harmonic tail)
+        // Dark propellant blast + heavy sub-pressure punch + ominous resonant bell harmonic tail
         this.playNoiseBurst(ctx, now, {
-          duration: 0.16 * d,
-          filterType: 'lowpass',
-          freqStart: (w.isSuppressed ? 1700 : 2400) * p,
-          freqEnd: 260,
-          q: 0.9,
-          gain: v * (w.isSuppressed ? 0.34 : 0.52),
-          decay: 0.11 * d,
+          duration: 0.145 * d,
+          filterType: 'bandpass',
+          freqStart: (w.isSuppressed ? 1850 : 2650) * p,
+          freqEnd: 280,
+          q: 0.85,
+          gain: v * (w.isSuppressed ? 0.38 : 0.58),
+          attack: 0.0005,
+          decay: 0.095 * d,
+          destination: gunDest,
         });
         this.playTone(ctx, now, {
           type: 'sine',
-          freqStart: 138 * p,
-          freqEnd: 32,
-          duration: 0.17 * d,
-          gain: v * 0.72,
-          pitchDecay: 0.075 * d,
+          freqStart: 156 * p,
+          freqEnd: 34,
+          duration: 0.155 * d,
+          gain: v * 0.74,
+          attack: 0.0006,
+          pitchDecay: 0.042 * d,
+          destination: gunDest,
         });
-        // Signature ominous Reaver metallic bell drop (290 -> 145 Hz + ghostly fifth overtone)
+        // Signature ominous Reaver dark metallic bell undertone (290 -> 145 Hz + fifth overtone)
         this.playTone(ctx, now + 0.004, {
           type: 'triangle',
           freqStart: 290 * p,
           freqEnd: 145 * p,
-          duration: 0.28 * d,
-          gain: v * 0.3,
-          attack: 0.005,
-          pitchDecay: 0.21 * d,
-          lowpassHz: 1150,
+          duration: 0.26 * d,
+          gain: v * 0.28,
+          attack: 0.003,
+          pitchDecay: 0.19 * d,
+          lowpassHz: 1180,
           lowpassEndHz: 320,
+          destination: gunDest,
         });
         this.playTone(ctx, now + 0.008, {
           type: 'sine',
           freqStart: 438 * p,
           freqEnd: 218 * p,
-          duration: 0.32 * d,
-          gain: v * 0.14,
-          attack: 0.008,
-          pitchDecay: 0.24 * d,
-        });
-        this.playTone(ctx, now, {
-          type: 'sine',
-          freqStart: 870 * p,
-          freqEnd: 615 * p,
-          duration: 0.075 * d,
-          gain: v * 0.11,
-          pitchDecay: 0.055 * d,
+          duration: 0.29 * d,
+          gain: v * 0.13,
+          attack: 0.006,
+          pitchDecay: 0.22 * d,
+          destination: gunDest,
         });
         break;
       }
 
       case 'prime': {
-        // Crisp sci-fi pew/laser transient (3400 -> 900 Hz snappy FM/triangle chirp + tight low punch)
+        // Focused high-energy plasma rifle crack + tight gunpowder chest punch
+        this.playNoiseBurst(ctx, now, {
+          duration: 0.068 * d,
+          filterType: 'bandpass',
+          freqStart: (w.isSuppressed ? 2800 : 3500) * p,
+          freqEnd: 780,
+          q: 1.05,
+          gain: v * (w.isSuppressed ? 0.3 : 0.44),
+          attack: 0.0004,
+          decay: 0.045 * d,
+          destination: gunDest,
+        });
         this.playFmTone(ctx, now, {
           carrierType: 'triangle',
           modType: 'sine',
-          freqStart: (w.isSuppressed ? 3050 : 3400) * p,
-          freqEnd: (w.isSuppressed ? 820 : 900) * p,
-          modFreq: 680 * p,
-          modDepth: w.isSuppressed ? 420 : 780,
-          duration: 0.072 * Math.min(1.5, d),
-          pitchDecay: 0.042 * Math.min(1.5, d),
-          gain: v * (w.isSuppressed ? 0.3 : 0.42),
+          freqStart: (w.isSuppressed ? 2850 : 3250) * p,
+          freqEnd: (w.isSuppressed ? 760 : 860) * p,
+          modFreq: 720 * p,
+          modDepth: w.isSuppressed ? 380 : 680,
+          duration: 0.058 * Math.min(1.4, d),
+          pitchDecay: 0.028 * Math.min(1.4, d),
+          gain: v * (w.isSuppressed ? 0.28 : 0.38),
+          destination: gunDest,
         });
         this.playTone(ctx, now, {
           type: 'sine',
-          freqStart: 1950 * p,
-          freqEnd: 460 * p,
-          duration: 0.09 * d,
-          gain: v * 0.24,
-          pitchDecay: 0.048 * d,
-        });
-        // Tight clean low-end energy thump
-        this.playTone(ctx, now, {
-          type: 'sine',
-          freqStart: 190 * p,
-          freqEnd: 54,
-          duration: 0.088 * d,
-          gain: v * 0.56,
-          pitchDecay: 0.038 * d,
-        });
-        this.playNoiseBurst(ctx, now, {
-          duration: 0.036 * d,
-          filterType: 'highpass',
-          freqStart: 3200,
-          freqEnd: 1800,
-          q: 1.1,
-          gain: v * 0.16,
-          decay: 0.024 * d,
+          freqStart: 196 * p,
+          freqEnd: 52,
+          duration: 0.082 * d,
+          gain: v * 0.58,
+          attack: 0.0005,
+          pitchDecay: 0.026 * d,
+          destination: gunDest,
         });
         break;
       }
 
       case 'gaia': {
-        // Bright crystalline glass shimmer chime (2200 + 3300 Hz delicate bandpass overtone + clean crack)
+        // Crisp organic rifle crack + crystalline dual-quartz shimmer (2200 + 3300 Hz)
         this.playNoiseBurst(ctx, now, {
-          duration: 0.095 * d,
+          duration: 0.092 * d,
           filterType: 'bandpass',
-          freqStart: 2700 * p,
-          freqEnd: 920,
-          q: 1.1,
-          gain: v * (w.isSuppressed ? 0.28 : 0.44),
-          decay: 0.06 * d,
+          freqStart: 2850 * p,
+          freqEnd: 860,
+          q: 1.0,
+          gain: v * (w.isSuppressed ? 0.32 : 0.48),
+          attack: 0.00045,
+          decay: 0.058 * d,
+          destination: gunDest,
         });
-        // Clean woody-organic body punch
         this.playTone(ctx, now, {
           type: 'triangle',
-          freqStart: 215 * p,
-          freqEnd: 62,
-          duration: 0.086 * d,
-          gain: v * 0.48,
-          pitchDecay: 0.04 * d,
-          lowpassHz: 760,
+          freqStart: 222 * p,
+          freqEnd: 58,
+          duration: 0.082 * d,
+          gain: v * 0.52,
+          attack: 0.0006,
+          pitchDecay: 0.028 * d,
+          lowpassHz: 820,
+          destination: gunDest,
         });
-        // Signature crystalline dual glass harmonic overtones (2200 + 3300 Hz)
         this.playTone(ctx, now + 0.002, {
           type: 'sine',
           freqStart: 2200 * p,
           freqEnd: 2145 * p,
-          duration: 0.2 * d,
-          gain: v * 0.19,
-          attack: 0.002,
+          duration: 0.185 * d,
+          gain: v * 0.17,
+          attack: 0.0015,
           bandpassHz: 2250 * p,
-          filterQ: 2.2,
+          filterQ: 2.4,
+          destination: gunDest,
         });
-        this.playTone(ctx, now + 0.005, {
+        this.playTone(ctx, now + 0.004, {
           type: 'sine',
           freqStart: 3300 * p,
           freqEnd: 3230 * p,
-          duration: 0.165 * d,
-          gain: v * 0.14,
-          attack: 0.003,
+          duration: 0.15 * d,
+          gain: v * 0.125,
+          attack: 0.002,
           bandpassHz: 3350 * p,
-          filterQ: 2.6,
-        });
-        this.playNoiseBurst(ctx, now + 0.004, {
-          duration: 0.13 * d,
-          filterType: 'bandpass',
-          freqStart: 4200 * p,
-          freqEnd: 2900 * p,
-          q: 5.5,
-          gain: v * 0.12,
-          decay: 0.095 * d,
+          filterQ: 2.8,
+          destination: gunDest,
         });
         break;
       }
 
       case 'chaos': {
-        // Chunky heavy industrial synth thump (sawtooth lowpass sweep + dense mid snap)
-        this.playTone(ctx, now, {
-          type: 'sawtooth',
-          freqStart: 165 * p,
-          freqEnd: 36,
-          duration: 0.16 * d,
-          gain: v * 0.46,
-          pitchDecay: 0.068 * d,
-          lowpassHz: (w.isSuppressed ? 1450 : 2400) * p,
-          lowpassEndHz: 180,
-          filterQ: 2.8,
+        // Aggressive saturated heavy breech blast + industrial low-mid bark
+        this.playNoiseBurst(ctx, now, {
+          duration: 0.125 * d,
+          filterType: 'bandpass',
+          freqStart: 1950 * p,
+          freqEnd: 380,
+          q: 0.78,
+          gain: v * (w.isSuppressed ? 0.4 : 0.64),
+          attack: 0.0004,
+          decay: 0.075 * d,
+          destination: gunDest,
         });
         this.playTone(ctx, now, {
           type: 'sawtooth',
-          freqStart: 248 * p,
-          freqEnd: 74,
-          duration: 0.095 * d,
-          gain: v * 0.24,
-          pitchDecay: 0.044 * d,
-          lowpassHz: 1900,
-          lowpassEndHz: 340,
-          filterQ: 2.0,
+          freqStart: 176 * p,
+          freqEnd: 38,
+          duration: 0.135 * d,
+          gain: v * 0.44,
+          attack: 0.0005,
+          pitchDecay: 0.042 * d,
+          lowpassHz: (w.isSuppressed ? 1450 : 2350) * p,
+          lowpassEndHz: 190,
+          filterQ: 2.2,
+          destination: gunDest,
         });
         this.playTone(ctx, now, {
           type: 'sine',
-          freqStart: 128 * p,
-          freqEnd: 30,
-          duration: 0.15 * d,
-          gain: v * 0.62,
-          pitchDecay: 0.062 * d,
-        });
-        this.playNoiseBurst(ctx, now, {
-          duration: 0.11 * d,
-          filterType: 'bandpass',
-          freqStart: 1650 * p,
-          freqEnd: 420,
-          q: 0.85,
-          gain: v * (w.isSuppressed ? 0.34 : 0.56),
-          decay: 0.068 * d,
+          freqStart: 142 * p,
+          freqEnd: 32,
+          duration: 0.14 * d,
+          gain: v * 0.66,
+          attack: 0.0005,
+          pitchDecay: 0.045 * d,
+          destination: gunDest,
         });
         break;
       }
 
       case 'cs2': {
-        // Dry, tight, short military gunpowder snap (high transient attack, short sub decay)
+        // Ultra-crisp military propellant crack + brass bolt clink + dry chest punch
         this.playNoiseBurst(ctx, now, {
-          duration: 0.022 * Math.min(1.4, d),
+          duration: 0.018 * Math.min(1.35, d),
           filterType: 'highpass',
-          freqStart: 3100 * p,
-          freqEnd: 1600,
-          q: 0.7,
-          gain: v * (w.isSuppressed ? 0.28 : 0.56),
-          decay: 0.015 * Math.min(1.4, d),
+          freqStart: 3300 * p,
+          freqEnd: 1750,
+          q: 0.75,
+          gain: v * (w.isSuppressed ? 0.32 : 0.62),
+          attack: 0.00035,
+          decay: 0.012 * Math.min(1.35, d),
+          destination: gunDest,
         });
         this.playNoiseBurst(ctx, now, {
-          duration: 0.088 * d,
+          duration: 0.086 * d,
           filterType: 'bandpass',
-          freqStart: (w.isSuppressed ? 2400 : 1850) * p,
-          freqEnd: 520,
-          q: 0.65,
-          gain: v * (w.isSuppressed ? 0.36 : 0.66),
-          decay: 0.052 * d,
+          freqStart: (w.isSuppressed ? 2450 : 1920) * p,
+          freqEnd: 480,
+          q: 0.68,
+          gain: v * (w.isSuppressed ? 0.4 : 0.7),
+          attack: 0.00045,
+          decay: 0.05 * d,
+          destination: gunDest,
         });
         this.playTone(ctx, now, {
           type: 'triangle',
-          freqStart: 185 * p,
-          freqEnd: 58,
-          duration: 0.056 * d,
-          gain: v * 0.52,
-          attack: 0.001,
-          pitchDecay: 0.026 * d,
+          freqStart: 198 * p,
+          freqEnd: 54,
+          duration: 0.054 * d,
+          gain: v * 0.56,
+          attack: 0.0005,
+          pitchDecay: 0.02 * d,
+          destination: gunDest,
         });
         break;
       }
@@ -352,18 +518,78 @@ export class AudioSynth {
         duration: 0.032,
         gain: vol * 0.075,
         pitchDecay: 0.02,
+        destination: gunDest,
       });
     } else if (profile === 'operator') {
-      this.playNoiseBurst(ctx, now + 0.015, {
-        duration: 0.42,
+      this.playNoiseBurst(ctx, now + 0.014, {
+        duration: 0.38,
         filterType: 'lowpass',
-        freqStart: 1200,
-        freqEnd: 180,
+        freqStart: 1250,
+        freqEnd: 170,
         q: 0.65,
-        gain: vol * 0.32,
-        decay: 0.28,
+        gain: vol * 0.34,
+        attack: 0.002,
+        decay: 0.26,
+        destination: gunDest,
       });
     }
+  }
+
+  /**
+   * Synthesizes an initial 3-7ms mechanical hammer/striker & chamber pressure transient
+   * before the main muzzle blast so procedural shots have realistic acoustic attack punch.
+   */
+  private playGunMechanicalTransient(
+    ctx: AudioContext,
+    now: number,
+    style: GunSoundStyle,
+    w: GunProfileWeight,
+    vol: number,
+    pitchJitter: number,
+    destination: AudioNode,
+  ): void {
+    const p = w.pitchScale * pitchJitter;
+    const transientDur = clamp(0.0046 * Math.sqrt(w.durScale), 0.0034, 0.0068); // strictly 3.4-6.8ms
+    const clickStartHz =
+      style === 'prime'
+        ? 3150
+        : style === 'gaia'
+          ? 2750
+          : style === 'cs2'
+            ? 2550
+            : style === 'reaver'
+              ? 1720
+              : style === 'chaos'
+                ? 1580
+                : 2320;
+    const clickEndHz = clickStartHz * 0.38;
+
+    // 1. Sub-millisecond wavefront crack impulse (3.4-6.8ms)
+    this.playNoiseBurst(ctx, now, {
+      duration: transientDur,
+      filterType: w.isSuppressed ? 'bandpass' : 'highpass',
+      freqStart: (w.isSuppressed ? 2400 : 3100) * p,
+      freqEnd: (w.isSuppressed ? 1400 : 1850) * p,
+      q: w.isSuppressed ? 1.4 : 0.9,
+      gain: vol * w.gainScale * (w.isSuppressed ? 0.32 : 0.48),
+      attack: 0.00035,
+      decay: transientDur * 0.8,
+      destination,
+    });
+
+    // 2. Mechanical hammer / bolt-face chamber strike (4.0-6.6ms)
+    const mechDur = clamp(transientDur * 0.96, 0.0036, 0.0066);
+    this.playTone(ctx, now, {
+      type: style === 'chaos' || style === 'cs2' ? 'square' : 'triangle',
+      freqStart: clickStartHz * p,
+      freqEnd: Math.max(220, clickEndHz * p),
+      duration: mechDur,
+      gain: vol * w.gainScale * (w.isSuppressed ? 0.18 : 0.26),
+      attack: 0.0003,
+      pitchDecay: mechDur * 0.72,
+      lowpassHz: w.isSuppressed ? 3200 : 5400,
+      destination,
+    });
   }
 
   private playClassicGunshot(
@@ -372,147 +598,187 @@ export class AudioSynth {
     profile: GunshotProfile,
     vol: number,
     pitchJitter: number,
+    gunDest: AudioNode,
   ): void {
-
     switch (profile) {
       case 'vandal': {
         this.playNoiseBurst(ctx, now, {
-          duration: 0.145,
+          duration: 0.138,
           filterType: 'bandpass',
-          freqStart: 1950 * pitchJitter,
-          freqEnd: 460,
-          q: 0.72,
-          gain: vol * 0.56,
-          decay: 0.095,
+          freqStart: 2050 * pitchJitter,
+          freqEnd: 440,
+          q: 0.74,
+          gain: vol * 0.6,
+          attack: 0.00045,
+          decay: 0.088,
+          destination: gunDest,
         });
         this.playNoiseBurst(ctx, now, {
-          duration: 0.032,
+          duration: 0.026,
           filterType: 'highpass',
-          freqStart: 2800,
+          freqStart: 3000,
           freqEnd: 1800,
-          q: 0.8,
-          gain: vol * 0.34,
-          decay: 0.022,
+          q: 0.82,
+          gain: vol * 0.36,
+          attack: 0.00035,
+          decay: 0.018,
+          destination: gunDest,
         });
         this.playTone(ctx, now, {
           type: 'triangle',
-          freqStart: 205 * pitchJitter,
+          freqStart: 210 * pitchJitter,
           freqEnd: 48,
-          duration: 0.095,
-          gain: vol * 0.58,
-          pitchDecay: 0.048,
+          duration: 0.082,
+          gain: vol * 0.6,
+          attack: 0.0005,
+          pitchDecay: 0.03,
+          destination: gunDest,
+        });
+        // Subtle bolt carrier lock click
+        this.playNoiseBurst(ctx, now + 0.018, {
+          duration: 0.012,
+          filterType: 'bandpass',
+          freqStart: 2900 * pitchJitter,
+          freqEnd: 1700,
+          q: 2.4,
+          gain: vol * 0.12,
+          attack: 0.0004,
+          decay: 0.009,
+          destination: gunDest,
         });
         break;
       }
 
       case 'phantom': {
-        // Suppressed rifle thwip: tight mid-high burst with soft woody body
+        // Suppressed rifle thwip: tight baffle gas snap + controlled chamber thump
         this.playNoiseBurst(ctx, now, {
-          duration: 0.095,
+          duration: 0.088,
           filterType: 'bandpass',
-          freqStart: 2600 * pitchJitter,
+          freqStart: 2650 * pitchJitter,
           freqEnd: 880,
-          q: 1.15,
-          gain: vol * 0.36,
-          decay: 0.052,
+          q: 1.18,
+          gain: vol * 0.4,
+          attack: 0.0004,
+          decay: 0.048,
+          destination: gunDest,
         });
         this.playTone(ctx, now, {
           type: 'sine',
-          freqStart: 175 * pitchJitter,
-          freqEnd: 62,
-          duration: 0.068,
-          gain: vol * 0.42,
-          pitchDecay: 0.035,
+          freqStart: 182 * pitchJitter,
+          freqEnd: 60,
+          duration: 0.062,
+          gain: vol * 0.46,
+          attack: 0.0005,
+          pitchDecay: 0.024,
+          destination: gunDest,
         });
-        this.playTone(ctx, now, {
-          type: 'square',
-          freqStart: 920 * pitchJitter,
-          freqEnd: 320,
-          duration: 0.018,
-          gain: vol * 0.08,
-          pitchDecay: 0.012,
+        this.playTone(ctx, now + 0.012, {
+          type: 'triangle',
+          freqStart: 1120 * pitchJitter,
+          freqEnd: 460,
+          duration: 0.014,
+          gain: vol * 0.1,
+          attack: 0.0004,
+          pitchDecay: 0.01,
+          destination: gunDest,
         });
         break;
       }
 
       case 'smg': {
         this.playNoiseBurst(ctx, now, {
-          duration: 0.072,
+          duration: 0.068,
           filterType: 'bandpass',
-          freqStart: 2450 * pitchJitter,
+          freqStart: 2550 * pitchJitter,
           freqEnd: 780,
           q: 0.95,
-          gain: vol * 0.38,
-          decay: 0.044,
+          gain: vol * 0.42,
+          attack: 0.0004,
+          decay: 0.04,
+          destination: gunDest,
         });
         this.playTone(ctx, now, {
           type: 'triangle',
-          freqStart: 270 * pitchJitter,
-          freqEnd: 88,
-          duration: 0.055,
-          gain: vol * 0.36,
-          pitchDecay: 0.028,
+          freqStart: 265 * pitchJitter,
+          freqEnd: 84,
+          duration: 0.048,
+          gain: vol * 0.38,
+          attack: 0.0005,
+          pitchDecay: 0.02,
+          destination: gunDest,
         });
         break;
       }
 
       case 'sheriff': {
-        // Heavy hand cannon: bright crack + booming sub-punch + subtle ring
+        // Heavy hand cannon: sharp magnum crack + saturated cylinder punch
         this.playNoiseBurst(ctx, now, {
-          duration: 0.22,
+          duration: 0.21,
           filterType: 'bandpass',
-          freqStart: 2200 * pitchJitter,
-          freqEnd: 360,
+          freqStart: 2350 * pitchJitter,
+          freqEnd: 350,
           q: 0.62,
-          gain: vol * 0.68,
-          decay: 0.14,
+          gain: vol * 0.72,
+          attack: 0.0004,
+          decay: 0.13,
+          destination: gunDest,
         });
         this.playTone(ctx, now, {
           type: 'sawtooth',
-          freqStart: 185 * pitchJitter,
+          freqStart: 192 * pitchJitter,
           freqEnd: 38,
-          duration: 0.135,
-          gain: vol * 0.34,
-          pitchDecay: 0.055,
-          lowpassHz: 520,
+          duration: 0.125,
+          gain: vol * 0.36,
+          attack: 0.0005,
+          pitchDecay: 0.038,
+          lowpassHz: 580,
+          destination: gunDest,
         });
         this.playTone(ctx, now, {
           type: 'sine',
-          freqStart: 150 * pitchJitter,
-          freqEnd: 42,
-          duration: 0.15,
-          gain: vol * 0.62,
-          pitchDecay: 0.065,
+          freqStart: 156 * pitchJitter,
+          freqEnd: 40,
+          duration: 0.14,
+          gain: vol * 0.66,
+          attack: 0.0005,
+          pitchDecay: 0.045,
+          destination: gunDest,
         });
         break;
       }
 
       case 'guardian': {
-        // High-velocity semi-auto snap
+        // High-velocity semi-auto DMR crack + crisp gas-piston ping
         this.playNoiseBurst(ctx, now, {
-          duration: 0.165,
+          duration: 0.16,
           filterType: 'bandpass',
-          freqStart: 2350 * pitchJitter,
-          freqEnd: 520,
-          q: 0.85,
-          gain: vol * 0.6,
-          decay: 0.095,
+          freqStart: 2450 * pitchJitter,
+          freqEnd: 500,
+          q: 0.82,
+          gain: vol * 0.64,
+          attack: 0.0004,
+          decay: 0.092,
+          destination: gunDest,
         });
         this.playTone(ctx, now, {
           type: 'triangle',
-          freqStart: 168 * pitchJitter,
+          freqStart: 178 * pitchJitter,
           freqEnd: 46,
-          duration: 0.11,
-          gain: vol * 0.56,
-          pitchDecay: 0.052,
+          duration: 0.098,
+          gain: vol * 0.58,
+          attack: 0.0005,
+          pitchDecay: 0.034,
+          destination: gunDest,
         });
-        this.playTone(ctx, now, {
+        this.playTone(ctx, now + 0.015, {
           type: 'sine',
-          freqStart: 1480 * pitchJitter,
-          freqEnd: 580,
-          duration: 0.028,
-          gain: vol * 0.16,
-          pitchDecay: 0.018,
+          freqStart: 1620 * pitchJitter,
+          freqEnd: 740,
+          duration: 0.026,
+          gain: vol * 0.14,
+          attack: 0.0004,
+          pitchDecay: 0.016,
+          destination: gunDest,
         });
         break;
       }
@@ -520,21 +786,25 @@ export class AudioSynth {
       case 'marshal': {
         // Crisp lever-action sniper whip
         this.playNoiseBurst(ctx, now, {
-          duration: 0.28,
+          duration: 0.26,
           filterType: 'bandpass',
-          freqStart: 2400 * pitchJitter,
+          freqStart: 2500 * pitchJitter,
           freqEnd: 340,
           q: 0.6,
-          gain: vol * 0.7,
-          decay: 0.17,
+          gain: vol * 0.72,
+          attack: 0.0004,
+          decay: 0.16,
+          destination: gunDest,
         });
         this.playTone(ctx, now, {
           type: 'triangle',
-          freqStart: 170 * pitchJitter,
+          freqStart: 178 * pitchJitter,
           freqEnd: 36,
-          duration: 0.18,
-          gain: vol * 0.64,
-          pitchDecay: 0.075,
+          duration: 0.16,
+          gain: vol * 0.66,
+          attack: 0.0005,
+          pitchDecay: 0.05,
+          destination: gunDest,
         });
         // Subtle metallic lever click tail
         this.playTone(ctx, now + 0.16, {
@@ -542,79 +812,95 @@ export class AudioSynth {
           freqStart: 1950,
           freqEnd: 1220,
           duration: 0.035,
-          gain: vol * 0.08,
+          gain: vol * 0.085,
           pitchDecay: 0.02,
+          destination: gunDest,
         });
         break;
       }
 
       case 'operator': {
-        // Thunderous heavy sniper boom + room tail
+        // Thunderous heavy anti-materiel sniper boom + saturated muzzle shockwave
         this.playNoiseBurst(ctx, now, {
-          duration: 0.52,
+          duration: 0.48,
           filterType: 'lowpass',
-          freqStart: 4200 * pitchJitter,
-          freqEnd: 240,
-          q: 0.7,
-          gain: vol * 0.8,
-          decay: 0.28,
+          freqStart: 4400 * pitchJitter,
+          freqEnd: 230,
+          q: 0.72,
+          gain: vol * 0.82,
+          attack: 0.0004,
+          decay: 0.26,
+          destination: gunDest,
         });
         this.playNoiseBurst(ctx, now, {
-          duration: 0.06,
+          duration: 0.048,
           filterType: 'highpass',
-          freqStart: 2200,
-          freqEnd: 900,
-          q: 0.8,
-          gain: vol * 0.45,
-          decay: 0.04,
+          freqStart: 2400,
+          freqEnd: 950,
+          q: 0.85,
+          gain: vol * 0.48,
+          attack: 0.00035,
+          decay: 0.032,
+          destination: gunDest,
         });
         this.playTone(ctx, now, {
           type: 'sine',
-          freqStart: 132 * pitchJitter,
+          freqStart: 142 * pitchJitter,
           freqEnd: 26,
-          duration: 0.34,
-          gain: vol * 0.85,
-          pitchDecay: 0.11,
+          duration: 0.31,
+          gain: vol * 0.86,
+          attack: 0.0005,
+          pitchDecay: 0.075,
+          destination: gunDest,
         });
         this.playTone(ctx, now, {
           type: 'sawtooth',
-          freqStart: 98 * pitchJitter,
+          freqStart: 104 * pitchJitter,
           freqEnd: 28,
-          duration: 0.22,
-          gain: vol * 0.28,
-          pitchDecay: 0.09,
-          lowpassHz: 320,
+          duration: 0.2,
+          gain: vol * 0.3,
+          attack: 0.0005,
+          pitchDecay: 0.065,
+          lowpassHz: 360,
+          destination: gunDest,
         });
         break;
       }
 
       case 'odin': {
-        // Weighty rapid LMG chug + mechanical clack
+        // Weighty rapid LMG chug + reciprocating bolt clack
         this.playNoiseBurst(ctx, now, {
-          duration: 0.115,
+          duration: 0.108,
           filterType: 'bandpass',
-          freqStart: 1550 * pitchJitter,
+          freqStart: 1680 * pitchJitter,
           freqEnd: 380,
           q: 0.78,
-          gain: vol * 0.5,
-          decay: 0.072,
+          gain: vol * 0.54,
+          attack: 0.0004,
+          decay: 0.068,
+          destination: gunDest,
         });
         this.playTone(ctx, now, {
           type: 'sawtooth',
-          freqStart: 145 * pitchJitter,
+          freqStart: 152 * pitchJitter,
           freqEnd: 46,
-          duration: 0.082,
-          gain: vol * 0.26,
-          pitchDecay: 0.04,
-          lowpassHz: 440,
+          duration: 0.076,
+          gain: vol * 0.28,
+          attack: 0.0005,
+          pitchDecay: 0.028,
+          lowpassHz: 480,
+          destination: gunDest,
         });
-        this.playTone(ctx, now, {
+        this.playTone(ctx, now + 0.014, {
           type: 'square',
-          freqStart: 620 * pitchJitter,
-          freqEnd: 210,
-          duration: 0.022,
-          gain: vol * 0.09,
-          pitchDecay: 0.015,
+          freqStart: 760 * pitchJitter,
+          freqEnd: 260,
+          duration: 0.016,
+          gain: vol * 0.1,
+          attack: 0.0004,
+          pitchDecay: 0.011,
+          lowpassHz: 2400,
+          destination: gunDest,
         });
         break;
       }
@@ -622,7 +908,44 @@ export class AudioSynth {
   }
 
   public playHit(isHead: boolean, isKill: boolean, opts?: AudioSpatialOptions): void {
-    this.playHitWithPreset(isHead, isKill, this.settings.hitSoundPreset, false, opts);
+    if (isHead) {
+      this.playHeadshot(isKill, opts);
+      return;
+    }
+    this.playHitWithPreset(false, isKill, this.settings.hitSoundPreset, false, opts);
+  }
+
+  /**
+   * Dedicated dual-band headshot feedback: distinctly separated in frequency from body `playHit`
+   * by combining a kevlar/helmet metallic strike (~2.5-3.7 kHz) with a bright upper harmonic (~4.2-5.3 kHz).
+   */
+  public playHeadshot(
+    isKill = false,
+    opts?: AudioSpatialOptions,
+    presetOverride?: ExtendedHitSoundPreset,
+  ): void {
+    const preset = presetOverride ?? this.settings.hitSoundPreset;
+    this.playHitWithPreset(true, isKill, preset, false, opts);
+  }
+
+  /**
+   * Plays the Valorant-style 1K-5K+ rising minor/fifth sub-bass & resonant kill banner finisher
+   * (culminating in a crisp 5K Ace harmonic resolve on `streak >= 5`).
+   */
+  public playKill(streak = 1, opts?: AudioSpatialOptions): void {
+    const vol = this.channelGain(this.settings.hitKill) * this.resolveDistanceAtten(opts);
+    if (vol <= 0.0005) return;
+    const ctx = this.getReadyContext();
+    if (!ctx || !this.masterGain) return;
+
+    const destination = this.createSpatialDestination(ctx, opts);
+    if (this.tryPlayCustomSlot('kill', ctx, vol, destination)) {
+      return;
+    }
+
+    const resolvedStreak = resolveKillStreak(streak, opts?.comboStreak);
+    this.synthesizeKillBannerChord(ctx, ctx.currentTime, vol, resolvedStreak, false, destination);
+    this.releaseUnusedSpatial(destination);
   }
 
   public playTrackingTick(isHead = false, opts?: AudioSpatialOptions): void {
@@ -1687,9 +2010,13 @@ export class AudioSynth {
     });
   }
 
-  public testSound(kind: TestSoundKind, preset?: HitSoundPreset, opts?: TestSoundOptions): void {
+  public testSound(
+    kind: TestSoundKind,
+    preset?: ExtendedHitSoundPreset,
+    opts?: TestSoundOptions,
+  ): void {
     this.unlock();
-    const activePreset = preset ?? this.settings.hitSoundPreset;
+    const activePreset: InternalHitSoundPreset = preset ?? this.settings.hitSoundPreset;
     switch (kind) {
       case 'gunshot':
         this.playGunshot('vandal', opts?.gunStyle);
@@ -1700,14 +2027,19 @@ export class AudioSynth {
       case 'headshot':
         this.playHitWithPreset(true, false, activePreset, true);
         break;
-      case 'kill':
-        this.playHitWithPreset(true, true, activePreset, true);
+      case 'kill': {
+        const previewStreak =
+          opts?.comboStreak !== undefined && Number.isFinite(opts.comboStreak)
+            ? Math.max(1, Math.floor(opts.comboStreak))
+            : ((this.killPreviewStreak++ % 5) + 1);
+        this.playHitWithPreset(true, true, activePreset, true, { comboStreak: previewStreak });
         break;
+      }
       case 'flash': {
         const agent = opts?.flashAgent ?? 'phoenix';
         const style = opts?.flashStyle;
         this.playFlashThrow(undefined, agent, style);
-        window.setTimeout(() => {
+        globalThis.setTimeout(() => {
           if (!this.disposed) this.playFlashPop(0.65, undefined, agent);
         }, 260);
         break;
@@ -1726,6 +2058,10 @@ export class AudioSynth {
     this.noiseBuffer = null;
     this.masterGain = null;
     this.compressor = null;
+    this.gunBus = null;
+    this.gunSniperBus = null;
+    this.gunSaturator = null;
+    this.rangeConvolver = null;
     this.customBuffers.clear();
     this.customDataUrls.clear();
     this.customDecodingUrls.clear();
@@ -1824,18 +2160,19 @@ export class AudioSynth {
   private playHitWithPreset(
     isHead: boolean,
     isKill: boolean,
-    preset: HitSoundPreset,
+    preset: InternalHitSoundPreset,
     forceMinGain: boolean,
     opts?: AudioSpatialOptions,
   ): void {
     const raw = this.settings.hitKill;
-    const vol = this.channelGain(forceMinGain ? Math.max(0.25, raw) : raw) * this.resolveDistanceAtten(opts);
+    const vol =
+      this.channelGain(forceMinGain ? Math.max(0.25, raw) : raw) * this.resolveDistanceAtten(opts);
     if (vol <= 0.0005) return;
     const ctx = this.getReadyContext();
     if (!ctx || !this.masterGain) return;
 
     const now = ctx.currentTime;
-    const jitter = 0.985 + Math.random() * 0.03;
+    const jitter = 0.988 + Math.random() * 0.024;
     const destination = this.createSpatialDestination(ctx, opts);
 
     // Check custom uploaded audio buffers before falling back to procedural synthesis:
@@ -1856,194 +2193,419 @@ export class AudioSynth {
       return;
     }
 
+    if (isHead) {
+      this.synthesizeHeadshotDink(ctx, now, vol, preset, jitter, destination);
+    } else {
+      this.synthesizeBodyHitPreset(ctx, now, vol, preset, jitter, destination);
+    }
+
+    // Valorant-inspired ascending 1-5K+ streak harmonic kill banner chord progression
+    if (isKill) {
+      const streak = resolveKillStreak(opts?.comboStreak, 1);
+      this.synthesizeKillBannerChord(ctx, now, vol, streak, isHead, destination);
+    }
+    this.releaseUnusedSpatial(destination);
+  }
+
+  /**
+   * Synthesizes low-to-mid band (< ~1.95 kHz) body hit presets with microsecond attack
+   * clarity and zero upper-frequency ear fatigue during high-CPS clicking.
+   */
+  private synthesizeBodyHitPreset(
+    ctx: AudioContext,
+    now: number,
+    vol: number,
+    preset: InternalHitSoundPreset,
+    jitter: number,
+    destination: AudioNode,
+  ): void {
     switch (preset) {
       case 'crisp': {
         this.playNoiseBurst(ctx, now, {
-          duration: 0.025,
-          filterType: 'highpass',
-          freqStart: 3600,
-          freqEnd: 2800,
-          q: 1.4,
+          duration: 0.015,
+          filterType: 'bandpass',
+          freqStart: 1780,
+          freqEnd: 1180,
+          q: 1.6,
           gain: vol * 0.28,
-          decay: 0.016,
+          attack: 0.0004,
+          decay: 0.011,
           destination,
         });
         this.playTone(ctx, now, {
           type: 'triangle',
-          freqStart: (isHead ? 1850 : 1120) * jitter,
-          freqEnd: (isHead ? 1280 : 620) * jitter,
-          duration: isHead ? 0.065 : 0.042,
-          gain: vol * 0.34,
-          pitchDecay: 0.025,
+          freqStart: 1020 * jitter,
+          freqEnd: 560 * jitter,
+          duration: 0.036,
+          gain: vol * 0.36,
+          attack: 0.00045,
+          pitchDecay: 0.02,
+          lowpassHz: 1850,
           destination,
         });
         break;
       }
 
-      case 'valorant': {
-        // Tactile crisp thud + signature high dink on head
-        this.playNoiseBurst(ctx, now, {
-          duration: 0.03,
-          filterType: 'bandpass',
-          freqStart: isHead ? 4200 : 2100,
-          freqEnd: isHead ? 2600 : 900,
-          q: 1.8,
-          gain: vol * 0.26,
-          decay: 0.018,
+      case 'pop':
+      case 'bubble': {
+        // KovaaK / Aim Lab beloved droplet pitch-up micro-pop
+        this.playTone(ctx, now, {
+          type: 'sine',
+          freqStart: 350 * jitter,
+          freqEnd: 960 * jitter,
+          duration: 0.042,
+          gain: vol * 0.44,
+          attack: 0.0005,
+          pitchDecay: 0.028,
+          destination,
+        });
+        this.playTone(ctx, now + 0.002, {
+          type: 'sine',
+          freqStart: 680 * jitter,
+          freqEnd: 1440 * jitter,
+          duration: 0.026,
+          gain: vol * 0.16,
+          attack: 0.0005,
+          pitchDecay: 0.019,
+          destination,
+        });
+        break;
+      }
+
+      case 'woodblock':
+      case 'wood': {
+        // Ultra-tight <25ms resonant woodblock / osu-style percussive click (zero ear fatigue at 6+ hits/s)
+        this.playTone(ctx, now, {
+          type: 'triangle',
+          freqStart: 780 * jitter,
+          freqEnd: 690 * jitter,
+          duration: 0.019,
+          gain: vol * 0.44,
+          attack: 0.00035,
+          pitchDecay: 0.012,
+          lowpassHz: 1680,
           destination,
         });
         this.playTone(ctx, now, {
           type: 'sine',
-          freqStart: (isHead ? 1568 : 680) * jitter,
-          freqEnd: (isHead ? 1396 : 380) * jitter,
-          duration: isHead ? 0.08 : 0.048,
-          gain: vol * 0.38,
-          pitchDecay: 0.03,
+          freqStart: 1235 * jitter,
+          freqEnd: 1110 * jitter,
+          duration: 0.012,
+          gain: vol * 0.22,
+          attack: 0.00035,
+          pitchDecay: 0.009,
+          destination,
+        });
+        this.playNoiseBurst(ctx, now, {
+          duration: 0.009,
+          filterType: 'bandpass',
+          freqStart: 1580,
+          freqEnd: 980,
+          q: 2.8,
+          gain: vol * 0.2,
+          attack: 0.0003,
+          decay: 0.007,
           destination,
         });
         break;
       }
 
       case 'glass': {
-        const base = (isHead ? 2640 : 1760) * jitter;
+        // Crystalline high-definition glass tick (clean mid-crystal body register)
+        const base = 1320 * jitter;
+        this.playNoiseBurst(ctx, now, {
+          duration: 0.009,
+          filterType: 'bandpass',
+          freqStart: 2100,
+          freqEnd: 1550,
+          q: 3.2,
+          gain: vol * 0.18,
+          attack: 0.00035,
+          decay: 0.007,
+          destination,
+        });
         this.playTone(ctx, now, {
           type: 'sine',
           freqStart: base,
-          freqEnd: base * 1.01,
-          duration: isHead ? 0.14 : 0.09,
-          gain: vol * 0.32,
+          freqEnd: base * 1.008,
+          duration: 0.056,
+          gain: vol * 0.33,
+          attack: 0.0004,
           destination,
         });
         this.playTone(ctx, now, {
           type: 'sine',
-          freqStart: base * 1.505,
-          freqEnd: base * 1.5,
-          duration: isHead ? 0.11 : 0.065,
-          gain: vol * 0.2,
+          freqStart: base * 1.49,
+          freqEnd: base * 1.48,
+          duration: 0.038,
+          gain: vol * 0.18,
+          attack: 0.0004,
           destination,
         });
         break;
       }
 
-      case 'bubble': {
+      case 'bell': {
+        // Pure resonant mid-register bell tick
         this.playTone(ctx, now, {
           type: 'sine',
-          freqStart: (isHead ? 540 : 380) * jitter,
-          freqEnd: (isHead ? 1480 : 920) * jitter,
-          duration: 0.075,
-          gain: vol * 0.42,
-          pitchDecay: 0.055,
+          freqStart: 880 * jitter,
+          freqEnd: 874 * jitter,
+          duration: 0.068,
+          gain: vol * 0.34,
+          attack: 0.0006,
           destination,
         });
-        break;
-      }
-
-      case 'wood': {
         this.playTone(ctx, now, {
           type: 'triangle',
-          freqStart: (isHead ? 920 : 540) * jitter,
-          freqEnd: (isHead ? 480 : 260) * jitter,
-          duration: 0.055,
-          gain: vol * 0.42,
-          pitchDecay: 0.024,
-          lowpassHz: 1800,
+          freqStart: 1318.5 * jitter,
+          freqEnd: 1308 * jitter,
+          duration: 0.048,
+          gain: vol * 0.18,
+          attack: 0.0006,
+          lowpassHz: 1950,
           destination,
         });
-        this.playNoiseBurst(ctx, now, {
+        break;
+      }
+
+      case 'soft': {
+        // Warm low-passed felt thock for marathon training sessions
+        this.playTone(ctx, now, {
+          type: 'sine',
+          freqStart: 480 * jitter,
+          freqEnd: 285 * jitter,
+          duration: 0.038,
+          gain: vol * 0.4,
+          attack: 0.001,
+          pitchDecay: 0.024,
+          lowpassHz: 1150,
+          destination,
+        });
+        this.playTone(ctx, now, {
+          type: 'triangle',
+          freqStart: 720 * jitter,
+          freqEnd: 430 * jitter,
           duration: 0.024,
+          gain: vol * 0.16,
+          attack: 0.0008,
+          pitchDecay: 0.016,
+          lowpassHz: 1200,
+          destination,
+        });
+        break;
+      }
+
+      case 'valorant':
+      default: {
+        // Tactile kevlar body thud
+        this.playNoiseBurst(ctx, now, {
+          duration: 0.022,
           filterType: 'bandpass',
-          freqStart: 1350,
-          freqEnd: 750,
-          q: 2.5,
-          gain: vol * 0.22,
+          freqStart: 1580,
+          freqEnd: 780,
+          q: 1.7,
+          gain: vol * 0.25,
+          attack: 0.00045,
           decay: 0.015,
           destination,
         });
+        this.playTone(ctx, now, {
+          type: 'sine',
+          freqStart: 640 * jitter,
+          freqEnd: 340 * jitter,
+          duration: 0.046,
+          gain: vol * 0.38,
+          attack: 0.0005,
+          pitchDecay: 0.026,
+          destination,
+        });
         break;
       }
     }
+  }
 
-    // Crisp metallic helmet "dink" accent for headshots across all presets
-    if (isHead) {
+  /**
+   * Synthesizes dual-band headshot feedback strictly above body-hit frequencies (> 2.1 kHz):
+   * Band 1 (~2.4-3.7 kHz): metallic helmet/armor strike dink + preset-flavored crisp attack.
+   * Band 2 (~4.1-5.4 kHz): bright crystalline upper harmonic shimmer.
+   */
+  private synthesizeHeadshotDink(
+    ctx: AudioContext,
+    now: number,
+    vol: number,
+    preset: InternalHitSoundPreset,
+    jitter: number,
+    destination: AudioNode,
+  ): void {
+    const isTight = preset === 'woodblock' || preset === 'wood' || preset === 'crisp';
+    const isSoft = preset === 'soft';
+    const durScale = isTight ? 0.68 : isSoft ? 0.82 : 1.0;
+
+    // Preset-flavored upper-band transient accent (kept > 2.1 kHz for clear body separation)
+    if (preset === 'pop' || preset === 'bubble') {
       this.playTone(ctx, now, {
         type: 'sine',
-        freqStart: 2793.8 * jitter,
-        freqEnd: 2637.0 * jitter,
-        duration: 0.095,
+        freqStart: 2150 * jitter,
+        freqEnd: 3280 * jitter,
+        duration: 0.036,
         gain: vol * 0.26,
-        pitchDecay: 0.04,
+        attack: 0.0004,
+        pitchDecay: 0.024,
         destination,
       });
-      this.playTone(ctx, now + 0.004, {
-        type: 'triangle',
-        freqStart: 4186 * jitter,
-        freqEnd: 3520 * jitter,
-        duration: 0.055,
-        gain: vol * 0.14,
-        pitchDecay: 0.028,
+    } else if (preset === 'glass' || preset === 'bell') {
+      this.playTone(ctx, now, {
+        type: 'sine',
+        freqStart: 3136 * jitter,
+        freqEnd: 3160 * jitter,
+        duration: 0.088,
+        gain: vol * 0.24,
+        attack: 0.0004,
+        destination,
+      });
+    } else {
+      this.playNoiseBurst(ctx, now, {
+        duration: 0.014 * durScale,
+        filterType: 'bandpass',
+        freqStart: 3850,
+        freqEnd: 2550,
+        q: 2.3,
+        gain: vol * (isSoft ? 0.16 : 0.25),
+        attack: 0.00035,
+        decay: 0.01 * durScale,
         destination,
       });
     }
 
-    // Valorant-inspired ascending 1-5K streak harmonic kill banner flourish
-    if (isKill) {
-      const hasStreak = opts?.comboStreak !== undefined && Number.isFinite(opts.comboStreak);
-      const streak = hasStreak ? Math.max(1, Math.floor(opts.comboStreak as number)) : 1;
-      const streakMult = KILL_STREAK_RATIOS[Math.min(streak, KILL_STREAK_RATIOS.length) - 1];
-      const isAceMilestone = hasStreak && streak >= 5 && streak % 5 === 0;
+    // Band 1: Helmet / armor metallic FM dink (~2637 Hz E7)
+    this.playFmTone(ctx, now, {
+      carrierType: 'sine',
+      modType: 'sine',
+      freqStart: 2637 * jitter,
+      freqEnd: 2489 * jitter,
+      modFreq: 3729 * jitter,
+      modDepth: isSoft ? 210 : 420,
+      duration: 0.076 * durScale,
+      pitchDecay: 0.028 * durScale,
+      gain: vol * (isSoft ? 0.26 : 0.34),
+      destination,
+    });
 
-      const root = (isHead ? 587.33 : 440) * streakMult;
-      const chord = [root, root * 1.5, root * 2];
-      chord.forEach((freq, idx) => {
-        this.playTone(ctx, now + idx * 0.014, {
+    // Band 2: Bright crystalline upper harmonic (~4186 Hz C8 + ~5274 Hz E8)
+    this.playTone(ctx, now + 0.0015, {
+      type: 'triangle',
+      freqStart: 4186 * jitter,
+      freqEnd: 3951 * jitter,
+      duration: 0.054 * durScale,
+      gain: vol * (isSoft ? 0.12 : 0.18),
+      attack: 0.0004,
+      pitchDecay: 0.026 * durScale,
+      destination,
+    });
+    if (!isSoft) {
+      this.playTone(ctx, now + 0.0025, {
+        type: 'sine',
+        freqStart: 5274 * jitter,
+        freqEnd: 5080 * jitter,
+        duration: 0.038 * durScale,
+        gain: vol * 0.1,
+        attack: 0.00045,
+        pitchDecay: 0.022 * durScale,
+        destination,
+      });
+    }
+  }
+
+  /**
+   * Synthesizes a Valorant-inspired 1K-5K+ rising minor/fifth sub-bass & resonant chord finisher,
+   * culminating in a crisp 5K Ace harmonic resolve on `streak >= 5`.
+   */
+  private synthesizeKillBannerChord(
+    ctx: AudioContext,
+    now: number,
+    vol: number,
+    streak: number,
+    isHead: boolean,
+    destination: AudioNode,
+  ): void {
+    const safeStreak = Math.max(1, Math.floor(streak));
+    const tierIdx = Math.min(safeStreak, KILL_BANNER_TIERS.length) - 1;
+    const tier = KILL_BANNER_TIERS[tierIdx];
+    const isAce = safeStreak >= 5;
+    // Slight whole-step lift for 6K+ multi-kill streaks beyond 5K Ace
+    const extraLift = safeStreak > 5 ? Math.pow(2, Math.min(safeStreak - 5, 4) / 12) : 1;
+    const headBrightness = isHead ? 1.04 : 1.0;
+
+    // 1. Rising sub-bass & fifth chest-thump foundation
+    this.playTone(ctx, now, {
+      type: 'sine',
+      freqStart: tier.subStartHz * extraLift,
+      freqEnd: tier.subEndHz,
+      duration: isAce ? 0.25 : 0.14 + tierIdx * 0.016,
+      gain: vol * (isAce ? 0.3 : 0.2 + tierIdx * 0.015),
+      attack: 0.003,
+      pitchDecay: isAce ? 0.12 : 0.068,
+      destination,
+    });
+
+    // Warm low-mid power-fifth drone undertone starting from 2K upward
+    if (safeStreak >= 2) {
+      this.playTone(ctx, now + 0.006, {
+        type: 'triangle',
+        freqStart: tier.rootHz * 0.5 * extraLift,
+        freqEnd: tier.rootHz * 0.5 * extraLift,
+        duration: isAce ? 0.38 : 0.19 + tierIdx * 0.02,
+        gain: vol * (isAce ? 0.19 : 0.12 + tierIdx * 0.012),
+        attack: 0.008,
+        lowpassHz: isAce ? 1800 : 1200,
+        destination,
+      });
+    }
+
+    // 2. Staggered minor / power-fifth resonant banner chord
+    tier.ratios.forEach((ratio, idx) => {
+      const freq = tier.rootHz * ratio * extraLift * headBrightness;
+      this.playTone(ctx, now + idx * 0.013, {
+        type: idx === 0 ? 'triangle' : 'sine',
+        freqStart: freq,
+        freqEnd: freq,
+        duration: tier.durationSec - idx * 0.025,
+        gain: vol * Math.max(0.08, (idx === 0 ? 0.26 : 0.18) - idx * 0.024),
+        attack: 0.0035,
+        lowpassHz: isAce ? 4200 : 3200,
+        destination,
+      });
+    });
+
+    // 3. Crisp 5K Ace harmonic resolve flourish (streak >= 5)
+    if (isAce) {
+      const aceRoot = tier.rootHz * extraLift;
+      const resolveNotes = [aceRoot * 2, aceRoot * 2.25, aceRoot * 3]; // Octave + add9 + shimmering fifth
+      resolveNotes.forEach((freq, idx) => {
+        this.playTone(ctx, now + 0.028 + idx * 0.016, {
           type: idx === 0 ? 'triangle' : 'sine',
           freqStart: freq,
           freqEnd: freq,
-          duration: (isAceMilestone ? 0.34 : 0.26) - idx * 0.03,
-          gain: vol * (idx === 0 ? 0.28 : 0.19),
-          attack: 0.004,
+          duration: 0.44 - idx * 0.04,
+          gain: vol * (0.16 - idx * 0.028),
+          attack: 0.008,
+          lowpassHz: 5200,
           destination,
         });
       });
-      // Subtle low punch on kill confirmation
-      this.playTone(ctx, now, {
-        type: 'sine',
-        freqStart: 140,
-        freqEnd: 68,
-        duration: 0.12,
-        gain: vol * 0.22,
-        pitchDecay: 0.06,
+      this.playNoiseBurst(ctx, now + 0.01, {
+        duration: 0.16,
+        filterType: 'bandpass',
+        freqStart: 3400,
+        freqEnd: 1900,
+        q: 2.6,
+        gain: vol * 0.09,
+        attack: 0.004,
+        decay: 0.13,
         destination,
       });
-
-      // Warm Ace harmonic 5th chord & soft sub-thump on every 5th streak kill
-      if (isAceMilestone) {
-        const aceChord = [root * 0.5, root * 0.75, root * 1.5];
-        aceChord.forEach((freq, idx) => {
-          this.playTone(ctx, now + 0.018 + idx * 0.016, {
-            type: idx === 0 ? 'triangle' : 'sine',
-            freqStart: freq,
-            freqEnd: freq,
-            duration: 0.46 - idx * 0.04,
-            gain: vol * (idx === 0 ? 0.18 : 0.13),
-            attack: 0.014,
-            lowpassHz: 2800,
-            destination,
-          });
-        });
-        this.playTone(ctx, now + 0.006, {
-          type: 'sine',
-          freqStart: 96,
-          freqEnd: 38,
-          duration: 0.24,
-          gain: vol * 0.28,
-          attack: 0.006,
-          pitchDecay: 0.12,
-          destination,
-        });
-      }
     }
-    this.releaseUnusedSpatial(destination);
   }
 
   private resolveDistanceAtten(opts?: AudioSpatialOptions): number {
@@ -2145,9 +2707,60 @@ export class AudioSynth {
       masterGain.connect(compressor);
       compressor.connect(ctx.destination);
 
+      // Gunshot soft-clip saturation bus + parallel stereo range early-reflection reverb send
+      let gunBus: AudioNode = masterGain;
+      let gunSniperBus: AudioNode = masterGain;
+      if (typeof ctx.createWaveShaper === 'function') {
+        const satInput = ctx.createGain();
+        satInput.gain.setValueAtTime(1.14, ctx.currentTime);
+
+        const saturator = ctx.createWaveShaper();
+        saturator.curve = buildSoftClipCurve(2.15, 1025);
+        saturator.oversample = '2x';
+
+        const dryOut = ctx.createGain();
+        dryOut.gain.setValueAtTime(0.88, ctx.currentTime);
+
+        satInput.connect(saturator);
+        saturator.connect(dryOut);
+        dryOut.connect(masterGain);
+
+        gunBus = satInput;
+        gunSniperBus = satInput;
+        this.gunSaturator = saturator;
+
+        if (typeof ctx.createConvolver === 'function') {
+          const convolver = ctx.createConvolver();
+          convolver.normalize = false;
+          convolver.buffer = buildRangeImpulseBuffer(ctx, RANGE_IR_DEFAULT_DURATION_SEC);
+
+          const wetStandard = ctx.createGain();
+          wetStandard.gain.setValueAtTime(GUNSHOT_REVERB_WET_STANDARD, ctx.currentTime);
+          saturator.connect(wetStandard);
+          wetStandard.connect(convolver);
+
+          const sniperIn = ctx.createGain();
+          sniperIn.gain.setValueAtTime(1.0, ctx.currentTime);
+          const sniperExtraWet = ctx.createGain();
+          sniperExtraWet.gain.setValueAtTime(
+            GUNSHOT_REVERB_WET_SNIPER - GUNSHOT_REVERB_WET_STANDARD,
+            ctx.currentTime,
+          );
+          sniperIn.connect(satInput);
+          sniperIn.connect(sniperExtraWet);
+          sniperExtraWet.connect(convolver);
+
+          convolver.connect(masterGain);
+          this.rangeConvolver = convolver;
+          gunSniperBus = sniperIn;
+        }
+      }
+
       this.ctx = ctx;
       this.masterGain = masterGain;
       this.compressor = compressor;
+      this.gunBus = gunBus;
+      this.gunSniperBus = gunSniperBus;
       this.noiseBuffer = this.buildNoiseBuffer(ctx);
       this.schedulePendingCustomDecodes(ctx);
       return ctx;
@@ -2324,6 +2937,7 @@ export class AudioSynth {
       freqEnd: number;
       q: number;
       gain: number;
+      attack?: number;
       decay: number;
       destination?: AudioNode;
     },
@@ -2339,9 +2953,10 @@ export class AudioSynth {
     filter.frequency.setValueAtTime(Math.max(40, opts.freqStart), startTime);
     filter.frequency.exponentialRampToValueAtTime(Math.max(40, opts.freqEnd), startTime + opts.decay);
 
+    const attack = Math.min(opts.duration * 0.45, opts.attack ?? 0.0016);
     const amp = ctx.createGain();
     amp.gain.setValueAtTime(0.0001, startTime);
-    amp.gain.linearRampToValueAtTime(opts.gain, startTime + 0.0018);
+    amp.gain.linearRampToValueAtTime(opts.gain, startTime + attack);
     amp.gain.exponentialRampToValueAtTime(0.0001, startTime + opts.duration);
 
     src.connect(filter);
@@ -2356,11 +2971,49 @@ export class AudioSynth {
 
   // Keep reference accessor tidy for potential diagnostics
   public isReady(): boolean {
-    return this.ctx !== null && this.compressor !== null && this.ctx.state === 'running';
+    return (
+      this.ctx !== null &&
+      this.compressor !== null &&
+      (this.gunSaturator !== null || this.masterGain !== null) &&
+      (this.rangeConvolver !== null || this.masterGain !== null) &&
+      this.ctx.state === 'running'
+    );
   }
 }
 
-const KILL_STREAK_RATIOS = [1.0, 1.12, 1.26, 1.41, 1.5] as const;
+interface KillBannerTier {
+  rootHz: number;
+  ratios: readonly number[];
+  subStartHz: number;
+  subEndHz: number;
+  durationSec: number;
+}
+
+/**
+ * Rising minor / power-fifth Valorant-inspired 1K-5K banner progression:
+ * 1K: D4 power fifth (tight confirmation)
+ * 2K: F4 minor lift (+3 semitones)
+ * 3K: G4 stacked fifths (1 : 1.5 : 2.25)
+ * 4K: A4 minor tension triad (1 : 1.189 : 1.5 : 2)
+ * 5K: D5 Ace open fifth + octave harmonic resolve
+ */
+const KILL_BANNER_TIERS: readonly KillBannerTier[] = [
+  { rootHz: 293.66, ratios: [1, 1.5, 2], subStartHz: 124, subEndHz: 58, durationSec: 0.21 },
+  { rootHz: 349.23, ratios: [1, 1.1892, 1.5, 2], subStartHz: 136, subEndHz: 54, durationSec: 0.24 },
+  { rootHz: 392.0, ratios: [1, 1.5, 2, 2.25], subStartHz: 148, subEndHz: 50, durationSec: 0.27 },
+  { rootHz: 440.0, ratios: [1, 1.1892, 1.5, 2], subStartHz: 162, subEndHz: 46, durationSec: 0.3 },
+  { rootHz: 587.33, ratios: [1, 1.5, 2, 2.5], subStartHz: 176, subEndHz: 36.71, durationSec: 0.38 },
+];
+
+function resolveKillStreak(primary?: number, fallback?: number): number {
+  if (typeof primary === 'number' && Number.isFinite(primary)) {
+    return Math.max(1, Math.floor(primary));
+  }
+  if (typeof fallback === 'number' && Number.isFinite(fallback)) {
+    return Math.max(1, Math.floor(fallback));
+  }
+  return 1;
+}
 
 interface GunProfileWeight {
   gainScale: number;
