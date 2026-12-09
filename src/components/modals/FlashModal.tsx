@@ -530,7 +530,9 @@ function FlashModalInner({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-[var(--text-secondary)]">最短触发间隔</span>
+                    <span className="text-[var(--text-secondary)]">
+                      {isEn ? 'Min Spawn Interval' : '最短触发间隔'}
+                    </span>
                     <span className="font-mono-num font-bold text-[var(--text-primary)]">
                       {flash.intervalMinSec.toFixed(1)} s
                     </span>
@@ -548,7 +550,9 @@ function FlashModalInner({
 
                 <div className="space-y-1">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-[var(--text-secondary)]">最长触发间隔</span>
+                    <span className="text-[var(--text-secondary)]">
+                      {isEn ? 'Max Spawn Interval' : '最长触发间隔'}
+                    </span>
                     <span className="font-mono-num font-bold text-[var(--text-primary)]">
                       {flash.intervalMaxSec.toFixed(1)} s
                     </span>
@@ -567,7 +571,9 @@ function FlashModalInner({
 
               <div className="space-y-1 pt-2 border-t border-[var(--border-main)]">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-[var(--text-secondary)]">引信预警时长（听声反应窗口）</span>
+                  <span className="text-[var(--text-secondary)]">
+                    {isEn ? 'Fuse Warning Window (Audio Reaction)' : '引信预警时长（听声反应窗口）'}
+                  </span>
                   <span className="font-mono-num font-bold text-[var(--accent-red)]">
                     {flash.fuseTimeSec.toFixed(2)} s
                   </span>
@@ -582,9 +588,9 @@ function FlashModalInner({
                   onChange={(e) => handleFuseChange(Number(e.target.value))}
                 />
                 <div className="flex justify-between text-[10px] text-[var(--text-muted)]">
-                  <span>0.40s 极速瞬爆</span>
-                  <span>0.75s 实战标准</span>
-                  <span>1.40s 轻松练习</span>
+                  <span>{isEn ? '0.40s Pop Flash' : '0.40s 极速瞬爆'}</span>
+                  <span>{isEn ? '0.75s Match Standard' : '0.75s 实战标准'}</span>
+                  <span>{isEn ? '1.40s Relaxed' : '1.40s 轻松练习'}</span>
                 </div>
               </div>
             </div>
@@ -640,7 +646,9 @@ function FlashModalInner({
               <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#00B9AA]">
                 DODGE CONE
               </span>
-              <span className="text-[10px] text-white/60">俯视判定角</span>
+              <span className="text-[10px] text-white/60">
+                {isEn ? 'Top-Down Yaw' : '俯视判定角'}
+              </span>
             </div>
 
             <svg viewBox="0 0 220 190" className="w-full h-38 my-1" aria-label="背闪判定角度示意图">
@@ -682,22 +690,22 @@ function FlashModalInner({
               <circle cx="110" cy="24" r="5" fill="#FFE082" stroke="#FFFFFF" strokeWidth="1.5" />
               <line x1="110" y1="32" x2="110" y2="108" stroke="rgba(255,255,255,0.28)" strokeDasharray="2 3" />
               <text x="110" y="10" textAnchor="middle" fill="#FFE082" fontSize="9" fontWeight="700">
-                闪光爆点 0°
+                {isEn ? 'Flash Pop 0°' : '闪光爆点 0°'}
               </text>
 
               {/* Player icon in center */}
               <circle cx="110" cy="108" r="7" fill="#FFFFFF" stroke="#141311" strokeWidth="2" />
               <text x="110" y="75" textAnchor="middle" fill="#FF8C96" fontSize="9.5" fontWeight="700">
-                &lt;50° 全盲
+                {isEn ? '<50° Blind' : '<50° 全盲'}
               </text>
               <text x="190" y="92" textAnchor="middle" fill="#FBBF24" fontSize="8.5" fontWeight="600">
-                半盲
+                {isEn ? 'Half' : '半盲'}
               </text>
               <text x="30" y="92" textAnchor="middle" fill="#FBBF24" fontSize="8.5" fontWeight="600">
-                半盲
+                {isEn ? 'Half' : '半盲'}
               </text>
               <text x="110" y="152" textAnchor="middle" fill="#5EEAD4" fontSize="10" fontWeight="700">
-                &gt;95° 成功背闪
+                {isEn ? '>95° Dodged' : '>95° 成功背闪'}
               </text>
               <text x="172" y="128" textAnchor="start" fill="rgba(255,255,255,0.55)" fontSize="8">
                 95°
@@ -711,19 +719,21 @@ function FlashModalInner({
               <div className="grid grid-cols-3 gap-1.5 text-[10px] pt-2 border-t border-white/10">
                 <div className="flex items-center gap-1 text-white/80">
                   <span className="w-2 h-2 rounded-full bg-[#FF4655]" />
-                  <span>&lt;50° 全盲</span>
+                  <span>{isEn ? '<50° Blind' : '<50° 全盲'}</span>
                 </div>
                 <div className="flex items-center gap-1 text-white/80">
                   <span className="w-2 h-2 rounded-full bg-[#F59E0B]" />
-                  <span>50–95° 半盲</span>
+                  <span>{isEn ? '50–95° Half' : '50–95° 半盲'}</span>
                 </div>
                 <div className="flex items-center gap-1 text-white/80">
                   <span className="w-2 h-2 rounded-full bg-[#00B9AA]" />
-                  <span>&gt;95° 闪避</span>
+                  <span>{isEn ? '>95° Dodged' : '>95° 闪避'}</span>
                 </div>
               </div>
               <p className="mt-2 pt-2 border-t border-white/10 text-[10px] leading-relaxed text-[#5EEAD4]/90">
-                水平俯视偏航角判定（低头无法逃避高空闪）· 实心掩体后自动免盲 · 支持左右耳立体声辨位
+                {isEn
+                  ? 'Top-down horizontal yaw check (looking straight down will not dodge sky flashes) · solid cover occlusion · directional stereo cues'
+                  : '水平俯视偏航角判定（低头无法逃避高空闪）· 实心掩体后自动免盲 · 支持左右耳立体声辨位'}
               </p>
             </div>
           </div>

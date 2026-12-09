@@ -778,7 +778,7 @@ export function PlaylistsModal({
                     <button
                       type="button"
                       onClick={() => handleExportPlaylist(selectedPlaylist)}
-                      title="导出此清单 JSON"
+                      title={isEn ? 'Export playlist JSON' : '导出此清单 JSON'}
                       className="cursor-pointer rounded-lg border border-white/25 bg-black/40 p-1.5 text-white/90 backdrop-blur-xs transition hover:bg-black/60"
                     >
                       <Download className="h-3.5 w-3.5" />
