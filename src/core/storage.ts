@@ -249,11 +249,14 @@ export function loadScenarioTweaks(): Record<string, QuickTweak> {
     const dur = typeof val.durationSec === 'number' && Number.isFinite(val.durationSec)
       ? Math.max(10, Math.min(300, Math.round(val.durationSec)))
       : 30;
+    const rawSeed = typeof val.seedCode === 'string' ? val.seedCode.trim().slice(0, 36) : '';
     out[id] = {
       sizeMultiplier: size,
       speedMultiplier: speed,
       durationSec: dur,
       forceCounterStrafe: typeof val.forceCounterStrafe === 'boolean' ? val.forceCounterStrafe : undefined,
+      adaptiveSize: typeof val.adaptiveSize === 'boolean' ? val.adaptiveSize : undefined,
+      seedCode: rawSeed || undefined,
     };
   }
   return out;
