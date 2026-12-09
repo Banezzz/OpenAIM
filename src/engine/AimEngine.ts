@@ -42,6 +42,7 @@ import {
   resolveScopePressZoom,
   resolveScopeReleaseZoom,
 } from '../core/sniperScope';
+import { pickAntiSqueeze1DX, pickAntiSqueeze2D } from '../core/spawnSpacing';
 import type {
   AppSettings,
   CustomAudioMap,
@@ -357,6 +358,7 @@ export class AimEngine {
   private lastPreaimLane: 'left' | 'right' | 'mid' = 'mid';
   private lastKilledGridCell = -1;
   private lastWindowIndex = -1;
+  private lastKilledPos: { x: number; y: number; z: number } | null = null;
   private targetRng: () => number = Math.random;
   private activeSeedCode: string | null = null;
 
@@ -1273,7 +1275,8 @@ export class AimEngine {
       if (this.settings.training.showKillParticles) {
         this.effects.spawnKillBurst(this.anchorOrbGroup.position, '#00F5D4', 14, true);
       }
-      this.audio.playHit(true, true, { pan: 0, comboStreak: 1 });
+      this.audio.playHit(true, false, { pan: 0, comboStreak: 1 });
+      this.audio.playKill(1, { pan: 0, comboStreak: 1 });
       this.clearClickToStartOrb();
       this.resetRecoil();
       this.fireErrorNorm = 0;
@@ -1570,6 +1573,7 @@ export class AimEngine {
     this.lastPreaimLane = 'mid';
     this.lastKilledGridCell = -1;
     this.lastWindowIndex = -1;
+    this.lastKilledPos = null;
     this.decisionPhase = 'cue';
     this.decisionCueColor = DECISION_COLOR_RED;
     this.lineTraceAnchor.set(0, this.scenario.spawnCenterY, -Math.max(6, this.scenario.distanceMin));
@@ -3105,7 +3109,8 @@ export class AimEngine {
     this.score += 140 + speedBonus;
     this.triggerHitMarker('kill');
     const pan = computeStereoPan(eye, this.yawRad, target.position);
-    this.audio.playHit(true, true, { pan, comboStreak: this.killStreak });
+    this.audio.playHit(true, false, { pan, comboStreak: this.killStreak });
+    this.audio.playKill(this.killStreak, { pan, comboStreak: this.killStreak });
 
     if (this.settings.training.showKillParticles) {
       this.effects.spawnKillBurst(target.position, this.getEffectiveHitColor(), 14, true);
@@ -3185,7 +3190,10 @@ export class AimEngine {
 
         this.score += 150 + Math.min(80, this.streak * 8);
         this.triggerHitMarker(isFinalTile ? 'kill' : 'body');
-        this.audio.playHit(isFinalTile, isFinalTile, { pan, comboStreak: this.streak });
+        this.audio.playHit(isFinalTile, false, { pan, comboStreak: this.streak });
+        if (isFinalTile) {
+          this.audio.playKill(Math.max(1, this.streak), { pan, comboStreak: this.streak });
+        }
         this.effects.spawnDecal(hitPoint, hitNormal, this.settings.display.hitDecal);
         this.effects.recordScatterPoint(hitPoint, true, hitNormal, false);
         if (this.settings.training.showKillParticles) {
@@ -3268,7 +3276,8 @@ export class AimEngine {
         this.tracker.recordTtk(rtMs);
         this.score += 180 + Math.min(60, this.streak * 6);
         this.triggerHitMarker('kill');
-        this.audio.playHit(false, true, { pan, comboStreak: this.killStreak });
+        this.audio.playHit(false, false, { pan, comboStreak: this.killStreak });
+        this.audio.playKill(this.killStreak, { pan, comboStreak: this.killStreak });
         this.effects.spawnDecal(hitPoint, hitNormal, this.settings.display.hitDecal);
         this.effects.recordScatterPoint(hitPoint, true, hitNormal, false);
         if (this.settings.training.showKillParticles) {
@@ -3419,7 +3428,8 @@ export class AimEngine {
       this.score += basePts + headBonus + speedBonus;
 
       this.triggerHitMarker('kill');
-      this.audio.playHit(isHead, true, { pan, comboStreak: this.killStreak });
+      this.audio.playHit(isHead, false, { pan, comboStreak: this.killStreak });
+      this.audio.playKill(this.killStreak, { pan, comboStreak: this.killStreak });
 
       if (this.settings.training.showKillParticles) {
         const burstPos = target.handle.shape === 'bot' ? hitPoint : target.position;
@@ -4351,7 +4361,7 @@ export class AimEngine {
       z = -17.0;
       y = isBot ? 0 : Math.max(HEAD_GLITCH_WALL_Y + effRadius * 0.45, this.scenario.spawnCenterY);
     } else if (spawnStyle === 'slope_ramp') {
-      const slopeHalfW = Math.min(halfW, 6.4);
+      const slopeHalfW = Math.min(halfW, 7.3);
       const picked = this.pickSpacedSlopePosition(slopeHalfW, isBot, effRadius, forIdlePreview);
       x = picked.x;
       z = picked.z;
@@ -4634,22 +4644,18 @@ export class AimEngine {
     forIdlePreview = false,
   ): number {
     const minSpace = Math.max(this.scenario.minSpacing, isBot ? 1.15 * effRadius : effRadius * 2.4);
-    let bestX = 0;
-    let bestClearance = -1;
-    for (let attempt = 0; attempt < 24; attempt++) {
-      const cx = this.targetRandRange(-halfW, halfW, forIdlePreview);
-      let clearance = 999;
-      for (let i = 0; i < this.targets.length; i++) {
-        const d = Math.abs(cx - this.targets[i].position.x);
-        if (d < clearance) clearance = d;
-      }
-      if (clearance >= minSpace) return cx;
-      if (clearance > bestClearance) {
-        bestClearance = clearance;
-        bestX = cx;
-      }
+    const existingXs = new Array<number>(this.targets.length);
+    for (let i = 0; i < this.targets.length; i++) {
+      existingXs[i] = this.targets[i].position.x;
     }
-    return bestX;
+    const rng = forIdlePreview ? Math.random : () => this.targetRng();
+    return pickAntiSqueeze1DX({
+      halfWidth: halfW,
+      minSpacing: minSpace,
+      existingXs,
+      lastKilledX: forIdlePreview ? null : (this.lastKilledPos?.x ?? null),
+      rng,
+    });
   }
 
   private pickSpacedSlopePosition(
@@ -4659,26 +4665,20 @@ export class AimEngine {
     forIdlePreview = false,
   ): { x: number; z: number } {
     const minSpace = Math.max(this.scenario.minSpacing, isBot ? 1.2 * effRadius : effRadius * 2.4);
-    let bestX = 0;
-    let bestZ = -16.6;
-    let bestClearance = -1;
-    for (let attempt = 0; attempt < 28; attempt++) {
-      const cx = this.targetRandRange(-halfW, halfW, forIdlePreview);
-      const cz = this.targetRandRange(-17.8, -15.4, forIdlePreview);
-      let clearance = 999;
-      for (let i = 0; i < this.targets.length; i++) {
-        const other = this.targets[i];
-        const d = Math.hypot(cx - other.position.x, cz - other.position.z);
-        if (d < clearance) clearance = d;
-      }
-      if (clearance >= minSpace) return { x: cx, z: cz };
-      if (clearance > bestClearance) {
-        bestClearance = clearance;
-        bestX = cx;
-        bestZ = cz;
-      }
+    const existingXs = new Array<number>(this.targets.length);
+    for (let i = 0; i < this.targets.length; i++) {
+      existingXs[i] = this.targets[i].position.x;
     }
-    return { x: bestX, z: bestZ };
+    const rng = forIdlePreview ? Math.random : () => this.targetRng();
+    const x = pickAntiSqueeze1DX({
+      halfWidth: halfW,
+      minSpacing: minSpace,
+      existingXs,
+      lastKilledX: forIdlePreview ? null : (this.lastKilledPos?.x ?? null),
+      rng,
+    });
+    const z = this.targetRandRange(-17.8, -15.4, forIdlePreview);
+    return { x, z };
   }
 
   private updateLineTraceGuide(): void {
@@ -4742,44 +4742,35 @@ export class AimEngine {
     forIdlePreview = false,
   ): THREE.Vector3 {
     const minSpace = Math.max(this.scenario.minSpacing, isBot ? 1.15 * effRadius : effRadius * 2.4);
+    const centerY = isBot ? 0 : this.scenario.spawnCenterY;
     const minY = isBot ? 0 : Math.max(effRadius + 0.45, this.scenario.spawnCenterY - halfH);
-    const maxY = isBot ? 0 : Math.min(9.5, this.scenario.spawnCenterY + halfH);
-
-    let best = new THREE.Vector3(0, isBot ? 0 : this.scenario.spawnCenterY, -distMin);
-    let bestClearance = -1;
-
-    for (let attempt = 0; attempt < 28; attempt++) {
-      const cx = this.targetRandRange(-halfW, halfW, forIdlePreview);
-      const cy = isBot ? 0 : this.targetRandRange(minY, maxY, forIdlePreview);
-      const cz = -this.targetRandRange(distMin, distMax, forIdlePreview);
-
-      if (avoidCenter) {
-        const distFromCenter = Math.hypot(cx, cy - this.scenario.spawnCenterY);
-        const maxReach = Math.hypot(halfW, halfH);
-        const minCenterDist = Math.min(Math.max(2.0, minSpace), Math.max(minSpace, maxReach * 0.52));
-        if (distFromCenter < minCenterDist) continue;
-      }
-
-      let clearance = 999;
-      if (avoidPoint) {
-        const da = Math.hypot(cx - avoidPoint.x, cy - avoidPoint.y, cz - avoidPoint.z);
-        if (da < clearance) clearance = da;
-      }
-      for (const other of this.targets) {
-        const d = Math.hypot(cx - other.position.x, cy - other.position.y, cz - other.position.z);
-        if (d < clearance) clearance = d;
-      }
-
-      if (clearance >= minSpace) {
-        return new THREE.Vector3(cx, cy, cz);
-      }
-      if (clearance > bestClearance) {
-        bestClearance = clearance;
-        best.set(cx, cy, cz);
-      }
+    const maxY = isBot ? 0 : Math.min(9.5, Math.max(minY, this.scenario.spawnCenterY + halfH));
+    const existingPositions = new Array<{ x: number; y: number; z: number }>(this.targets.length);
+    for (let i = 0; i < this.targets.length; i++) {
+      existingPositions[i] = this.targets[i].position;
     }
+    const rng = forIdlePreview ? Math.random : () => this.targetRng();
+    const lastKillRef = forIdlePreview
+      ? null
+      : avoidPoint
+        ? { x: avoidPoint.x, y: avoidPoint.y, z: avoidPoint.z }
+        : this.lastKilledPos;
 
-    return best;
+    const picked = pickAntiSqueeze2D({
+      halfWidth: halfW,
+      halfHeight: halfH,
+      centerY,
+      minY,
+      maxY,
+      distMin,
+      distMax,
+      minSpacing: minSpace,
+      existingPositions,
+      lastKilledPos: lastKillRef,
+      avoidCenter,
+      rng,
+    });
+    return new THREE.Vector3(picked.x, picked.y, picked.z);
   }
 
   private updateIdleTargets(dt: number): void {
@@ -4821,7 +4812,7 @@ export class AimEngine {
             const vel = Math.cos(this.idleTimeSec * 0.85 + i * 1.7) * 0.85 * 1.1;
             let nextX = t.position.x + offset;
             if (isHeadGlitch) nextX = clamp(nextX, -6.8, 6.8);
-            else if (isSlopeRamp) nextX = clamp(nextX, -6.4, 6.4);
+            else if (isSlopeRamp) nextX = clamp(nextX, -7.3, 7.3);
             t.handle.group.position.x = nextX;
             if (isSlopeRamp) {
               t.handle.group.position.y = getSlopeRampHeightAt(nextX);
@@ -4845,7 +4836,7 @@ export class AimEngine {
     const latHalfW = isHeadGlitch
       ? Math.min(halfW, 6.8)
       : isSlopeRamp
-        ? Math.min(halfW, 6.4)
+        ? Math.min(halfW, 7.3)
         : halfW;
     const halfH = Math.max(0.2, this.scenario.spawnHeight * 0.5);
     const speedMult = clamp(this.quickTweak.speedMultiplier || 1, QUICK_MULT_MIN, QUICK_MULT_MAX);
@@ -5349,6 +5340,11 @@ export class AimEngine {
   }
 
   private removeTarget(target: ActiveTarget): void {
+    this.lastKilledPos = {
+      x: target.position.x,
+      y: target.position.y,
+      z: target.position.z,
+    };
     if (target.gridCell >= 0) {
       this.lastKilledGridCell = target.gridCell;
     }
@@ -5370,6 +5366,7 @@ export class AimEngine {
     this.pendingSpawns = [];
     this.lastKilledGridCell = -1;
     this.lastWindowIndex = -1;
+    this.lastKilledPos = null;
     this.lineTraceMesh.visible = false;
   }
 
