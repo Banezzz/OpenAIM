@@ -25,6 +25,8 @@ import {
   loadRecent,
   loadScenarioTweaks,
   loadSettings,
+  localizePlaylist,
+  localizeScenario,
   markComprehensiveRetry,
   markPlaylistRetry,
   recordComprehensiveRun,
@@ -209,16 +211,17 @@ export default function App(): React.ReactElement {
   }
   const hudStore = hudStoreRef.current;
 
+  const lang = settings.display.language;
   const allScenarios = useMemo(
-    () => [...BUILTIN_SCENARIOS, ...customScenarios],
-    [customScenarios],
+    () => [...BUILTIN_SCENARIOS.map((s) => localizeScenario(s, lang)), ...customScenarios],
+    [customScenarios, lang],
   );
   const allPlaylists = useMemo(
-    () => [...BUILTIN_PLAYLISTS, ...customPlaylists],
-    [customPlaylists],
+    () => [...BUILTIN_PLAYLISTS.map((p) => localizePlaylist(p, lang)), ...customPlaylists],
+    [customPlaylists, lang],
   );
   const activeScenario = useMemo(
-    () => allScenarios.find((s) => s.id === activeScenarioId) ?? BUILTIN_SCENARIOS[0],
+    () => allScenarios.find((s) => s.id === activeScenarioId) ?? allScenarios[0],
     [allScenarios, activeScenarioId],
   );
   const trendScenario = useMemo(
