@@ -42,6 +42,7 @@ export function makeInitialHudSnapshot(durationSec: number): LiveHudSnapshot {
       seq: 0,
     },
     preaimLastErrorDeg: null,
+    preaimState: null,
     moveErrorNorm: 0,
     fireErrorNorm: 0,
     seedCode: null,

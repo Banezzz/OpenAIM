@@ -1,4 +1,5 @@
 import { DEFAULT_SETTINGS } from './defaults';
+import { DEFAULT_PREAIM_ROUTE_ID, isPreaimRouteId } from './preaimMaps';
 import type {
   AppSettings,
   CustomAudioMap,
@@ -118,12 +119,20 @@ export function compactHistoryRuns(
   });
 }
 
+function sanitizeMergedSettings(settings: AppSettings): AppSettings {
+  if (!isPreaimRouteId(settings.training.preaimRouteId)) {
+    settings.training.preaimRouteId = DEFAULT_PREAIM_ROUTE_ID;
+  }
+  return settings;
+}
+
 export function loadSettings(): AppSettings {
   const saved = readJson<unknown>(KEYS.settings, null);
-  return deepMerge(
+  const merged = deepMerge(
     DEFAULT_SETTINGS as unknown as Record<string, unknown>,
     saved,
   ) as unknown as AppSettings;
+  return sanitizeMergedSettings(merged);
 }
 
 export function saveSettings(settings: AppSettings): StorageWriteResult {
@@ -396,10 +405,12 @@ export function validateAndParseFullBackup(raw: string): BackupParseResult {
     ? parsed.favorites.filter((x): x is string => typeof x === 'string')
     : [];
 
-  const mergedSettings = deepMerge(
-    DEFAULT_SETTINGS as unknown as Record<string, unknown>,
-    parsed.settings,
-  ) as unknown as AppSettings;
+  const mergedSettings = sanitizeMergedSettings(
+    deepMerge(
+      DEFAULT_SETTINGS as unknown as Record<string, unknown>,
+      parsed.settings,
+    ) as unknown as AppSettings,
+  );
 
   return {
     bundle: {

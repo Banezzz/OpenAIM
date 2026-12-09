@@ -361,6 +361,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
     trackingAudioFeedback: true,
     showPbGhost: true,
     tacticalRecoilMode: false,
+    preaimRouteId: 'ascent-a-main',
+    preaimTeachingMode: true,
   },
   scene: {
     floorColor: '#18222B',

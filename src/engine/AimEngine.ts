@@ -9,6 +9,19 @@ import {
   type FlashAgentSpec,
 } from '../core/flashMath';
 import {
+  computeRouteCoverBoxes,
+  decomposePreaimError,
+  evaluateOverPeekExposure,
+  getDefenderHeadPosition,
+  getFloorElevationAt,
+  getPreaimRouteById,
+  hasLineOfSight,
+  type AabbBox,
+  type PreaimDefenderAngle,
+  type PreaimErrorDecomposition,
+  type PreaimMapRoute,
+} from '../core/preaimMaps';
+import {
   ADAPTIVE_SCALE_DEFAULT,
   createSeededRng,
   normalizeSeedCode,
@@ -123,6 +136,8 @@ interface ActiveTarget {
   // Preaim peek tracking
   wasOccluded: boolean;
   preaimMeasured: boolean;
+  preaimAngle?: PreaimDefenderAngle;
+  crouched?: boolean;
 
   // Previous angular position for tracking velocity computation
   prevYawDeg: number;
@@ -381,6 +396,16 @@ export class AimEngine {
   private schulteNext = 0;
   private preaimLastErrorDeg: number | null = null;
   private preaimErrorTimerSec = 0;
+  private preaimLastSplitError: PreaimErrorDecomposition | null = null;
+  private preaimClearedAngleIds = new Set<string>();
+  private preaimActiveWaypointIdx = 0;
+  private preaimRepsCompleted = 0;
+  private preaimOverPeekHoldSec = 0;
+  private preaimOverPeekFlagged = false;
+  private preaimOverPeekCount = 0;
+  private preaimOverPeekSoundPlayed = false;
+  private preaimRouteCoverBoxes: AabbBox[] = [];
+  private readonly tmpLivingPreaimAngles: PreaimDefenderAngle[] = [];
   private hitMarker: LiveHudSnapshot['hitMarker'] = { kind: 'none', seq: 0 };
 
   // Flash-dodge subsystem
@@ -596,10 +621,39 @@ export class AimEngine {
     if (this.disposed) return;
     const prevFpsCap = this.settings.display.fpsCap;
     const prevChaos = Boolean(this.settings.flash.chaosMode);
+    const prevPreaimRouteId = this.settings.training.preaimRouteId;
+    const prevPreaimTeaching = Boolean(this.settings.training.preaimTeachingMode);
     this.settings = structuredClone(settings);
     this.audio.updateSettings(this.settings.audio);
     this.sceneBuilder.updateColors(this.settings.scene);
     this.updateSkyColor();
+
+    if (this.isPreaimCorridorMode()) {
+      const nextRouteId = this.settings.training.preaimRouteId;
+      const nextTeaching = Boolean(this.settings.training.preaimTeachingMode);
+      if (nextRouteId !== prevPreaimRouteId) {
+        const nextRoute = this.getActivePreaimRoute();
+        this.preaimRouteCoverBoxes = computeRouteCoverBoxes(nextRoute);
+        this.preaimClearedAngleIds.clear();
+        this.preaimActiveWaypointIdx = 0;
+        this.preaimLastSplitError = null;
+        this.preaimOverPeekHoldSec = 0;
+        this.preaimOverPeekFlagged = false;
+        this.preaimOverPeekCount = 0;
+        this.preaimOverPeekSoundPlayed = false;
+        this.sceneBuilder.setPreaimRoute(
+          nextRoute,
+          this.settings.scene,
+          this.buildPreaimTeachingOptions(nextRoute),
+        );
+        const forIdle = this.phase === 'idle';
+        this.resetPlayerTransform(forIdle);
+        this.spawnPreaimRouteTargets(forIdle);
+        this.applyCameraTransform(forIdle ? this.idleTimeSec : 0);
+      } else if (nextTeaching !== prevPreaimTeaching) {
+        this.syncPreaimTeachingState();
+      }
+    }
 
     for (const t of this.targets) {
       t.handle.updateSceneStyle(this.settings.scene);
@@ -645,7 +699,7 @@ export class AimEngine {
     this.scenario = structuredClone(scenario);
     this.quickTweak = normalizeQuickTweak(quickTweak);
 
-    if (prevLayout !== this.scenario.arena) {
+    if (prevLayout !== this.scenario.arena || this.isPreaimCorridorMode()) {
       this.applyArenaAndSky();
     } else {
       this.updateIsoShieldForIdle();
@@ -790,6 +844,7 @@ export class AimEngine {
     const grid4Layout = isGrid4x4 ? this.computeGrid4x4Layout(nextSphereRadius) : null;
 
     for (const t of this.targets) {
+      if (t.preaimAngle) continue;
       if (t.handle.shape === 'sphere') {
         const origRadius = Math.max(SPHERE_RADIUS_MIN, this.scenario.targetRadius * t.spawnSizeMult);
         t.baseRadius = nextSphereRadius;
@@ -1328,7 +1383,67 @@ export class AimEngine {
     this.radPerCountY = signY * sensY * yawDegPerCount * zoomScale * DEG_TO_RAD;
   }
 
+  private isPreaimCorridorMode(): boolean {
+    return this.scenario.arena === 'preaim_corridor';
+  }
+
+  private getActivePreaimRoute(): PreaimMapRoute {
+    return getPreaimRouteById(this.settings.training.preaimRouteId);
+  }
+
+  private buildPreaimTeachingOptions(route: PreaimMapRoute = this.getActivePreaimRoute()): {
+    teachingMode: boolean;
+    activeWaypointIdx: number;
+    nextAngleId: string | null;
+    clearedAngleIds: ReadonlySet<string>;
+  } {
+    const nextAngle = route.angles.find((a) => !this.preaimClearedAngleIds.has(a.id)) ?? null;
+    const wpIdx = nextAngle
+      ? Math.max(this.preaimActiveWaypointIdx, nextAngle.waypointIndex)
+      : Math.max(0, route.waypoints.length - 1);
+    return {
+      teachingMode: Boolean(this.settings.training.preaimTeachingMode),
+      activeWaypointIdx: wpIdx,
+      nextAngleId: nextAngle ? nextAngle.id : null,
+      clearedAngleIds: this.preaimClearedAngleIds,
+    };
+  }
+
+  private syncPreaimTeachingState(): void {
+    if (!this.isPreaimCorridorMode()) return;
+    this.sceneBuilder.updatePreaimTeachingState(this.buildPreaimTeachingOptions());
+  }
+
+  private recordPreaimDecomposition(
+    eye: THREE.Vector3,
+    yawRad: number,
+    pitchRad: number,
+    targetHeadPos: { x: number; y: number; z: number },
+    now?: number,
+  ): void {
+    const decomp = decomposePreaimError(eye, yawRad, pitchRad, targetHeadPos);
+    const totalRounded = Math.round(decomp.totalDeg * 10) / 10;
+    this.preaimLastSplitError = {
+      totalDeg: totalRounded,
+      horizDeg: Math.round(decomp.horizDeg * 10) / 10,
+      vertDeg: Math.round(decomp.vertDeg * 10) / 10,
+    };
+    this.preaimLastErrorDeg = totalRounded;
+    this.preaimErrorTimerSec = PREAIM_BADGE_DURATION_SEC;
+    this.tracker.recordPreaimError(decomp.totalDeg);
+    this.emitHud(true, now);
+  }
+
   private applyArenaAndSky(): void {
+    if (this.isPreaimCorridorMode()) {
+      const route = this.getActivePreaimRoute();
+      this.preaimRouteCoverBoxes = computeRouteCoverBoxes(route);
+      this.preaimClearedAngleIds.clear();
+      this.preaimActiveWaypointIdx = 0;
+      this.sceneBuilder.configurePreaimRoute(route, this.buildPreaimTeachingOptions(route));
+    } else {
+      this.preaimRouteCoverBoxes = [];
+    }
     this.sceneBuilder.setArena(this.scenario.arena, this.settings.scene);
     this.updateIsoShieldForIdle();
     this.updateSkyColor();
@@ -1371,15 +1486,17 @@ export class AimEngine {
 
   private resetPlayerTransform(forIdlePreview: boolean): void {
     const spawnStyle = this.getEffectiveSpawnStyle();
-    if (spawnStyle === 'ring_360') {
+    if (this.isPreaimCorridorMode()) {
+      const route = this.getActivePreaimRoute();
+      const [sx, , sz, syawRad] = route.playerSpawn;
+      const floorY = getFloorElevationAt(route, sx, sz);
+      this.playerPos.set(sx, floorY, sz);
+      this.yawRad = syawRad;
+      this.pitchRad = 0;
+    } else if (spawnStyle === 'ring_360') {
       this.playerPos.set(0, 0, this.getRing360CenterZ());
       this.yawRad = 0;
       this.pitchRad = 0;
-    } else if (forIdlePreview && this.scenario.arena === 'preaim_corridor') {
-      // Offset idle camera slightly around the center corridor cover box so preview reveals the bot lane
-      this.playerPos.set(2.15, 0, 0.2);
-      this.yawRad = 0.08;
-      this.pitchRad = -0.01;
     } else if (forIdlePreview && this.scenario.arena === 'peek_corner') {
       this.playerPos.set(0, 0, 0);
       this.yawRad = -0.04;
@@ -1415,6 +1532,14 @@ export class AimEngine {
     this.schulteNext = 0;
     this.preaimLastErrorDeg = null;
     this.preaimErrorTimerSec = 0;
+    this.preaimLastSplitError = null;
+    this.preaimClearedAngleIds.clear();
+    this.preaimActiveWaypointIdx = 0;
+    this.preaimRepsCompleted = 0;
+    this.preaimOverPeekHoldSec = 0;
+    this.preaimOverPeekFlagged = false;
+    this.preaimOverPeekCount = 0;
+    this.preaimOverPeekSoundPlayed = false;
     this.earlyFireByMs = null;
     this.earlyFireTimerSec = 0;
     this.adaptiveScale = ADAPTIVE_SCALE_DEFAULT;
@@ -2181,7 +2306,10 @@ export class AimEngine {
       } else if (t.smoothQuickScale !== t.targetGroupScale) {
         t.smoothQuickScale = t.targetGroupScale;
       }
-      const effAdaptive = t.handle.shape === 'grid_number' ? 1 : this.smoothAdaptiveScale;
+      const effAdaptive =
+        t.handle.shape === 'grid_number' || t.preaimAngle !== undefined
+          ? 1
+          : this.smoothAdaptiveScale;
       const combined = Math.max(0.05, t.smoothQuickScale * t.dynamicScaleFactor * effAdaptive);
       if (Math.abs(t.handle.group.scale.x - combined) > 0.0005) {
         t.handle.group.scale.setScalar(combined);
@@ -2348,6 +2476,9 @@ export class AimEngine {
 
     // Update target movement, multi-probe peek occlusion, preaim measurement, and despawn timers
     this.updateActiveTargets(dt, now);
+    if (this.isPreaimCorridorMode()) {
+      this.updatePreaimCorridorFrame(dt, now);
+    }
 
     // Auto-fire for automatic weapons (or continuous tracking evaluation)
     if (this.scenario.scoringMode === 'tracking') {
@@ -2466,7 +2597,9 @@ export class AimEngine {
 
     if (!moveAllowed) {
       this.playerVel.set(0, 0, 0);
-      this.playerPos.y = 0;
+      this.playerPos.y = this.isPreaimCorridorMode()
+        ? getFloorElevationAt(this.getActivePreaimRoute(), this.playerPos.x, this.playerPos.z)
+        : 0;
       this.playerGrounded = true;
       return 0;
     }
@@ -2523,38 +2656,37 @@ export class AimEngine {
       }
     }
 
-    // Gravity & jump integration
-    if (!this.playerGrounded || this.playerVel.y > 0) {
-      this.playerVel.y -= 16.8 * dt;
-      this.playerPos.y += this.playerVel.y * dt;
-      if (this.playerPos.y <= 0) {
-        this.playerPos.y = 0;
-        this.playerVel.y = 0;
-        this.playerGrounded = true;
-      }
-    }
-
     this.playerPos.x += this.playerVel.x * dt;
     this.playerPos.z += this.playerVel.z * dt;
 
+    const isPreaimRoute = this.isPreaimCorridorMode();
+    const preaimRoute = isPreaimRoute ? this.getActivePreaimRoute() : null;
+
     // Arena boundary clamp keeping player inside the tactical engagement zone
     const isRing360 = this.getEffectiveSpawnStyle() === 'ring_360';
-    let xBound = this.scenario.arena === 'preaim_corridor' ? 7.2 : 11.5;
-    let zMin = this.scenario.arena === 'preaim_corridor' ? -7.2 : -6.2;
+    let xMin = -11.5;
+    let xMax = 11.5;
+    let zMin = -6.2;
     let zMax = 4.6;
-    if (isRing360) {
+    if (preaimRoute) {
+      xMin = preaimRoute.arenaBounds.xMin + PLAYER_RADIUS;
+      xMax = preaimRoute.arenaBounds.xMax - PLAYER_RADIUS;
+      zMin = preaimRoute.arenaBounds.zMin + PLAYER_RADIUS;
+      zMax = preaimRoute.arenaBounds.zMax - PLAYER_RADIUS;
+    } else if (isRing360) {
       const centerZ = this.getRing360CenterZ();
       const maxOffset = clamp(this.scenario.distanceMin - 4.5, 2.0, 5.5);
-      xBound = maxOffset;
+      xMin = -maxOffset;
+      xMax = maxOffset;
       zMin = centerZ - maxOffset;
       zMax = centerZ + maxOffset;
     }
 
-    if (this.playerPos.x < -xBound) {
-      this.playerPos.x = -xBound;
+    if (this.playerPos.x < xMin) {
+      this.playerPos.x = xMin;
       this.playerVel.x = Math.max(0, this.playerVel.x);
-    } else if (this.playerPos.x > xBound) {
-      this.playerPos.x = xBound;
+    } else if (this.playerPos.x > xMax) {
+      this.playerPos.x = xMax;
       this.playerVel.x = Math.min(0, this.playerVel.x);
     }
     if (this.playerPos.z < zMin) {
@@ -2566,8 +2698,20 @@ export class AimEngine {
     }
 
     // Circle vs AABB collision clamp against solid cover boxes (movement collision uses forShooting = false)
+    const curFloorRefY = preaimRoute
+      ? getFloorElevationAt(preaimRoute, this.playerPos.x, this.playerPos.z)
+      : 0;
+    const stepUpHeight = 0.36;
+    const playerHeadClearance = 1.72;
     const boxes = this.sceneBuilder.getCoverBoxes(false);
     for (const box of boxes) {
+      if (
+        preaimRoute &&
+        (box.max.y <= curFloorRefY + stepUpHeight ||
+          box.min.y >= curFloorRefY + playerHeadClearance)
+      ) {
+        continue;
+      }
       const closestX = clamp(this.playerPos.x, box.min.x, box.max.x);
       const closestZ = clamp(this.playerPos.z, box.min.z, box.max.z);
       const dx = this.playerPos.x - closestX;
@@ -2587,11 +2731,54 @@ export class AimEngine {
             this.playerVel.z -= vn * nz;
           }
         } else {
-          // Player center somehow landed inside AABB; push out toward +Z
-          this.playerPos.z = box.max.z + PLAYER_RADIUS;
-          this.playerVel.z = Math.max(0, this.playerVel.z);
+          // Player center somehow landed inside AABB; push out along nearest horizontal face
+          const dLeft = Math.abs(this.playerPos.x - box.min.x);
+          const dRight = Math.abs(box.max.x - this.playerPos.x);
+          const dFront = Math.abs(this.playerPos.z - box.min.z);
+          const dBack = Math.abs(box.max.z - this.playerPos.z);
+          const minFace = Math.min(dLeft, dRight, dFront, dBack);
+          if (minFace === dLeft) {
+            this.playerPos.x = box.min.x - PLAYER_RADIUS;
+            this.playerVel.x = Math.min(0, this.playerVel.x);
+          } else if (minFace === dRight) {
+            this.playerPos.x = box.max.x + PLAYER_RADIUS;
+            this.playerVel.x = Math.max(0, this.playerVel.x);
+          } else if (minFace === dFront) {
+            this.playerPos.z = box.min.z - PLAYER_RADIUS;
+            this.playerVel.z = Math.min(0, this.playerVel.z);
+          } else {
+            this.playerPos.z = box.max.z + PLAYER_RADIUS;
+            this.playerVel.z = Math.max(0, this.playerVel.z);
+          }
         }
       }
+    }
+
+    // Continuous floor elevation across 3D ramps/platforms/pits + gravity & jump integration
+    const targetFloorY = preaimRoute
+      ? getFloorElevationAt(preaimRoute, this.playerPos.x, this.playerPos.z)
+      : 0;
+    if (!this.playerGrounded || this.playerVel.y > 0) {
+      this.playerVel.y -= 16.8 * dt;
+      this.playerPos.y += this.playerVel.y * dt;
+      if (this.playerPos.y <= targetFloorY) {
+        this.playerPos.y = targetFloorY;
+        this.playerVel.y = 0;
+        this.playerGrounded = true;
+      }
+    } else if (preaimRoute) {
+      if (this.playerPos.y - targetFloorY > 0.52) {
+        this.playerGrounded = false;
+        this.playerVel.y = -0.5;
+      } else {
+        const followRate = 1 - Math.exp(-36 * dt);
+        this.playerPos.y += (targetFloorY - this.playerPos.y) * followRate;
+        if (Math.abs(targetFloorY - this.playerPos.y) < 0.001) {
+          this.playerPos.y = targetFloorY;
+        }
+      }
+    } else {
+      this.playerPos.y = 0;
     }
 
     // Subtle rhythmic footstep cues when running
@@ -3223,6 +3410,49 @@ export class AimEngine {
         this.lineTraceAnchor.copy(target.position);
       }
 
+      if (target.preaimAngle && this.isPreaimCorridorMode()) {
+        if (!target.preaimMeasured) {
+          target.preaimMeasured = true;
+          const headPos = getDefenderHeadPosition(target.preaimAngle);
+          this.recordPreaimDecomposition(
+            eye,
+            shotYawDeg * DEG_TO_RAD,
+            shotPitchDeg * DEG_TO_RAD,
+            headPos,
+          );
+        }
+        this.preaimClearedAngleIds.add(target.preaimAngle.id);
+        this.removeTarget(target);
+
+        if (
+          !this.isFreeplayActive() &&
+          this.scenario.totalTargetsLimit &&
+          this.kills >= this.scenario.totalTargetsLimit
+        ) {
+          this.finishRun(0);
+          return;
+        }
+
+        const route = this.getActivePreaimRoute();
+        if (this.targets.length === 0 || this.preaimClearedAngleIds.size >= route.angles.length) {
+          this.preaimRepsCompleted += 1;
+          this.score += 150;
+          this.resetPlayerTransform(false);
+          this.spawnPreaimRouteTargets(false);
+          this.applyCameraTransform(0);
+        } else {
+          const nextAngle = route.angles.find((a) => !this.preaimClearedAngleIds.has(a.id));
+          if (nextAngle) {
+            this.preaimActiveWaypointIdx = Math.max(
+              this.preaimActiveWaypointIdx,
+              nextAngle.waypointIndex,
+            );
+          }
+          this.syncPreaimTeachingState();
+        }
+        return;
+      }
+
       this.removeTarget(target);
 
       // Check finite target kill limit (bypassed only in active freeplay mode without session override)
@@ -3404,12 +3634,17 @@ export class AimEngine {
    * Multi-probe bot cover occlusion: checks head center, left/right head edges, and left/right shoulders.
    * Returns false (visible) as soon as the first probe has clear line of sight.
    */
-  private isTargetOccludedFromEye(eye: THREE.Vector3, handle: TargetHandle): boolean {
+  private isTargetOccludedFromEye(
+    eye: THREE.Vector3,
+    handle: TargetHandle,
+    crouched = false,
+  ): boolean {
     if (handle.shape === 'bot') {
+      const yOffset = crouched ? -0.48 : 0;
       handle.group.updateMatrixWorld();
       for (let i = 0; i < BOT_OCCLUSION_PROBES.length; i++) {
         const probe = BOT_OCCLUSION_PROBES[i];
-        this.tmpLocalProbe.set(probe[0], probe[1], probe[2]);
+        this.tmpLocalProbe.set(probe[0], probe[1] + yOffset, probe[2]);
         this.tmpWorldProbe.copy(this.tmpLocalProbe).applyMatrix4(handle.group.matrixWorld);
         if (!this.isPointOccludedFromEye(eye, this.tmpWorldProbe, true)) {
           return false;
@@ -3446,6 +3681,10 @@ export class AimEngine {
 
   private spawnIdlePreviewTargets(): void {
     this.clearTargets();
+    if (this.isPreaimCorridorMode()) {
+      this.spawnPreaimRouteTargets(true);
+      return;
+    }
     if (this.scenario.scoringMode === 'schulte') {
       this.spawnSchulteGrid(true);
       return;
@@ -3472,6 +3711,10 @@ export class AimEngine {
 
   private spawnInitialRunTargets(allowDelays: boolean): void {
     this.clearTargets();
+    if (this.isPreaimCorridorMode()) {
+      this.spawnPreaimRouteTargets(false);
+      return;
+    }
     if (this.scenario.scoringMode === 'schulte') {
       this.spawnSchulteGrid(false);
       return;
@@ -3542,6 +3785,174 @@ export class AimEngine {
       this.pendingSpawns.push({ delaySec: delayMs / 1000 });
     } else {
       this.spawnSingleTarget(false);
+    }
+  }
+
+  private spawnPreaimRouteTargets(forIdlePreview: boolean): void {
+    this.clearTargets();
+    const route = this.getActivePreaimRoute();
+    this.preaimRouteCoverBoxes = computeRouteCoverBoxes(route);
+    this.preaimClearedAngleIds.clear();
+    this.preaimActiveWaypointIdx = 0;
+    this.preaimOverPeekHoldSec = 0;
+    this.preaimOverPeekFlagged = false;
+    this.preaimOverPeekCount = 0;
+    this.preaimOverPeekSoundPlayed = false;
+
+    const orderedAngles = [...route.angles].sort((a, b) => a.order - b.order);
+    const maxHp = Math.max(1, this.scenario.targetHp);
+    const eye = this.getEyePosition(this.tmpEye);
+    const runNow = this.runClockMs;
+
+    for (let i = 0; i < orderedAngles.length; i++) {
+      const angle = orderedAngles[i];
+      const id = `t-${++this.targetSeq}`;
+      const isCrouch = angle.stance === 'crouch';
+      const handle = createTarget({
+        targetId: id,
+        shape: 'bot',
+        radius: 1.0,
+        maxHp,
+        sceneSettings: this.settings.scene,
+        crouched: isCrouch,
+      });
+
+      const [ax, ay, az] = angle.position;
+      handle.group.position.set(ax, ay, az);
+      handle.group.rotation.y = angle.facingYawRad;
+      this.targetsGroup.add(handle.group);
+      handle.group.updateMatrixWorld();
+      handle.updateOutlineDistance?.(eye.distanceTo(handle.group.position));
+
+      const initialGroupScale = handle.group.scale.x || 1;
+      const headPos = getDefenderHeadPosition(angle);
+      const occluded = !hasLineOfSight(eye, headPos, this.preaimRouteCoverBoxes);
+
+      this.targets.push({
+        id,
+        handle,
+        position: new THREE.Vector3(ax, ay, az),
+        velocity: new THREE.Vector3(),
+        hp: maxHp,
+        maxHp,
+        baseRadius: 0.22,
+        initialGroupScale,
+        targetGroupScale: initialGroupScale,
+        smoothQuickScale: initialGroupScale,
+        dynamicScaleFactor: 1,
+        spawnSizeMult: 1,
+        hitFlash: 0,
+        spawnedAtMs: runNow,
+        visibleAtMs: occluded ? null : runNow,
+        firstHitAtMs: null,
+        initialLifetimeSec: 0,
+        lifetimeRemainingSec: 0,
+        hasLifetime: false,
+        strafeDir: 1,
+        strafeSpeed: 0,
+        strafeTimer: 0,
+        pauseTimer: 0,
+        stridePhase: 0,
+        smoothLeanRad: 0,
+        footstepAccumDist: 0,
+        verticalVel: 0,
+        jumpTimer: 0,
+        orbitPhase: 0,
+        orbitFreqX: 1,
+        orbitFreqY: 1,
+        orbitFreqZ: 1,
+        orbitCenterZ: az,
+        isStaticAnchor: true,
+        gridCell: -1,
+        windowIndex: -1,
+        isRing360: false,
+        ringAngle: 0,
+        ringRadius: Math.hypot(ax, az),
+        decisionRole: 'none',
+        colorOverrideHex: null,
+        popWarningActive: false,
+        peekStage: 'holding',
+        peekSide: 1,
+        peekHideX: ax,
+        peekTargetX: ax,
+        peekHoldTimer: 0,
+        gridNumber: -1,
+        gridRow: -1,
+        gridCol: -1,
+        gridCleared: false,
+        gridErrorTimer: 0,
+        wasOccluded: occluded,
+        preaimMeasured: forIdlePreview ? true : !occluded,
+        preaimAngle: angle,
+        crouched: isCrouch,
+        prevYawDeg: 0,
+        prevPitchDeg: 0,
+        hasPrevAngles: false,
+      });
+    }
+
+    this.syncPreaimTeachingState();
+  }
+
+  private updatePreaimCorridorFrame(dt: number, now: number): void {
+    const route = this.getActivePreaimRoute();
+
+    // Advance active floor waypoint chevron as player moves through staging circles or clears angles
+    let nextWpIdx = this.preaimActiveWaypointIdx;
+    for (let i = 0; i < route.waypoints.length; i++) {
+      const wp = route.waypoints[i];
+      if (wp.index < nextWpIdx) continue;
+      const dist = Math.hypot(this.playerPos.x - wp.position[0], this.playerPos.z - wp.position[2]);
+      if (dist <= wp.radius + 0.35) {
+        nextWpIdx = Math.max(nextWpIdx, wp.index);
+      }
+    }
+    const nextAngle = route.angles.find((a) => !this.preaimClearedAngleIds.has(a.id));
+    if (nextAngle) {
+      nextWpIdx = Math.max(nextWpIdx, nextAngle.waypointIndex);
+    }
+    if (nextWpIdx !== this.preaimActiveWaypointIdx) {
+      this.preaimActiveWaypointIdx = nextWpIdx;
+      this.syncPreaimTeachingState();
+    }
+
+    // Evaluate simultaneous Over-Peek exposure (>= 2 uncleared living angles for > 220ms)
+    this.tmpLivingPreaimAngles.length = 0;
+    for (let i = 0; i < this.targets.length; i++) {
+      const angle = this.targets[i].preaimAngle;
+      if (angle) {
+        this.tmpLivingPreaimAngles.push(angle);
+      }
+    }
+
+    const eye = this.getEyePosition(this.tmpEye);
+    const exposure = evaluateOverPeekExposure(
+      eye,
+      this.tmpLivingPreaimAngles,
+      this.preaimRouteCoverBoxes,
+    );
+    if (exposure.isOverPeek) {
+      this.preaimOverPeekHoldSec += dt;
+      this.preaimOverPeekCount = exposure.count;
+      if (this.preaimOverPeekHoldSec >= 0.22) {
+        const newlyFlagged = !this.preaimOverPeekFlagged || !this.preaimOverPeekSoundPlayed;
+        this.preaimOverPeekFlagged = true;
+        if (!this.preaimOverPeekSoundPlayed) {
+          this.preaimOverPeekSoundPlayed = true;
+          this.audio.playError();
+        }
+        if (newlyFlagged) {
+          this.emitHud(true, now);
+        }
+      }
+    } else {
+      this.preaimOverPeekHoldSec = 0;
+      this.preaimOverPeekSoundPlayed = false;
+      if (this.preaimOverPeekFlagged) {
+        this.preaimOverPeekFlagged = false;
+        this.preaimOverPeekCount = 0;
+        this.emitHud(true, now);
+      }
     }
   }
 
@@ -4814,24 +5225,36 @@ export class AimEngine {
       }
 
       // Multi-probe cover occlusion detection (pause-safe pure reaction time + preaim angular error)
-      const nowOccluded = this.isTargetOccludedFromEye(eye, t.handle);
+      const nowOccluded = t.preaimAngle
+        ? !hasLineOfSight(eye, getDefenderHeadPosition(t.preaimAngle), this.preaimRouteCoverBoxes)
+        : this.isTargetOccludedFromEye(eye, t.handle, Boolean(t.crouched));
       if (t.visibleAtMs === null && !nowOccluded) {
         t.visibleAtMs = runNow;
-        if (this.targets.length === 1) {
+        if (this.targets.length === 1 || t.preaimAngle !== undefined) {
           this.tracker.setAnchor(this.getEffectiveYawDeg(), this.getEffectivePitchDeg());
         }
       }
 
-      if (measurePreaim && !t.preaimMeasured && t.wasOccluded && !nowOccluded) {
+      if (t.preaimAngle && !t.preaimMeasured && t.wasOccluded && !nowOccluded) {
+        t.preaimMeasured = true;
+        const headPos = getDefenderHeadPosition(t.preaimAngle);
+        this.recordPreaimDecomposition(
+          eye,
+          this.getEffectiveYawRad(),
+          this.getEffectivePitchRad(),
+          headPos,
+          now,
+        );
+      } else if (measurePreaim && !t.preaimMeasured && t.wasOccluded && !nowOccluded) {
         t.preaimMeasured = true;
         const aimPt = t.handle.getAimPointWorld(this.tmpAimPt, isBot);
-        const camFwd = this.computeShotDirection(0, this.tmpShotDir);
-        this.tmpAuxPt.subVectors(aimPt, eye).normalize();
-        const errDeg = Math.acos(clamp(camFwd.dot(this.tmpAuxPt), -1, 1)) * RAD_TO_DEG;
-        this.preaimLastErrorDeg = Math.round(errDeg * 10) / 10;
-        this.preaimErrorTimerSec = PREAIM_BADGE_DURATION_SEC;
-        this.tracker.recordPreaimError(errDeg);
-        this.emitHud(true, now);
+        this.recordPreaimDecomposition(
+          eye,
+          this.getEffectiveYawRad(),
+          this.getEffectivePitchRad(),
+          aimPt,
+          now,
+        );
       }
       t.wasOccluded = nowOccluded;
 
@@ -5421,6 +5844,25 @@ export class AimEngine {
 
     const scatterStats = this.effects.getScatterStats();
     const cleanSeed = normalizeSeedCode(this.quickTweak.seedCode) || null;
+    const preaimRoute = this.isPreaimCorridorMode() ? this.getActivePreaimRoute() : null;
+    const nextUnclearIdx = preaimRoute
+      ? preaimRoute.angles.findIndex((a) => !this.preaimClearedAngleIds.has(a.id))
+      : -1;
+    const preaimState = preaimRoute
+      ? {
+          routeId: preaimRoute.id,
+          teachingMode: Boolean(this.settings.training.preaimTeachingMode),
+          currentAngleIndex:
+            nextUnclearIdx >= 0 ? nextUnclearIdx : Math.max(0, preaimRoute.angles.length - 1),
+          clearedCount: this.preaimClearedAngleIds.size,
+          totalAngles: preaimRoute.angles.length,
+          repsCompleted: this.preaimRepsCompleted,
+          activeWaypointIndex: this.preaimActiveWaypointIdx,
+          lastError: this.preaimLastSplitError,
+          isOverPeek: this.preaimOverPeekFlagged,
+          overPeekCount: this.preaimOverPeekFlagged ? Math.max(2, this.preaimOverPeekCount) : 0,
+        }
+      : null;
 
     return {
       phase: this.phase,
@@ -5463,7 +5905,9 @@ export class AimEngine {
       },
       hitMarker: { ...this.hitMarker },
       schulteNext: this.scenario.scoringMode === 'schulte' ? this.schulteNext : undefined,
-      preaimLastErrorDeg: this.scenario.measurePreaim ? this.preaimLastErrorDeg : undefined,
+      preaimLastErrorDeg:
+        this.scenario.measurePreaim || preaimRoute !== null ? this.preaimLastErrorDeg : undefined,
+      preaimState,
       offscreenDir:
         this.getEffectiveSpawnStyle() === 'ring_360' ? this.computeRing360OffscreenDir() : null,
       decisionCueHex:

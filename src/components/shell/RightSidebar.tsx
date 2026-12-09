@@ -2,17 +2,32 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   Check,
   Copy,
+  Crosshair,
   Dices,
   Download,
+  Eye,
   FileSpreadsheet,
+  MapPin,
   PencilLine,
   Plus,
   RotateCcw,
+  Shield,
+  Swords,
   TrendingUp,
   Upload,
   X,
 } from 'lucide-react';
 import { tr } from '../../core/i18n';
+import {
+  formatPreaimSideLabel,
+  getPreaimMapById,
+  getPreaimRouteById,
+  getPreaimRoutesForMap,
+  PREAIM_MAPS,
+  type PreaimMapId,
+  type PreaimRouteId,
+  type PreaimSide,
+} from '../../core/preaimMaps';
 import {
   buildSeedChallengeUrl,
   generateRandomSeedCode,
@@ -51,6 +66,8 @@ export interface RightSidebarProps {
   onExportBackup: () => void;
   onExportCsv: () => void;
   onImportBackup: (file: File) => void;
+  onSelectPreaimRoute?: (routeId: PreaimRouteId) => void;
+  onTogglePreaimTeaching?: (teachingMode: boolean) => void;
 }
 
 function getRankStyle(index: number): { bg: string; color: string } {
@@ -83,6 +100,8 @@ export const RightSidebar = React.memo(function RightSidebar({
   onExportBackup,
   onExportCsv,
   onImportBackup,
+  onSelectPreaimRoute,
+  onTogglePreaimTeaching,
 }: RightSidebarProps): React.ReactElement {
   const lang = settings.display.language;
   const isEn = lang === 'en-US';
@@ -134,6 +153,31 @@ export const RightSidebar = React.memo(function RightSidebar({
   const nudgeSens = (next: number): void => {
     const clamped = Number(Math.min(50, Math.max(0.005, next)).toFixed(3));
     onUpdateSens(clamped);
+  };
+
+  const isPreaimCorridor = activeScenario.arena === 'preaim_corridor';
+  const preaimRoute = getPreaimRouteById(settings.training.preaimRouteId);
+  const preaimMap = getPreaimMapById(preaimRoute.mapId);
+  const preaimSideRoutes = getPreaimRoutesForMap(preaimMap.id, preaimRoute.side);
+  const preaimMapRoutes =
+    preaimSideRoutes.length > 0 ? preaimSideRoutes : getPreaimRoutesForMap(preaimMap.id);
+  const preaimTeaching = Boolean(settings.training.preaimTeachingMode);
+
+  const handleSelectSidebarMap = (nextMapId: PreaimMapId): void => {
+    if (!onSelectPreaimRoute || nextMapId === preaimMap.id) return;
+    const sameSide = getPreaimRoutesForMap(nextMapId, preaimRoute.side);
+    const candidates = sameSide.length > 0 ? sameSide : getPreaimRoutesForMap(nextMapId);
+    if (candidates.length > 0) {
+      onSelectPreaimRoute(candidates[0].id);
+    }
+  };
+
+  const handleSelectSidebarSide = (nextSide: PreaimSide): void => {
+    if (!onSelectPreaimRoute || nextSide === preaimRoute.side) return;
+    const candidates = getPreaimRoutesForMap(preaimMap.id, nextSide);
+    if (candidates.length > 0) {
+      onSelectPreaimRoute(candidates[0].id);
+    }
   };
 
   return (
@@ -275,6 +319,203 @@ export const RightSidebar = React.memo(function RightSidebar({
           </div>
         )}
       </section>
+
+      {/* VALORANT TACTICAL PRE-AIM ROUTE SELECTOR (shown when arena === 'preaim_corridor') */}
+      {isPreaimCorridor && (
+        <section
+          className="flex flex-col gap-2 rounded-xl border p-3"
+          style={{
+            backgroundColor: 'var(--bg-card)',
+            borderColor: 'var(--border-main)',
+          }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div
+                className="text-[9.5px] font-bold uppercase tracking-[0.12em]"
+                style={{ color: 'var(--accent-teal)' }}
+              >
+                TACTICAL ROUTE
+              </div>
+              <div
+                className="flex items-center gap-1 text-xs font-bold"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <MapPin className="h-3.5 w-3.5" style={{ color: 'var(--accent-teal)' }} />
+                <span>{isEn ? 'Valorant Map & Route' : '无畏契约地图与攻防路线'}</span>
+              </div>
+            </div>
+            <span
+              className="font-mono-num rounded px-1.5 py-0.5 text-[9.5px] font-bold"
+              style={{
+                backgroundColor: 'var(--accent-teal-soft)',
+                color: 'var(--accent-teal)',
+              }}
+            >
+              {isEn ? `${preaimRoute.angles.length} ANGLES` : `${preaimRoute.angles.length} 架点`}
+            </span>
+          </div>
+
+          {/* 12-Map Dropdown */}
+          <label className="flex flex-col gap-1">
+            <span className="text-[10.5px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+              {isEn ? 'Official Map (12 Maps)' : '选择地图（全 12 图）'}
+            </span>
+            <select
+              aria-label={isEn ? 'Select Valorant map' : '选择无畏契约地图'}
+              value={preaimMap.id}
+              onChange={(e) => handleSelectSidebarMap(e.target.value as PreaimMapId)}
+              className="h-8 w-full cursor-pointer rounded-lg border px-2.5 text-xs font-semibold outline-none"
+              style={{
+                backgroundColor: 'var(--bg-panel)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              {PREAIM_MAPS.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {isEn ? `${m.nameEn} (${m.regionEn})` : `${m.nameZh} · ${m.nameEn}`}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {/* Attack vs Defense Side Toggle */}
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => handleSelectSidebarSide('attack')}
+              className="inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-lg border text-[11px] font-semibold transition-colors"
+              style={
+                preaimRoute.side === 'attack'
+                  ? {
+                      backgroundColor: 'var(--accent-red-soft)',
+                      borderColor: 'var(--accent-red)',
+                      color: 'var(--accent-red)',
+                    }
+                  : {
+                      backgroundColor: 'var(--bg-panel)',
+                      borderColor: 'var(--border-main)',
+                      color: 'var(--text-secondary)',
+                    }
+              }
+            >
+              <Swords className="h-3 w-3" />
+              <span>{formatPreaimSideLabel('attack', lang)}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleSelectSidebarSide('defense')}
+              className="inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-lg border text-[11px] font-semibold transition-colors"
+              style={
+                preaimRoute.side === 'defense'
+                  ? {
+                      backgroundColor: 'var(--accent-teal-soft)',
+                      borderColor: 'var(--accent-teal)',
+                      color: 'var(--accent-teal)',
+                    }
+                  : {
+                      backgroundColor: 'var(--bg-panel)',
+                      borderColor: 'var(--border-main)',
+                      color: 'var(--text-secondary)',
+                    }
+              }
+            >
+              <Shield className="h-3 w-3" />
+              <span>{formatPreaimSideLabel('defense', lang)}</span>
+            </button>
+          </div>
+
+          {/* Route Selector Pills for Active Map & Side */}
+          <div className="flex flex-col gap-1">
+            {preaimMapRoutes.map((r) => {
+              const selected = r.id === preaimRoute.id;
+              return (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => onSelectPreaimRoute?.(r.id)}
+                  className="flex w-full cursor-pointer flex-col items-start gap-0.5 rounded-lg border px-2.5 py-1.5 text-left transition-colors"
+                  style={
+                    selected
+                      ? {
+                          backgroundColor: 'var(--accent-teal-soft)',
+                          borderColor: 'var(--accent-teal)',
+                          color: 'var(--text-primary)',
+                        }
+                      : {
+                          backgroundColor: 'var(--bg-panel)',
+                          borderColor: 'var(--border-main)',
+                          color: 'var(--text-secondary)',
+                        }
+                  }
+                >
+                  <div className="flex w-full items-center justify-between gap-1 text-[11px] font-bold">
+                    <span className="truncate">{isEn ? r.nameEn : r.nameZh}</span>
+                    <span className="font-mono-num shrink-0 text-[9.5px] opacity-80">
+                      {r.angles.length}
+                    </span>
+                  </div>
+                  <div
+                    className="w-full truncate text-[9.5px]"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    {isEn ? r.calloutEn : r.calloutZh}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Teaching vs Exam Mode Toggle */}
+          <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+            <button
+              type="button"
+              onClick={() => onTogglePreaimTeaching?.(true)}
+              className="inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-lg border text-[10.5px] font-semibold transition-colors"
+              style={
+                preaimTeaching
+                  ? {
+                      backgroundColor: 'var(--accent-teal-soft)',
+                      borderColor: 'var(--accent-teal)',
+                      color: 'var(--accent-teal)',
+                    }
+                  : {
+                      backgroundColor: 'var(--bg-panel)',
+                      borderColor: 'var(--border-main)',
+                      color: 'var(--text-secondary)',
+                    }
+              }
+            >
+              <Eye className="h-3 w-3" />
+              <span>{isEn ? 'Teaching' : '教学模式'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onTogglePreaimTeaching?.(false)}
+              className="inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-lg border text-[10.5px] font-semibold transition-colors"
+              style={
+                !preaimTeaching
+                  ? {
+                      backgroundColor: 'var(--accent-red-soft)',
+                      borderColor: 'var(--accent-red)',
+                      color: 'var(--accent-red)',
+                    }
+                  : {
+                      backgroundColor: 'var(--bg-panel)',
+                      borderColor: 'var(--border-main)',
+                      color: 'var(--text-secondary)',
+                    }
+              }
+            >
+              <Crosshair className="h-3 w-3" />
+              <span>{isEn ? 'Exam' : '考核模式'}</span>
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* QUICK TWEAK card */}
       <section

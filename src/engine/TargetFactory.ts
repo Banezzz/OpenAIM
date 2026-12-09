@@ -16,6 +16,7 @@ export interface CreateTargetOptions {
   maxHp: number;
   sceneSettings: SceneSettings;
   gridNumber?: number; // 0..15 for grid_number
+  crouched?: boolean; // lowers bot head center from 1.56m to 1.08m with grounded boots
 }
 
 export interface TargetHandle {
@@ -443,9 +444,13 @@ function createBotTarget(opts: CreateTargetOptions): TargetHandle {
     return mesh;
   };
 
+  const crouched = Boolean(opts.crouched);
+  const crouchDropY = crouched ? 0.48 : 0;
+  const basePivotY = WAIST_PIVOT_Y - crouchDropY;
+
   // Articulated upper body pivoted at the waist so lateral ADAD lean stays anchored on the hips
   const upperPivot = new THREE.Group();
-  upperPivot.position.set(0, WAIST_PIVOT_Y, 0);
+  upperPivot.position.set(0, basePivotY, 0);
   group.add(upperPivot);
 
   const upperBody = new THREE.Group();
@@ -595,6 +600,14 @@ function createBotTarget(opts: CreateTargetOptions): TargetHandle {
 
   const leftLeg = buildLeg(-0.125);
   const rightLeg = buildLeg(0.125);
+  if (crouched) {
+    const crouchedHipY = 0.82 - crouchDropY;
+    const legScaleY = crouchedHipY / 0.82;
+    leftLeg.position.y = crouchedHipY;
+    rightLeg.position.y = crouchedHipY;
+    leftLeg.scale.set(1.04, legScaleY, 1.12);
+    rightLeg.scale.set(1.04, legScaleY, 1.12);
+  }
 
   // Optional floating overhead crisp HP bar (shown when maxHp > 1 && maxHp < 9000)
   const showHpBar = opts.maxHp > 1 && opts.maxHp < 9000;
@@ -605,7 +618,7 @@ function createBotTarget(opts: CreateTargetOptions): TargetHandle {
 
   if (showHpBar) {
     const hpGroup = new THREE.Group();
-    hpGroup.position.set(0, 1.96, 0);
+    hpGroup.position.set(0, 1.96 - crouchDropY, 0);
     group.add(hpGroup);
 
     const bgMat = trackMat(
@@ -676,7 +689,7 @@ function createBotTarget(opts: CreateTargetOptions): TargetHandle {
       leftLeg.rotation.x = swing;
       rightLeg.rotation.x = -swing;
       // Subtle vertical stride bob keeping head nearly level for crisp tactical readability
-      upperPivot.position.y = WAIST_PIVOT_Y + Math.abs(Math.cos(phase)) * 0.022 * amp;
+      upperPivot.position.y = basePivotY + Math.abs(Math.cos(phase)) * 0.022 * amp;
       armGroup.rotation.y = Math.sin(phase) * 0.04 * amp;
 
       // Subtle smooth lateral body roll telegraphing ADAD strafe reversals

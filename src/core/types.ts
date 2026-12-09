@@ -1,3 +1,5 @@
+import type { PreaimErrorDecomposition, PreaimRouteId } from './preaimMaps';
+
 export type GameId = 'valorant' | 'cs2' | 'apex' | 'delta' | 'ow2' | 'custom';
 
 export type WeaponId =
@@ -164,6 +166,8 @@ export interface TrainingSettings {
   trackingAudioFeedback: boolean;
   showPbGhost: boolean;
   tacticalRecoilMode: boolean;
+  preaimRouteId: PreaimRouteId;
+  preaimTeachingMode: boolean;
 }
 
 export interface SceneSettings {
@@ -478,6 +482,19 @@ export interface EngineRunOverrides {
   pbTargetScore?: number | null;
 }
 
+export interface LivePreaimHudState {
+  routeId: PreaimRouteId;
+  teachingMode: boolean;
+  currentAngleIndex: number;
+  clearedCount: number;
+  totalAngles: number;
+  repsCompleted: number;
+  activeWaypointIndex: number;
+  lastError: PreaimErrorDecomposition | null;
+  isOverPeek: boolean;
+  overPeekCount: number;
+}
+
 export interface LiveHudSnapshot {
   phase: 'idle' | 'countdown' | 'running' | 'paused' | 'finished';
   countdownValue: number;
@@ -523,6 +540,7 @@ export interface LiveHudSnapshot {
   };
   schulteNext?: number;
   preaimLastErrorDeg?: number | null;
+  preaimState?: LivePreaimHudState | null;
   offscreenDir?: 'left' | 'right' | 'behind' | null;
   decisionCueHex?: string | null;
   detectionWaiting?: boolean;

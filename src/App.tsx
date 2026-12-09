@@ -69,6 +69,7 @@ import type {
   TunerMode,
   TunerSessionState,
 } from './core';
+import type { PreaimRouteId } from './core/preaimMaps';
 import { AimEngine } from './engine';
 import {
   LeftSidebar,
@@ -1254,8 +1255,24 @@ export default function App(): React.ReactElement {
   }, []);
   const startPreaim = useCallback(() => {
     selectScenario('preaim-peek');
-    showToast('已切换至「预瞄挑战」· 使用 A/D 拉出掩体清点');
+    showToast(
+      settingsRef.current.display.language === 'en-US'
+        ? 'Switched to Tactical Map Pre-Aim · Pick any of 12 Valorant maps & slice with A/D'
+        : '已切换至「预瞄挑战」· 支持全 12 图 30 条攻防路线，使用 A/D 切角排点',
+    );
   }, [selectScenario, showToast]);
+  const selectPreaimRoute = useCallback((routeId: PreaimRouteId) => {
+    setSettings((prev) => ({
+      ...prev,
+      training: { ...prev.training, preaimRouteId: routeId },
+    }));
+  }, []);
+  const togglePreaimTeaching = useCallback((teachingMode: boolean) => {
+    setSettings((prev) => ({
+      ...prev,
+      training: { ...prev.training, preaimTeachingMode: teachingMode },
+    }));
+  }, []);
   const toggleFlashQuick = useCallback(() => {
     setSettings((prev) => ({
       ...prev,
@@ -1518,6 +1535,8 @@ export default function App(): React.ReactElement {
               onNextQuickDrill={handleNextQuickDrill}
               nextQuickDrillLabel={nextQuickDrillTarget?.label ?? null}
               onToggle3dScatter={handleToggle3dScatter}
+              onSelectPreaimRoute={selectPreaimRoute}
+              onTogglePreaimTeaching={togglePreaimTeaching}
               onStartComprehensive={startComprehensive}
               onOpenTuner={openTuner}
               onResume={resumeEngine}
@@ -1555,6 +1574,8 @@ export default function App(): React.ReactElement {
           onExportBackup={handleExportBackup}
           onExportCsv={handleExportCsv}
           onImportBackup={handleImportBackup}
+          onSelectPreaimRoute={selectPreaimRoute}
+          onTogglePreaimTeaching={togglePreaimTeaching}
         />
       </main>
 

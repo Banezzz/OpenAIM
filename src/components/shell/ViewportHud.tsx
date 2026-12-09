@@ -22,6 +22,7 @@ import {
   getDailyChallengeSeed,
   normalizeSeedCode,
 } from '../../core/prng';
+import type { PreaimRouteId } from '../../core/preaimMaps';
 import {
   calcCmPer360,
   calcSphereAngularDiameterDeg,
@@ -41,6 +42,7 @@ import type {
   TunerSessionState,
 } from '../../core/types';
 import { CrosshairOverlay } from '../common/CrosshairOverlay';
+import { PreaimRouteBar } from '../common/PreaimRouteBar';
 
 const SPHERE_SIZE_PRESETS = [0.7, 1.0, 1.25, 1.5] as const;
 
@@ -73,6 +75,8 @@ export interface ViewportHudProps {
   onNextQuickDrill?: () => void;
   nextQuickDrillLabel?: string | null;
   onToggle3dScatter?: () => void;
+  onSelectPreaimRoute?: (routeId: PreaimRouteId) => void;
+  onTogglePreaimTeaching?: (teachingMode: boolean) => void;
   isFullscreen: boolean;
   comprehensive: ComprehensiveSessionState;
   activePlaylist: ActivePlaylistRun | null;
@@ -100,6 +104,8 @@ export function ViewportHud({
   onNextQuickDrill,
   nextQuickDrillLabel,
   onToggle3dScatter,
+  onSelectPreaimRoute,
+  onTogglePreaimTeaching,
   isFullscreen,
   comprehensive,
   activePlaylist,
@@ -286,6 +292,14 @@ export function ViewportHud({
   const showCounterStrafeBar =
     (scenario.allowPlayerMove || Boolean(quickTweak.forceCounterStrafe)) &&
     hud.phase === 'running';
+  const isPreaimCorridor = scenario.arena === 'preaim_corridor';
+  const preaimState = hud.preaimState;
+  const activePreaimRouteId = preaimState?.routeId ?? settings.training.preaimRouteId;
+  const activePreaimTeaching =
+    preaimState?.teachingMode ?? Boolean(settings.training.preaimTeachingMode);
+  const showRunningPreaimBar =
+    isPreaimCorridor && (hud.phase === 'running' || hud.phase === 'countdown');
+
   const showDecisionCue =
     hud.phase === 'running' &&
     Boolean(scenario.decisionMode) &&
@@ -767,8 +781,11 @@ export function ViewportHud({
           )}
         </div>
 
-        {/* Top-center: Active session banner, Pointer Lock recovery & Decisionshot cue */}
-        {(sessionBannerText || showPointerLockRecovery || showDecisionCue) && (
+        {/* Top-center: Active session banner, Pre-Aim tactical route bar, Pointer Lock recovery & Decisionshot cue */}
+        {(sessionBannerText ||
+          showRunningPreaimBar ||
+          showPointerLockRecovery ||
+          showDecisionCue) && (
           <div className="pointer-events-none flex min-w-0 flex-col items-center gap-1.5">
             {sessionBannerText && (
               <div className="pointer-events-auto flex max-w-[420px] items-center gap-2 rounded-full border border-white/15 bg-[#0B1118]/85 px-3.5 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur-md">
@@ -780,13 +797,30 @@ export function ViewportHud({
                 <button
                   type="button"
                   onClick={onCancelSession}
-                  aria-label="退出当前流程"
-                  title="退出当前流程"
+                  aria-label={isEn ? 'Exit active session' : '退出当前流程'}
+                  title={isEn ? 'Exit active session' : '退出当前流程'}
                   className="ml-0.5 flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full bg-white/10 text-slate-200 transition-colors hover:bg-white/20 hover:text-white"
                 >
                   <X className="h-3 w-3" />
                 </button>
               </div>
+            )}
+
+            {showRunningPreaimBar && (
+              <PreaimRouteBar
+                lang={lang}
+                routeId={activePreaimRouteId}
+                onSelectRoute={(nextId) => onSelectPreaimRoute?.(nextId)}
+                teachingMode={activePreaimTeaching}
+                onToggleTeachingMode={(nextMode) => onTogglePreaimTeaching?.(nextMode)}
+                currentAngleIndex={preaimState?.currentAngleIndex ?? 0}
+                clearedCount={preaimState?.clearedCount}
+                lastError={preaimState?.lastError ?? null}
+                isOverPeek={Boolean(preaimState?.isOverPeek)}
+                overPeekCount={preaimState?.overPeekCount ?? 2}
+                interactive={false}
+                compact
+              />
             )}
 
             {showPointerLockRecovery && (
@@ -951,8 +985,8 @@ export function ViewportHud({
         </div>
       </div>
 
-      {/* Pre-Aim error toast */}
-      {hud.preaimLastErrorDeg != null && hud.phase === 'running' && (
+      {/* Pre-Aim error toast (for custom non-corridor drills with measurePreaim enabled) */}
+      {!isPreaimCorridor && hud.preaimLastErrorDeg != null && hud.phase === 'running' && (
         <div className="pointer-events-none absolute left-1/2 top-[60%] z-30 -translate-x-1/2">
           <div
             className="font-mono-num rounded-full border bg-[#0A0F15]/82 px-3 py-1 text-[11px] font-bold backdrop-blur-xs"
@@ -971,7 +1005,7 @@ export function ViewportHud({
                     : '#FDA4AF',
             }}
           >
-            预瞄误差 {hud.preaimLastErrorDeg.toFixed(1)}°
+            {isEn ? 'Pre-Aim Error' : '预瞄误差'} {hud.preaimLastErrorDeg.toFixed(1)}°
           </div>
         </div>
       )}
@@ -1244,7 +1278,11 @@ export function ViewportHud({
       {/* Idle tactical start overlay matching mslab.gg */}
       {hud.phase === 'idle' && !hud.scatterCloudVisible && (
         <div className="pointer-events-none absolute inset-0 z-[25] flex flex-col items-center justify-center bg-gradient-to-b from-[#0A0F15]/25 via-[#0A0F15]/48 to-[#0A0F15]/35 px-6 text-center">
-          <div className="flex max-w-xl flex-col items-center">
+          <div
+            className={`flex flex-col items-center ${
+              isPreaimCorridor ? 'max-w-4xl' : 'max-w-xl'
+            }`}
+          >
             {isTunerTrial ? (
               <>
                 <span
@@ -1303,6 +1341,23 @@ export function ViewportHud({
                       ? '依次完成四目标、人物跟枪、三目标、单球连击和反应单球。系统将综合分析点击精度、持续追踪、连续定位与视觉反应，完成后给出灵敏度建议。'
                       : scenario.description}
                 </p>
+                {isPreaimCorridor && (
+                  <PreaimRouteBar
+                    lang={lang}
+                    routeId={activePreaimRouteId}
+                    onSelectRoute={(nextId) => onSelectPreaimRoute?.(nextId)}
+                    teachingMode={activePreaimTeaching}
+                    onToggleTeachingMode={(nextMode) => onTogglePreaimTeaching?.(nextMode)}
+                    currentAngleIndex={preaimState?.currentAngleIndex ?? 0}
+                    clearedCount={preaimState?.clearedCount}
+                    lastError={preaimState?.lastError ?? null}
+                    isOverPeek={false}
+                    interactive={Boolean(onSelectPreaimRoute || onTogglePreaimTeaching)}
+                    compact={false}
+                    className="mt-3.5"
+                  />
+                )}
+
                 {preStartQuickBar}
                 <div className="pointer-events-auto mt-5 flex flex-wrap items-center justify-center gap-3">
                   <button
@@ -1348,6 +1403,23 @@ export function ViewportHud({
                     ? `上一项「${activePlaylist.expandedQueue[activePlaylist.currentIndex]?.label ?? scenario.name}」已完成，点击下方按钮继续下一项训练。`
                     : scenario.description}
                 </p>
+                {isPreaimCorridor && (
+                  <PreaimRouteBar
+                    lang={lang}
+                    routeId={activePreaimRouteId}
+                    onSelectRoute={(nextId) => onSelectPreaimRoute?.(nextId)}
+                    teachingMode={activePreaimTeaching}
+                    onToggleTeachingMode={(nextMode) => onTogglePreaimTeaching?.(nextMode)}
+                    currentAngleIndex={preaimState?.currentAngleIndex ?? 0}
+                    clearedCount={preaimState?.clearedCount}
+                    lastError={preaimState?.lastError ?? null}
+                    isOverPeek={false}
+                    interactive={Boolean(onSelectPreaimRoute || onTogglePreaimTeaching)}
+                    compact={false}
+                    className="mt-3.5"
+                  />
+                )}
+
                 {preStartQuickBar}
                 <div className="pointer-events-auto mt-5 flex flex-wrap items-center justify-center gap-3">
                   <button
@@ -1404,6 +1476,23 @@ export function ViewportHud({
                 <p className="mt-2.5 max-w-md text-xs leading-relaxed text-slate-300 sm:text-[13px]">
                   {scenario.description}
                 </p>
+
+                {isPreaimCorridor && (
+                  <PreaimRouteBar
+                    lang={lang}
+                    routeId={activePreaimRouteId}
+                    onSelectRoute={(nextId) => onSelectPreaimRoute?.(nextId)}
+                    teachingMode={activePreaimTeaching}
+                    onToggleTeachingMode={(nextMode) => onTogglePreaimTeaching?.(nextMode)}
+                    currentAngleIndex={preaimState?.currentAngleIndex ?? 0}
+                    clearedCount={preaimState?.clearedCount}
+                    lastError={preaimState?.lastError ?? null}
+                    isOverPeek={false}
+                    interactive={Boolean(onSelectPreaimRoute || onTogglePreaimTeaching)}
+                    compact={false}
+                    className="mt-3.5"
+                  />
+                )}
 
                 {preStartQuickBar}
 
@@ -1496,7 +1585,23 @@ export function ViewportHud({
 
       {/* Pause overlay with Zero-Interruption Quick Controls */}
       {hud.phase === 'paused' && (
-        <div className="pointer-events-auto absolute inset-0 z-40 flex items-center justify-center bg-[#090D12]/68 p-4 backdrop-blur-[5px]">
+        <div className="pointer-events-auto absolute inset-0 z-40 flex flex-col items-center justify-center gap-3 overflow-y-auto bg-[#090D12]/68 p-4 backdrop-blur-[5px]">
+          {isPreaimCorridor && !isTunerTrial && (
+            <PreaimRouteBar
+              lang={lang}
+              routeId={activePreaimRouteId}
+              onSelectRoute={(nextId) => onSelectPreaimRoute?.(nextId)}
+              teachingMode={activePreaimTeaching}
+              onToggleTeachingMode={(nextMode) => onTogglePreaimTeaching?.(nextMode)}
+              currentAngleIndex={preaimState?.currentAngleIndex ?? 0}
+              clearedCount={preaimState?.clearedCount}
+              lastError={preaimState?.lastError ?? null}
+              isOverPeek={Boolean(preaimState?.isOverPeek)}
+              overPeekCount={preaimState?.overPeekCount ?? 2}
+              interactive={Boolean(onSelectPreaimRoute || onTogglePreaimTeaching)}
+              compact={false}
+            />
+          )}
           <div
             className="w-full max-w-[368px] overflow-hidden rounded-2xl border border-white/14 bg-[#121922]/94 shadow-2xl"
             style={{ borderTop: '3px solid var(--accent-red)' }}

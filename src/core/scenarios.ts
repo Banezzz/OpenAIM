@@ -653,8 +653,9 @@ const CORE_BUILTIN_SCENARIOS: ScenarioConfig[] = [
   {
     id: 'preaim-peek',
     name: '预瞄挑战',
-    subtitle: '清点预瞄误差实时评估',
-    description: '使用 A/D 横移拉出掩体走廊，逐一清理预设实战点位的敌人，实时统计出掩体瞬间的准星预瞄角度误差（°）。',
+    subtitle: '12 张无畏契约地图 · 30 条攻防实战路线',
+    description:
+      '支持全部 12 张无畏契约地图共 30 条进攻清点与防守回防灰盒路线（含二楼高台、下沉包点、3D 斜坡与 1.40m 头皮位），实时分解水平/垂直预瞄偏角并检测大拉过曝（Over-Peek）。',
     icon: 'preaim',
     tags: ['架枪', '急停', '定位'],
     builtIn: true,
