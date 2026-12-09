@@ -707,6 +707,18 @@ export class AimEngine {
     this.emitHud(true);
   }
 
+  /**
+   * Updates localized display metadata (`name`, `subtitle`, `description`, `tags`)
+   * without resetting the active arena, score, targets, or run overrides.
+   */
+  public syncScenarioMetadata(scenario: ScenarioConfig): void {
+    if (this.disposed || this.scenario.id !== scenario.id) return;
+    this.scenario.name = scenario.name;
+    this.scenario.subtitle = scenario.subtitle;
+    this.scenario.description = scenario.description;
+    this.scenario.tags = [...scenario.tags];
+  }
+
   public setScenario(scenario: ScenarioConfig, quickTweak: QuickTweak): void {
     if (this.disposed) return;
     const prevLayout = this.sceneBuilder.getLayout();
@@ -1641,6 +1653,9 @@ export class AimEngine {
     this.resetPlayerTransform(false);
     this.resetCounters();
     this.reseedTargetRng();
+    if (this.isPreaimCorridorMode()) {
+      this.syncPreaimTeachingState();
+    }
 
     const cd = Math.max(0, Math.round(this.settings.training.countdownSec));
     if (this.scenario.arena === 'iso_duel') {
@@ -1683,6 +1698,17 @@ export class AimEngine {
     this.countdownRemaining = 0;
     this.lastCountdownInt = 0;
     this.elapsedSec = 0;
+    if (
+      this.settings.controls.adsMode === 'hold' &&
+      this.rmbDown &&
+      this.activeSlot === 'primary'
+    ) {
+      const activeWeapon = this.getActiveWeapon();
+      if (activeWeapon.adsZoom > 1 && this.zoomLevel <= 1.01) {
+        this.zoomLevel = activeWeapon.adsZoom;
+        this.recomputeMouseScale();
+      }
+    }
     this.audio.playCountdown(true);
 
     if (this.scenario.arena === 'iso_duel') {
@@ -2045,7 +2071,7 @@ export class AimEngine {
     } else if (e.button === 2) {
       e.preventDefault();
       this.rmbDown = true;
-      if (this.phase === 'running') {
+      if (this.phase === 'running' || (this.phase === 'countdown' && this.clickToStartWaiting)) {
         this.handleAdsPress();
       }
     }
@@ -2404,12 +2430,13 @@ export class AimEngine {
         }
       }
       this.applyCameraTransform(0);
+      const isCountdownScoped = this.activeSlot === 'primary' && this.zoomLevel > 1.01;
       this.viewmodel.update(dt, {
         speedNorm: 0,
         strafeSign: 0,
         grounded: true,
-        isAds: false,
-        isScopedSniper: false,
+        isAds: isCountdownScoped,
+        isScopedSniper: isCountdownScoped && activeWeapon.isSniper,
         showViewmodel: this.settings.display.showViewmodel,
         leftHanded: this.settings.display.leftHanded,
       });
