@@ -16,3 +16,8 @@ export * from './i18n';
 export * from './catalogI18n';
 export * from './rankCard';
 export * from './prng';
+export * from './sniperScope';
+export * from './spawnSpacing';
+export * from './preaimMaps';
+export type { Vec3Like } from './flashMath';
+export type { Vec3Like as PreaimVec3Like } from './preaimMaps';
