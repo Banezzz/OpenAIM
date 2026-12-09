@@ -1,4 +1,47 @@
 import type { AppLanguage } from './types';
+import type {
+  PreaimSide,
+  PreaimStance,
+  Vec3Like,
+  AabbLike,
+  AabbBox,
+  PreaimBoxSpec,
+  PreaimDefenderAngle,
+  PreaimArenaBounds,
+  OverPeekEvaluation,
+  PreaimMapMeta,
+  PreaimMapRoute,
+} from './preaimTypes';
+export type {
+  PreaimSide,
+  PreaimStance,
+  Vec3Tuple,
+  SpawnPoseTuple,
+  Vec3Like,
+  AabbLike,
+  AabbBox,
+  PreaimBoxKind,
+  PreaimBoxSpec,
+  PreaimRampSpec,
+  PreaimFloorZoneSpec,
+  PreaimWaypoint,
+  PreaimDefenderAngle,
+  PreaimOverPeekProbe,
+  PreaimArenaBounds,
+  OverPeekEvaluation,
+} from './preaimTypes';
+import {
+  PREAIM_BOT_STANDING_HEAD_OFFSET as PREAIM_PACK4_BOT_STANDING_HEAD_OFFSET,
+  PREAIM_BOT_CROUCH_HEAD_OFFSET as PREAIM_PACK4_BOT_CROUCH_HEAD_OFFSET,
+} from './preaimTypes';
+export {
+  PREAIM_PLAYER_EYE_HEIGHT as PREAIM_PACK4_PLAYER_EYE_HEIGHT,
+  PREAIM_PLAYER_CROUCH_EYE_HEIGHT as PREAIM_PACK4_PLAYER_CROUCH_EYE_HEIGHT,
+  PREAIM_BOT_STANDING_HEAD_OFFSET as PREAIM_PACK4_BOT_STANDING_HEAD_OFFSET,
+  PREAIM_BOT_CROUCH_HEAD_OFFSET as PREAIM_PACK4_BOT_CROUCH_HEAD_OFFSET,
+  PREAIM_HEAD_GLITCH_WALL_HEIGHT as PREAIM_PACK4_HEAD_GLITCH_WALL_HEIGHT,
+  PREAIM_PLAYER_RADIUS as PREAIM_PACK4_PLAYER_RADIUS,
+} from './preaimTypes';
 
 export type PreaimPack4MapId = 'sunset' | 'abyss' | 'corrode';
 
@@ -10,184 +53,14 @@ export type PreaimPack4RouteId =
   | 'corrode-a-attack'
   | 'corrode-b-defense';
 
-export type PreaimSide = 'attack' | 'defense';
-
-export type PreaimStance = 'standing' | 'crouch' | 'head_glitch';
-
-export type Vec3Tuple = readonly [number, number, number];
-
-/** Player spawn tuple: [x, y, z, yawRad] where yawRad = 0 faces -Z. */
-export type SpawnPoseTuple = readonly [number, number, number, number];
-
-export type Vec3Like =
-  | { readonly x: number; readonly y: number; readonly z: number }
-  | Vec3Tuple;
-
-export interface AabbLike {
-  readonly min: { readonly x: number; readonly y: number; readonly z: number };
-  readonly max: { readonly x: number; readonly y: number; readonly z: number };
-}
-
-export interface AabbBox {
-  min: { x: number; y: number; z: number };
-  max: { x: number; y: number; z: number };
-}
-
-export const PREAIM_PACK4_PLAYER_EYE_HEIGHT = 1.58;
-export const PREAIM_PACK4_PLAYER_CROUCH_EYE_HEIGHT = 1.08;
-export const PREAIM_PACK4_BOT_STANDING_HEAD_OFFSET = 1.56;
-export const PREAIM_PACK4_BOT_CROUCH_HEAD_OFFSET = 1.08;
-export const PREAIM_PACK4_HEAD_GLITCH_WALL_HEIGHT = 1.4;
-export const PREAIM_PACK4_PLAYER_RADIUS = 0.42;
-
-export type PreaimBoxKind =
-  | 'wall'
-  | 'pillar'
-  | 'crate'
-  | 'radianite'
-  | 'head_glitch'
-  | 'platform'
-  | 'railing'
-  | 'trim';
-
-export interface PreaimBoxSpec {
-  id: string;
-  kind: PreaimBoxKind;
-  /** World-space center [x, y, z] in meters. */
-  center: Vec3Tuple;
-  /** World-space dimensions [widthX, heightY, depthZ] in meters. */
-  size: Vec3Tuple;
-  /** Whether this box blocks shots, line-of-sight, and player movement (default true except 'trim' / 'railing'). */
-  solidCover?: boolean;
-  /** Optional bilingual structural placard label rendered in 3D greybox view. */
-  labelZh?: string;
-  labelEn?: string;
-  /** Optional custom material accent hex. */
-  accentHex?: string;
-  /** Whether to render a crisp 1.58m local head-level horizon trim stripe. */
-  headLineTrim?: boolean;
-}
-
-export interface PreaimRampSpec {
-  id: string;
-  /** Axis along which the ramp surface elevation interpolates linearly. */
-  slopeAxis: 'x' | 'z';
-  xRange: readonly [number, number];
-  zRange: readonly [number, number];
-  /** Surface Y (meters) at the minimum coordinate of `slopeAxis`. */
-  yAtMin: number;
-  /** Surface Y (meters) at the maximum coordinate of `slopeAxis`. */
-  yAtMax: number;
-  labelZh?: string;
-  labelEn?: string;
-}
-
-export interface PreaimFloorZoneSpec {
-  id: string;
-  xRange: readonly [number, number];
-  zRange: readonly [number, number];
-  elevationY: number;
-  labelZh?: string;
-  labelEn?: string;
-}
-
-export interface PreaimWaypoint {
-  index: number;
-  id: string;
-  nameZh: string;
-  nameEn: string;
-  /** Staging floor coordinate [x, y, z] where the player prepares to slice the next angle(s). */
-  position: Vec3Tuple;
-  /** Progression capture radius in meters on the XZ plane. */
-  radius: number;
-  /** Guiding floor chevron heading in radians (0 = -Z, +pi/2 = -X, -pi/2 = +X). */
-  guideYawRad: number;
-  /** Unit horizontal peek direction [dx, 0, dz] used when stepping out from cover at this waypoint. */
-  peekVector: Vec3Tuple;
-}
-
-export interface PreaimDefenderAngle {
-  id: string;
-  /** 1-based sequential clearing order along the route. */
-  order: number;
-  nameZh: string;
-  nameEn: string;
-  calloutZh: string;
-  calloutEn: string;
-  stance: PreaimStance;
-  /** Index into `route.waypoints` that stages and unlocks this angle. */
-  waypointIndex: number;
-  /** Exact 3D target feet/base coordinate [x, y, z] in meters. */
-  position: Vec3Tuple;
-  /** Target Three.js Y-axis facing rotation in radians toward the player peek point. */
-  facingYawRad: number;
-  /** Safe pre-peek player floor position [x, y, z] where this angle is still 100% occluded. */
-  safePos: Vec3Tuple;
-  /** Tight-slice player floor position [x, y, z] along `peekVector` that exposes this angle without over-peeking later angles. */
-  peekPos: Vec3Tuple;
-  tipZh: string;
-  tipEn: string;
-}
-
-export interface PreaimOverPeekProbe {
-  id: string;
-  /** Player floor position [x, y, z] representing a reckless wide swing past cover. */
-  wideFloorPos: Vec3Tuple;
-  /** 0-based index into `route.angles` from which angles remain uncleared during this swing. */
-  unclearedStartIndex: number;
-  descriptionZh: string;
-  descriptionEn: string;
-}
-
-export interface PreaimArenaBounds {
-  xMin: number;
-  xMax: number;
-  zMin: number;
-  zMax: number;
-  ceilingY: number;
-}
-
-export interface PreaimShardMapMeta {
+export interface PreaimShardMapMeta extends PreaimMapMeta {
   id: PreaimPack4MapId;
-  nameZh: string;
-  nameEn: string;
-  regionZh: string;
-  regionEn: string;
-  accentHex: string;
-  crateHex: string;
   routeIds: readonly PreaimPack4RouteId[];
 }
 
-/**
- * Self-contained structural route definition matching `PreaimMapRoute` 1:1 plus `side: 'attack' | 'defense'`.
- */
-export interface PreaimShardRoute {
+export interface PreaimShardRoute extends PreaimMapRoute {
   id: PreaimPack4RouteId;
   mapId: PreaimPack4MapId;
-  side: PreaimSide;
-  nameZh: string;
-  nameEn: string;
-  calloutZh: string;
-  calloutEn: string;
-  summaryZh: string;
-  summaryEn: string;
-  accentHex: string;
-  baseFloorY: number;
-  arenaBounds: PreaimArenaBounds;
-  /** Initial player spawn [x, y, z, yawRad]. */
-  playerSpawn: SpawnPoseTuple;
-  floorZones: readonly PreaimFloorZoneSpec[];
-  ramps: readonly PreaimRampSpec[];
-  boxes: readonly PreaimBoxSpec[];
-  waypoints: readonly PreaimWaypoint[];
-  angles: readonly PreaimDefenderAngle[];
-  overPeekProbes: readonly PreaimOverPeekProbe[];
-}
-
-export interface OverPeekEvaluation {
-  exposedAngleIds: string[];
-  count: number;
-  isOverPeek: boolean;
 }
 
 // ============================================================================

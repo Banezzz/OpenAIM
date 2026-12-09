@@ -1,4 +1,4 @@
-import type { PreaimErrorDecomposition, PreaimRouteId } from './preaimMaps';
+import type { PreaimErrorDecomposition, PreaimRouteId } from './preaimTypes';
 import type { ScopeInputMode } from './sniperScope';
 
 export type GameId = 'valorant' | 'cs2' | 'apex' | 'delta' | 'ow2' | 'custom';
@@ -484,6 +484,10 @@ export interface EngineRunOverrides {
 }
 
 export interface LivePreaimHudState {
+  playerX?: number;
+  playerZ?: number;
+  playerYawRad?: number;
+  clearedAngleIds?: readonly string[];
   routeId: PreaimRouteId;
   teachingMode: boolean;
   currentAngleIndex: number;
