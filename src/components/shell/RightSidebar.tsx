@@ -1,5 +1,8 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
+  Check,
+  Copy,
+  Dices,
   Download,
   FileSpreadsheet,
   PencilLine,
@@ -7,8 +10,15 @@ import {
   RotateCcw,
   TrendingUp,
   Upload,
+  X,
 } from 'lucide-react';
 import { tr } from '../../core/i18n';
+import {
+  buildSeedChallengeUrl,
+  generateRandomSeedCode,
+  getDailyChallengeSeed,
+  normalizeSeedCode,
+} from '../../core/prng';
 import {
   calcCmPer360,
   calcEdpi,
@@ -99,10 +109,18 @@ export const RightSidebar = React.memo(function RightSidebar({
   const isNativeCounterStrafe = activeScenario.requireCounterStrafe;
   const isForceCounterStrafe =
     !isNativeCounterStrafe && Boolean(quickTweak.forceCounterStrafe);
+  const isAdaptiveSize = Boolean(quickTweak.adaptiveSize);
+  const dailySeed = getDailyChallengeSeed();
+  const activeSeed = normalizeSeedCode(quickTweak.seedCode);
+  const isDailySeedActive = activeSeed.length > 0 && activeSeed === dailySeed;
+  const [copiedSeed, setCopiedSeed] = useState(false);
+
   const isTweakModified =
     Math.abs(quickTweak.sizeMultiplier - 1) > 0.001 ||
     Math.abs(quickTweak.speedMultiplier - 1) > 0.001 ||
-    isForceCounterStrafe;
+    isForceCounterStrafe ||
+    isAdaptiveSize ||
+    activeSeed.length > 0;
   const sphereAngDeg =
     activeScenario.targetShape === 'sphere'
       ? calcSphereAngularDiameterDeg(
@@ -238,6 +256,7 @@ export const RightSidebar = React.memo(function RightSidebar({
                       </div>
                       <div className="truncate text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
                         {formatShortDate(run.timestamp)}
+                        {run.seedCode ? ` · #${run.seedCode}` : ''}
                         {run.peripheralTag ? ` · ${run.peripheralTag}` : ''}
                       </div>
                     </div>
@@ -512,6 +531,176 @@ export const RightSidebar = React.memo(function RightSidebar({
                     : 'translateX(0)',
                 }}
               />
+            </button>
+          )}
+        </div>
+
+        {/* Adaptive target sizing toggle (0.65x..1.35x dynamic skill-ceiling scaling) */}
+        {activeScenario.scoringMode !== 'schulte' && (
+          <div
+            className="flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5"
+            style={{
+              backgroundColor: isAdaptiveSize ? 'var(--accent-teal-soft)' : 'var(--bg-panel)',
+              borderColor: isAdaptiveSize ? 'var(--accent-teal)' : 'var(--border-main)',
+            }}
+            title={tr(lang, 'right.adaptiveSizeSub')}
+          >
+            <div className="min-w-0">
+              <div
+                className="truncate text-[11px] font-medium"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                {tr(lang, 'right.adaptiveSize')}
+              </div>
+              <div className="truncate text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
+                0.65×–1.35× · {isEn ? '-4% hit / +6% miss' : '连中 -4% / 脱靶 +6%'}
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isAdaptiveSize}
+              aria-label={tr(lang, 'right.adaptiveSize')}
+              onClick={() => onUpdateQuickTweak({ adaptiveSize: !isAdaptiveSize })}
+              className="relative h-5 w-9 shrink-0 cursor-pointer rounded-full transition-colors"
+              style={{
+                backgroundColor: isAdaptiveSize ? 'var(--accent-teal)' : 'var(--border-strong)',
+              }}
+            >
+              <span
+                className="absolute top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform"
+                style={{
+                  left: '2px',
+                  transform: isAdaptiveSize ? 'translateX(16px)' : 'translateX(0)',
+                }}
+              />
+            </button>
+          </div>
+        )}
+
+        {/* Deterministic Seed Challenge & Daily Seed block */}
+        <div
+          className="flex flex-col gap-1.5 rounded-lg border p-2"
+          style={{
+            backgroundColor: activeSeed ? 'var(--accent-red-soft)' : 'var(--bg-panel)',
+            borderColor: activeSeed ? 'var(--accent-red-border)' : 'var(--border-main)',
+          }}
+        >
+          <div className="flex items-center justify-between gap-1.5">
+            <span
+              className="text-[10.5px] font-semibold"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              {tr(lang, 'right.seedChallenge')}
+            </span>
+            <button
+              type="button"
+              aria-pressed={isDailySeedActive}
+              onClick={() =>
+                onUpdateQuickTweak({
+                  seedCode: isDailySeedActive ? undefined : dailySeed,
+                })
+              }
+              className="cursor-pointer rounded-full border px-2 py-0.5 text-[10px] font-bold leading-none transition-colors"
+              style={
+                isDailySeedActive
+                  ? {
+                      backgroundColor: 'var(--accent-red)',
+                      borderColor: 'var(--accent-red)',
+                      color: '#FFFFFF',
+                    }
+                  : {
+                      backgroundColor: 'var(--bg-card)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-secondary)',
+                    }
+              }
+              title={
+                isEn
+                  ? `Play today's global deterministic sequence (${dailySeed})`
+                  : `一键开启今日全球同种子序列 (${dailySeed})`
+              }
+            >
+              {tr(lang, 'right.dailySeed')}
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1">
+            <div className="relative flex-1">
+              <input
+                type="text"
+                maxLength={36}
+                value={quickTweak.seedCode ?? ''}
+                placeholder={tr(lang, 'right.seedPlaceholder')}
+                onChange={(e) =>
+                  onUpdateQuickTweak({
+                    seedCode: e.target.value.replace(/[\u0000-\u001F\u007F]/g, '').slice(0, 36) || undefined,
+                  })
+                }
+                onBlur={(e) =>
+                  onUpdateQuickTweak({
+                    seedCode: normalizeSeedCode(e.target.value) || undefined,
+                  })
+                }
+                className="font-mono-num h-7 w-full rounded-md border pl-2 pr-6 text-[10.5px] font-semibold outline-none"
+                style={{
+                  backgroundColor: 'var(--bg-card)',
+                  borderColor: 'var(--border-main)',
+                  color: 'var(--text-primary)',
+                }}
+              />
+              {activeSeed.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onUpdateQuickTweak({ seedCode: undefined })}
+                  aria-label={tr(lang, 'right.clearSeed')}
+                  title={tr(lang, 'right.clearSeed')}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer rounded p-0.5 opacity-70 hover:opacity-100"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onUpdateQuickTweak({ seedCode: generateRandomSeedCode() })}
+              title={tr(lang, 'right.randomSeed')}
+              className="flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2 text-[10px] font-semibold transition-colors"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-main)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <Dices className="h-3 w-3" />
+              <span>{tr(lang, 'right.randomSeed')}</span>
+            </button>
+          </div>
+
+          {activeSeed.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                const url = buildSeedChallengeUrl(activeSeed, activeScenario.id);
+                if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+                  void navigator.clipboard.writeText(url).catch(() => {});
+                }
+                setCopiedSeed(true);
+                window.setTimeout(() => setCopiedSeed(false), 1600);
+              }}
+              className="flex h-6 w-full cursor-pointer items-center justify-center gap-1 rounded-md border text-[10px] font-semibold transition-colors"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: copiedSeed ? 'var(--accent-teal)' : 'var(--border-main)',
+                color: copiedSeed ? 'var(--accent-teal)' : 'var(--text-secondary)',
+              }}
+            >
+              {copiedSeed ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+              <span>
+                {copiedSeed ? tr(lang, 'right.seedCopied') : tr(lang, 'right.copySeed')}
+              </span>
             </button>
           )}
         </div>

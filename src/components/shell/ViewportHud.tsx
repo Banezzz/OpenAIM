@@ -1,12 +1,16 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ArrowRight,
+  Check,
+  Copy,
   Home,
   Maximize2,
   Minimize2,
   Play,
   RotateCcw,
   Settings,
+  SkipForward,
+  Target,
   X,
 } from 'lucide-react';
 import { GAME_PRESETS, WEAPON_SPECS } from '../../core/defaults';
@@ -14,6 +18,12 @@ import type { HudStore } from '../../core/hudStore';
 import { formatTag, tr } from '../../core/i18n';
 import { formatDurationClock, formatKeyCode } from '../../core/keyLabels';
 import {
+  buildSeedChallengeUrl,
+  getDailyChallengeSeed,
+  normalizeSeedCode,
+} from '../../core/prng';
+import {
+  calcCmPer360,
   calcSphereAngularDiameterDeg,
   computeActualFov,
   formatSens,
@@ -24,6 +34,7 @@ import type {
   ActivePlaylistRun,
   AppLanguage,
   AppSettings,
+  AudioSettings,
   ComprehensiveSessionState,
   QuickTweak,
   ScenarioConfig,
@@ -57,6 +68,11 @@ export interface ViewportHudProps {
   settings: AppSettings;
   quickTweak: QuickTweak;
   onUpdateQuickTweak?: (patch: Partial<QuickTweak>) => void;
+  onUpdateSens?: (sens: number) => void;
+  onUpdateAudio?: (patch: Partial<Pick<AudioSettings, 'master' | 'gunshot' | 'hitKill'>>) => void;
+  onNextQuickDrill?: () => void;
+  nextQuickDrillLabel?: string | null;
+  onToggle3dScatter?: () => void;
   isFullscreen: boolean;
   comprehensive: ComprehensiveSessionState;
   activePlaylist: ActivePlaylistRun | null;
@@ -79,6 +95,11 @@ export function ViewportHud({
   settings,
   quickTweak,
   onUpdateQuickTweak,
+  onUpdateSens,
+  onUpdateAudio,
+  onNextQuickDrill,
+  nextQuickDrillLabel,
+  onToggle3dScatter,
   isFullscreen,
   comprehensive,
   activePlaylist,
@@ -144,6 +165,32 @@ export function ViewportHud({
     const timer = window.setTimeout(() => setMetronomeLit(false), 110);
     return () => window.clearTimeout(timer);
   }, [settings.training.metronomeEnabled, hud.phase, hud.metronomeBeatSeq]);
+
+  // Subtle Valorant-style kill-streak pop animation whenever multi-kill streak advances
+  const [streakPulse, setStreakPulse] = useState<boolean>(false);
+  useEffect(() => {
+    if (hud.phase !== 'running' || hud.streak < 2) {
+      setStreakPulse(false);
+      return;
+    }
+    setStreakPulse(true);
+    const timer = window.setTimeout(() => setStreakPulse(false), 185);
+    return () => window.clearTimeout(timer);
+  }, [hud.phase, hud.streak]);
+
+  const [copiedHudSeed, setCopiedHudSeed] = useState<boolean>(false);
+  const dailySeed = getDailyChallengeSeed();
+  const activeSeed = normalizeSeedCode(quickTweak.seedCode);
+  const isDailySeedActive = activeSeed.length > 0 && activeSeed === dailySeed;
+  const isAdaptiveSizeActive = Boolean(quickTweak.adaptiveSize);
+  const activeSens = getActiveSens(settings.game);
+  const activeYaw = getYawForGame(settings.game.activeGame, settings.game.customYaw);
+  const pauseCm360 = calcCmPer360(activeSens, settings.game.dpi, activeYaw);
+
+  const nudgePauseSens = (delta: number): void => {
+    const next = Number(clamp(activeSens + delta, 0.005, 50).toFixed(3));
+    onUpdateSens?.(next);
+  };
 
   const crosshairScale = settings.crosshair.scaleWithResolution
     ? clamp(containerH / 1080, 0.65, 1.8)
@@ -406,6 +453,92 @@ export function ViewportHud({
             <span className="text-[9.5px] font-medium text-teal-200/75">{pick(lang, '原生', 'Built-in')}</span>
           )}
         </button>
+
+        {scenario.scoringMode !== 'schulte' && (
+          <button
+            type="button"
+            disabled={!onUpdateQuickTweak}
+            onClick={() => onUpdateQuickTweak?.({ adaptiveSize: !isAdaptiveSizeActive })}
+            title={tr(lang, 'right.adaptiveSizeSub')}
+            className="inline-flex h-[30px] cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[11px] font-semibold shadow-lg backdrop-blur-md transition-colors disabled:cursor-default"
+            style={
+              isAdaptiveSizeActive
+                ? {
+                    backgroundColor: 'rgba(0, 185, 170, 0.22)',
+                    borderColor: 'rgba(45, 212, 191, 0.72)',
+                    color: '#CCFBF1',
+                  }
+                : {
+                    backgroundColor: 'rgba(11, 17, 24, 0.74)',
+                    borderColor: 'rgba(255, 255, 255, 0.16)',
+                    color: '#CBD5E1',
+                  }
+            }
+          >
+            <span
+              className="h-1.5 w-1.5 rounded-full"
+              style={{
+                backgroundColor: isAdaptiveSizeActive ? '#2DD4BF' : '#64748B',
+                boxShadow: isAdaptiveSizeActive ? '0 0 6px rgba(45, 212, 191, 0.85)' : 'none',
+              }}
+            />
+            <span>{pick(lang, '自适应大小', 'Adaptive Size')}</span>
+          </button>
+        )}
+
+        <div className="inline-flex h-[30px] items-center gap-1 rounded-full border border-white/16 bg-[#0B1118]/74 px-2.5 text-[11px] shadow-lg backdrop-blur-md">
+          <button
+            type="button"
+            disabled={!onUpdateQuickTweak}
+            onClick={() =>
+              onUpdateQuickTweak?.({
+                seedCode: activeSeed ? undefined : dailySeed,
+              })
+            }
+            title={
+              activeSeed
+                ? pick(lang, '点击关闭同种子挑战并恢复随机序列', 'Click to clear seed and return to random spawns')
+                : pick(lang, `一键开启今日全球同种子挑战 (${dailySeed})`, `Enable today's deterministic daily challenge (${dailySeed})`)
+            }
+            className="inline-flex cursor-pointer items-center gap-1.5 font-semibold transition-colors disabled:cursor-default"
+            style={{ color: activeSeed ? '#FDA4AF' : '#CBD5E1' }}
+          >
+            <span
+              className="h-1.5 w-1.5 rounded-full"
+              style={{
+                backgroundColor: activeSeed ? '#FF4655' : '#64748B',
+                boxShadow: activeSeed ? '0 0 6px rgba(255, 70, 85, 0.85)' : 'none',
+              }}
+            />
+            <span className="font-mono-num">
+              {activeSeed
+                ? isDailySeedActive
+                  ? tr(lang, 'hud.dailySeed')
+                  : tr(lang, 'hud.seedActive', { code: activeSeed })
+                : tr(lang, 'hud.dailySeed')}
+            </span>
+          </button>
+          {activeSeed && (
+            <>
+              <span className="mx-0.5 h-3 w-[1px] bg-white/14" />
+              <button
+                type="button"
+                onClick={() => {
+                  const url = buildSeedChallengeUrl(activeSeed, scenario.id);
+                  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+                    void navigator.clipboard.writeText(url).catch(() => {});
+                  }
+                  setCopiedHudSeed(true);
+                  window.setTimeout(() => setCopiedHudSeed(false), 1500);
+                }}
+                title={tr(lang, 'right.copySeed')}
+                className="inline-flex cursor-pointer items-center gap-0.5 rounded px-1 py-0.5 text-[10px] font-semibold text-teal-200 hover:bg-white/10"
+              >
+                {copiedHudSeed ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+              </button>
+            </>
+          )}
+        </div>
       </div>
     ) : null;
 
@@ -625,6 +758,13 @@ export function ViewportHud({
               )}
             </div>
           )}
+
+          {hud.seedCode && (hud.phase === 'running' || hud.phase === 'countdown') && (
+            <div className="font-mono-num inline-flex items-center gap-1.5 rounded-md border border-rose-400/35 bg-[#0A0F15]/75 px-2.5 py-1 text-[10px] font-bold tracking-wider text-rose-200 backdrop-blur-xs">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#FF4655]" />
+              <span>{tr(lang, 'hud.seedActive', { code: hud.seedCode })}</span>
+            </div>
+          )}
         </div>
 
         {/* Top-center: Active session banner, Pointer Lock recovery & Decisionshot cue */}
@@ -753,30 +893,40 @@ export function ViewportHud({
                 </>
               )}
             </div>
-            {showPbGhostBadge && hud.pbTargetScore !== null && (
-              <div className="mt-1.5 flex justify-end">
-                <span
-                  className="font-mono-num inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold leading-none"
-                  style={
-                    isPbAhead
-                      ? {
-                          backgroundColor: 'rgba(45, 212, 191, 0.16)',
-                          borderColor: 'rgba(45, 212, 191, 0.45)',
-                          color: '#5EEAD4',
-                        }
-                      : {
-                          backgroundColor: 'rgba(245, 158, 11, 0.16)',
-                          borderColor: 'rgba(251, 191, 36, 0.45)',
-                          color: '#FCD34D',
-                        }
-                  }
-                  title={`对比历史最佳 ${Math.round(hud.pbTargetScore)} 分的实时进度差`}
-                >
-                  PB {isPbAhead ? '+' : ''}
-                  {pbDeltaNormalized}
-                </span>
+            {(showPbGhostBadge && hud.pbTargetScore !== null) || hud.adaptiveScalePct != null ? (
+              <div className="mt-1.5 flex flex-wrap items-center justify-end gap-1.5">
+                {hud.adaptiveScalePct != null && (
+                  <span
+                    className="font-mono-num inline-flex items-center rounded-full border border-teal-400/40 bg-teal-500/16 px-2 py-0.5 text-[10px] font-bold leading-none text-teal-200"
+                    title={tr(lang, 'right.adaptiveSizeSub')}
+                  >
+                    {tr(lang, 'hud.adaptiveTag', { pct: hud.adaptiveScalePct })}
+                  </span>
+                )}
+                {showPbGhostBadge && hud.pbTargetScore !== null && (
+                  <span
+                    className="font-mono-num inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold leading-none"
+                    style={
+                      isPbAhead
+                        ? {
+                            backgroundColor: 'rgba(45, 212, 191, 0.16)',
+                            borderColor: 'rgba(45, 212, 191, 0.45)',
+                            color: '#5EEAD4',
+                          }
+                        : {
+                            backgroundColor: 'rgba(245, 158, 11, 0.16)',
+                            borderColor: 'rgba(251, 191, 36, 0.45)',
+                            color: '#FCD34D',
+                          }
+                    }
+                    title={`对比历史最佳 ${Math.round(hud.pbTargetScore)} 分的实时进度差`}
+                  >
+                    PB {isPbAhead ? '+' : ''}
+                    {pbDeltaNormalized}
+                  </span>
+                )}
               </div>
-            )}
+            ) : null}
           </div>
 
           <button
@@ -879,6 +1029,106 @@ export function ViewportHud({
         </div>
       )}
 
+      {/* Minimal zero-clutter Counter-Strafe speed-settlement bar (~34px below crosshair) + Early-Fire hint */}
+      {isCounterStrafeEnabled && hud.phase === 'running' && (
+        <div
+          className="pointer-events-none absolute left-1/2 top-1/2 z-[28] flex -translate-x-1/2 flex-col items-center"
+          style={{ marginTop: '34px' }}
+        >
+          <div className="relative flex h-[4px] w-[78px] items-center justify-center overflow-hidden rounded-full border border-white/16 bg-[#0A0F15]/74">
+            {/* Settled center deadzone reference band */}
+            <div className="absolute inset-y-0 left-1/2 w-4 -translate-x-1/2 bg-teal-400/20" />
+            <div
+              className="h-full rounded-full transition-[width,background-color] duration-75"
+              style={{
+                width: `${
+                  hud.counterStrafeClean && hud.moveErrorNorm <= 0.05
+                    ? 22
+                    : Math.round(clamp(22 + hud.moveErrorNorm * 78, 22, 100))
+                }%`,
+                backgroundColor:
+                  hud.counterStrafeClean && hud.moveErrorNorm <= 0.05
+                    ? '#2DD4BF'
+                    : hud.moveErrorNorm <= 0.45
+                      ? '#F59E0B'
+                      : '#FF4655',
+                boxShadow:
+                  hud.counterStrafeClean && hud.moveErrorNorm <= 0.05
+                    ? '0 0 8px rgba(45, 212, 191, 0.85)'
+                    : 'none',
+              }}
+            />
+          </div>
+
+          {hud.earlyFireByMs != null && hud.earlyFireByMs > 0 && (
+            <div
+              key={hud.earlyFireSeq ?? hud.earlyFireByMs}
+              className="font-mono-num mt-1.5 whitespace-nowrap rounded-full border border-amber-400/55 bg-[#0A0F15]/84 px-2.5 py-0.5 text-[10px] font-bold tracking-wide text-amber-200 shadow-md backdrop-blur-xs"
+            >
+              {tr(lang, 'hud.earlyFireHint', { ms: hud.earlyFireByMs })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Valorant-style 1K..5K ACE bottom-center kill-streak badge pulse */}
+      {hud.phase === 'running' && hud.streak >= 2 && (
+        <div
+          className="pointer-events-none absolute left-1/2 z-30 -translate-x-1/2"
+          style={{ bottom: showCounterStrafeBar ? '92px' : '40px' }}
+        >
+          <div
+            className="inline-flex items-center gap-2 rounded-full border px-3 py-1 backdrop-blur-sm transition-transform duration-150"
+            style={{
+              transform: streakPulse ? 'scale(1.09)' : 'scale(1)',
+              backgroundColor:
+                hud.streak >= 5 ? 'rgba(10, 15, 21, 0.88)' : 'rgba(10, 15, 21, 0.78)',
+              borderColor:
+                hud.streak >= 5
+                  ? 'rgba(251, 191, 36, 0.78)'
+                  : 'rgba(45, 212, 191, 0.58)',
+              boxShadow:
+                hud.streak >= 5
+                  ? '0 0 20px rgba(251, 191, 36, 0.36)'
+                  : streakPulse
+                    ? '0 0 14px rgba(45, 212, 191, 0.32)'
+                    : 'none',
+            }}
+          >
+            <div className="flex items-center gap-1">
+              {[1, 2, 3, 4, 5].map((pip) => {
+                const lit = hud.streak >= pip;
+                const isAce = hud.streak >= 5;
+                return (
+                  <span
+                    key={pip}
+                    className="h-1.5 w-1.5 rotate-45 transition-colors"
+                    style={{
+                      backgroundColor: lit
+                        ? isAce
+                          ? '#FBBF24'
+                          : '#2DD4BF'
+                        : 'rgba(255, 255, 255, 0.16)',
+                      boxShadow: lit
+                        ? isAce
+                          ? '0 0 6px rgba(251, 191, 36, 0.85)'
+                          : '0 0 5px rgba(45, 212, 191, 0.8)'
+                        : 'none',
+                    }}
+                  />
+                );
+              })}
+            </div>
+            <span
+              className="font-mono-num text-[11px] font-extrabold tracking-[0.14em]"
+              style={{ color: hud.streak >= 5 ? '#FDE68A' : '#CCFBF1' }}
+            >
+              {hud.streak >= 5 ? `${hud.streak}K ACE` : `${hud.streak}K`}
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Counter-strafe velocity gauge (bottom-center during movement or forced counter-strafe drills) */}
       {showCounterStrafeBar && (
         <div className="pointer-events-none absolute bottom-10 left-1/2 z-30 w-56 -translate-x-1/2">
@@ -912,8 +1162,31 @@ export function ViewportHud({
         </div>
       )}
 
-      {/* Countdown overlay */}
-      {hud.phase === 'countdown' && (
+      {/* Click-to-start glowing cyan center anchor sphere HUD prompt */}
+      {hud.phase === 'countdown' && hud.clickToStartWaiting && (
+        <div className="pointer-events-none absolute left-1/2 top-[61%] z-30 -translate-x-1/2">
+          <div
+            className="inline-flex flex-wrap items-center justify-center gap-2 rounded-full border border-teal-300/65 bg-[#0A0F15]/84 px-4 py-1.5 text-xs font-bold tracking-wide text-teal-100 shadow-xl backdrop-blur-md"
+            style={{ boxShadow: '0 0 22px rgba(0, 245, 212, 0.28)' }}
+          >
+            <span
+              className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[#00F5D4]"
+              style={{ boxShadow: '0 0 8px #00F5D4' }}
+            />
+            <span>{tr(lang, 'hud.clickToStartPrompt')}</span>
+            <span className="h-3 w-[1px] bg-white/18" />
+            <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-slate-300">
+              <kbd className="font-mono-num rounded border border-white/25 bg-white/10 px-1.5 py-0.5 text-[9.5px] font-bold text-teal-100">
+                SPACE
+              </kbd>
+              <span>{tr(lang, 'hud.clickToStartSkip')}</span>
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Classic numeric countdown overlay */}
+      {hud.phase === 'countdown' && !hud.clickToStartWaiting && (
         <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center bg-black/20">
           <div className="relative flex h-28 w-28 items-center justify-center rounded-full border-2 border-[#00B9AA]/70 bg-[#0A0F15]/70 shadow-2xl backdrop-blur-xs">
             <div className="absolute inset-1.5 rounded-full border border-[#FF4655]/55" />
@@ -922,13 +1195,54 @@ export function ViewportHud({
             </span>
           </div>
           <div className="mt-3 text-xs font-semibold tracking-[0.18em] text-slate-200">
-            {scenario.name} · 准备瞄准
+            {scenario.name} · {pick(lang, '准备瞄准', 'GET READY')}
+          </div>
+        </div>
+      )}
+
+      {/* Unobstructed 3D Post-Run Hit/Miss Scatter Cloud Inspection Bar */}
+      {hud.phase === 'idle' && hud.scatterCloudVisible && (
+        <div className="pointer-events-auto absolute bottom-6 left-1/2 z-30 flex max-w-[94%] -translate-x-1/2 flex-wrap items-center justify-center gap-2.5 rounded-2xl border border-teal-400/45 bg-[#0A0F15]/88 px-4 py-2.5 text-xs text-white shadow-2xl backdrop-blur-md">
+          <div className="flex items-center gap-1.5 font-bold text-teal-200">
+            <Target className="h-3.5 w-3.5" />
+            <span>{tr(lang, 'hud.scatterModeTitle')}</span>
+          </div>
+          <span className="h-3.5 w-[1px] bg-white/15" />
+          <div className="font-mono-num flex items-center gap-2.5 text-[11px]">
+            <span className="inline-flex items-center gap-1 text-teal-200">
+              <span className="h-2 w-2 rounded-full bg-[#2DD4BF]" />
+              {pick(lang, '命中', 'Hit')} <strong>{hud.scatterHitCount ?? 0}</strong>
+            </span>
+            <span className="inline-flex items-center gap-1 text-rose-200">
+              <span className="h-2 w-2 rounded-full bg-[#FF4655]" />
+              {pick(lang, '脱靶', 'Miss')} <strong>{hud.scatterMissCount ?? 0}</strong>
+            </span>
+          </div>
+          <span className="h-3.5 w-[1px] bg-white/15" />
+          <div className="flex items-center gap-2">
+            {onToggle3dScatter && (
+              <button
+                type="button"
+                onClick={onToggle3dScatter}
+                className="cursor-pointer rounded-lg border border-white/18 bg-white/8 px-3 py-1.5 text-[11px] font-semibold text-slate-100 transition hover:bg-white/16"
+              >
+                {tr(lang, 'hud.hide3dScatter')}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onStartSingle}
+              className="ms-btn-primary-darkring inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[11px]"
+            >
+              <Play className="h-3 w-3 fill-current" />
+              <span>{pick(lang, '再来一局', 'Play Again')}</span>
+            </button>
           </div>
         </div>
       )}
 
       {/* Idle tactical start overlay matching mslab.gg */}
-      {hud.phase === 'idle' && (
+      {hud.phase === 'idle' && !hud.scatterCloudVisible && (
         <div className="pointer-events-none absolute inset-0 z-[25] flex flex-col items-center justify-center bg-gradient-to-b from-[#0A0F15]/25 via-[#0A0F15]/48 to-[#0A0F15]/35 px-6 text-center">
           <div className="flex max-w-xl flex-col items-center">
             {isTunerTrial ? (
@@ -1110,6 +1424,18 @@ export function ViewportHud({
                   >
                     <span>{tr(lang, 'hud.startComp')}</span>
                   </button>
+                  {(hud.scatterPointCount ?? 0) > 0 && onToggle3dScatter && (
+                    <button
+                      type="button"
+                      onClick={onToggle3dScatter}
+                      className="flex h-11 cursor-pointer items-center gap-1.5 rounded-[10px] border border-teal-400/50 bg-teal-500/16 px-4 text-xs font-semibold text-teal-100 backdrop-blur-xs transition-colors hover:bg-teal-500/26"
+                    >
+                      <Target className="h-3.5 w-3.5" />
+                      <span>
+                        {tr(lang, 'hud.inspect3dScatter')} ({hud.scatterPointCount})
+                      </span>
+                    </button>
+                  )}
                 </div>
 
                 {/* Teal tuner quick link */}
@@ -1168,26 +1494,148 @@ export function ViewportHud({
         </div>
       )}
 
-      {/* Pause overlay */}
+      {/* Pause overlay with Zero-Interruption Quick Controls */}
       {hud.phase === 'paused' && (
-        <div className="pointer-events-auto absolute inset-0 z-40 flex items-center justify-center bg-[#090D12]/65 p-4 backdrop-blur-[5px]">
+        <div className="pointer-events-auto absolute inset-0 z-40 flex items-center justify-center bg-[#090D12]/68 p-4 backdrop-blur-[5px]">
           <div
-            className="w-full max-w-xs overflow-hidden rounded-2xl border border-white/14 bg-[#121922]/92 shadow-2xl"
+            className="w-full max-w-[368px] overflow-hidden rounded-2xl border border-white/14 bg-[#121922]/94 shadow-2xl"
             style={{ borderTop: '3px solid var(--accent-red)' }}
           >
-            <div className="border-b border-white/10 px-6 py-4 text-center">
+            <div className="border-b border-white/10 px-5 py-3.5 text-center">
               <div
                 className="text-[10px] font-bold uppercase tracking-[0.18em]"
                 style={{ color: 'var(--accent-red)' }}
               >
                 PAUSED
               </div>
-              <h2 className="mt-1 text-lg font-bold text-white">{tr(lang, 'hud.paused')}</h2>
+              <h2 className="mt-0.5 text-lg font-bold text-white">{tr(lang, 'hud.paused')}</h2>
               <p className="mt-0.5 text-xs text-slate-400">
                 {scenario.name} · {pick(lang, '剩余', 'Left')} {formatDurationClock(hud.timeRemainingSec)}
               </p>
             </div>
-            <div className="flex flex-col gap-2.5 p-5">
+
+            {/* Inline Quick Controls (Sens stepper, Target Size, Gun & Hit Volumes) */}
+            {!isTunerTrial && (onUpdateSens || onUpdateQuickTweak || onUpdateAudio) && (
+              <div className="flex flex-col gap-2.5 border-b border-white/10 bg-black/20 px-4 py-3 text-xs">
+                {onUpdateSens && (
+                  <div className="flex flex-col gap-1">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-semibold text-slate-300">
+                        {tr(lang, 'sidebar.sensLabel')} ({GAME_PRESETS[settings.game.activeGame].shortName})
+                      </span>
+                      <span className="font-mono-num text-[10px] text-slate-400">
+                        {pauseCm360.toFixed(1)} cm/360°
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-5 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => nudgePauseSens(-0.01)}
+                        className="font-mono-num cursor-pointer rounded-md border border-white/14 bg-white/6 py-1 text-[10.5px] font-semibold text-slate-200 transition hover:bg-white/14"
+                      >
+                        -0.01
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => nudgePauseSens(-0.005)}
+                        className="font-mono-num cursor-pointer rounded-md border border-white/14 bg-white/6 py-1 text-[10.5px] font-semibold text-slate-200 transition hover:bg-white/14"
+                      >
+                        -.005
+                      </button>
+                      <div className="font-mono-num truncate rounded-md border border-rose-400/50 bg-rose-500/18 py-1 text-center text-[11px] font-bold text-rose-100">
+                        {formatSens(activeSens, settings.game.activeGame)}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => nudgePauseSens(0.005)}
+                        className="font-mono-num cursor-pointer rounded-md border border-white/14 bg-white/6 py-1 text-[10.5px] font-semibold text-slate-200 transition hover:bg-white/14"
+                      >
+                        +.005
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => nudgePauseSens(0.01)}
+                        className="font-mono-num cursor-pointer rounded-md border border-white/14 bg-white/6 py-1 text-[10.5px] font-semibold text-slate-200 transition hover:bg-white/14"
+                      >
+                        +0.01
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {onUpdateQuickTweak && (
+                  <label className="flex flex-col gap-1">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-semibold text-slate-300">
+                        {tr(lang, 'right.targetSize')}
+                      </span>
+                      <span className="font-mono-num font-bold text-teal-200">
+                        {quickTweak.sizeMultiplier.toFixed(2)}×
+                        {scenario.targetShape === 'sphere'
+                          ? ` (${sphereAngDeg.toFixed(2)}°)`
+                          : ''}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.4}
+                      max={2.2}
+                      step={0.05}
+                      value={quickTweak.sizeMultiplier}
+                      onChange={(e) =>
+                        onUpdateQuickTweak({ sizeMultiplier: Number(e.target.value) })
+                      }
+                      className="ms-slider"
+                    />
+                  </label>
+                )}
+
+                {onUpdateAudio && (
+                  <div className="grid grid-cols-2 gap-2.5 pt-0.5">
+                    <label className="flex flex-col gap-1">
+                      <div className="flex items-center justify-between text-[10.5px]">
+                        <span className="text-slate-300">{tr(lang, 'hud.pauseGunVol')}</span>
+                        <span className="font-mono-num font-semibold text-slate-200">
+                          {Math.round(settings.audio.gunshot * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.02}
+                        value={settings.audio.gunshot}
+                        onChange={(e) =>
+                          onUpdateAudio({ gunshot: Number(e.target.value) })
+                        }
+                        className="ms-slider"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <div className="flex items-center justify-between text-[10.5px]">
+                        <span className="text-slate-300">{tr(lang, 'hud.pauseHitVol')}</span>
+                        <span className="font-mono-num font-semibold text-teal-200">
+                          {Math.round(settings.audio.hitKill * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.02}
+                        value={settings.audio.hitKill}
+                        onChange={(e) =>
+                          onUpdateAudio({ hitKill: Number(e.target.value) })
+                        }
+                        className="ms-slider"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="flex flex-col gap-2 p-4">
               <button
                 type="button"
                 onClick={onResume}
@@ -1196,32 +1644,60 @@ export function ViewportHud({
                 <Play className="h-3.5 w-3.5 fill-current" />
                 <span>{tr(lang, 'hud.resume')}</span>
               </button>
-              <button
-                type="button"
-                onClick={onRestart}
-                className="flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-white/14 bg-white/6 text-xs font-semibold text-slate-100 transition-colors hover:bg-white/12"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>
-                  {tr(lang, 'hud.restart')} ({restartKey})
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                className="flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-teal-400/35 bg-teal-500/12 text-xs font-semibold text-teal-200 transition-colors hover:bg-teal-500/20"
-              >
-                <Settings className="h-3.5 w-3.5" />
-                <span>{tr(lang, 'hud.openSettings')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={onStopToIdle}
-                className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg text-xs font-medium text-slate-400 transition-colors hover:bg-white/6 hover:text-white"
-              >
-                <Home className="h-3.5 w-3.5" />
-                <span>{tr(lang, 'hud.backHome')}</span>
-              </button>
+
+              {!isTunerTrial && onNextQuickDrill && nextQuickDrillLabel ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={onRestart}
+                    className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/14 bg-white/6 px-2 text-xs font-semibold text-slate-100 transition-colors hover:bg-white/12"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">
+                      {tr(lang, 'hud.restart')} ({restartKey})
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onNextQuickDrill}
+                    title={nextQuickDrillLabel}
+                    className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-teal-400/40 bg-teal-500/14 px-2 text-xs font-semibold text-teal-100 transition-colors hover:bg-teal-500/24"
+                  >
+                    <SkipForward className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{nextQuickDrillLabel}</span>
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onRestart}
+                  className="flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-white/14 bg-white/6 text-xs font-semibold text-slate-100 transition-colors hover:bg-white/12"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>
+                    {tr(lang, 'hud.restart')} ({restartKey})
+                  </span>
+                </button>
+              )}
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/12 bg-white/5 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/12"
+                >
+                  <Settings className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{tr(lang, 'hud.openSettings')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onStopToIdle}
+                  className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/4 text-xs font-medium text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
+                >
+                  <Home className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{tr(lang, 'hud.backHome')}</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -1274,6 +1750,18 @@ export function ViewportHud({
                   {pick(lang, '再来一局', 'Play Again')} ({restartKey})
                 </span>
               </button>
+              {(hud.scatterPointCount ?? 0) > 0 && onToggle3dScatter && (
+                <button
+                  type="button"
+                  onClick={onToggle3dScatter}
+                  className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-teal-400/40 bg-teal-500/14 text-xs font-semibold text-teal-100 transition-colors hover:bg-teal-500/24"
+                >
+                  <Target className="h-3.5 w-3.5" />
+                  <span>
+                    {tr(lang, 'hud.inspect3dScatter')} ({hud.scatterPointCount})
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onStopToIdle}
