@@ -49,41 +49,57 @@ export interface TunerModalProps {
 const MODE_CARDS: Array<{
   id: TunerMode;
   title: string;
+  titleEn: string;
   en: string;
   spreadLabel: string;
+  spreadLabelEn: string;
   desc: string;
+  descEn: string;
   drillsNote: string;
+  drillsNoteEn: string;
 }> = [
   {
     id: 'basic',
     title: '灵敏度调试（基础）',
+    titleEn: 'Base Sensitivity (Wide)',
     en: 'PSA WIDE SWEEP',
     spreadLabel: '初始 ±42%',
+    spreadLabelEn: 'Initial ±42%',
     desc: '经典双向自适应区间盲测，综合定位、跟枪与往返项目，快速锁定最顺手的基础灵敏度。',
+    descEn: 'Adaptive A/B blind sweep across flicking, tracking, and return drills to lock in your base sensitivity.',
     drillsNote: '四目标 · 人物跟枪 · 单球连击 · 三目标 · 定点往返',
+    drillsNoteEn: 'Four Targets · Bot Track · Single Chain · Three Targets · Center Return',
   },
   {
     id: 'sniper',
     title: '狙击专用调试',
+    titleEn: 'Sniper Scope Multiplier',
     en: 'SNIPER SCOPE',
     spreadLabel: '初始 ±35%',
+    spreadLabelEn: 'Initial ±35%',
     desc: '专门校准狙击镜灵敏度倍率（sniperMultiplier），重点打磨开镜瞬狙甩枪与架枪微调。',
+    descEn: 'Calibrates your scoped zoom sensitivity multiplier across quick-scope flicks and corner holds.',
     drillsNote: '瞬狙训练 · 架枪反应 · 定点往返',
+    drillsNoteEn: 'Quick-Scope · Sniper Micro · Sniper Flick · Corner Hold',
   },
   {
     id: 'micro',
     title: '灵敏度微调',
+    titleEn: 'Fine Micro Convergence',
     en: 'FINE CONVERGE',
     spreadLabel: '初始 ±14%',
+    spreadLabelEn: 'Initial ±14%',
     desc: '针对已有稳定手感的玩家进行窄幅精细收敛，消除远距爆头过冲或欠冲。',
+    descEn: 'Narrow ±14% refinement for dialed-in players to eliminate distant headshot over- or undershooting.',
     drillsNote: '三目标微调 · 六目标 · 头线定位 · 疾变跟枪',
+    drillsNoteEn: 'Three Targets Micro · Sixshot · Headshot Line · Reactive Track',
   },
 ];
 
 const ROUND_PRESETS = [
-  { rounds: 7, label: '7 轮快速', est: '~4min' },
-  { rounds: 15, label: '15 轮标准', est: '~8min' },
-  { rounds: 25, label: '25 轮深度', est: '~14min' },
+  { rounds: 7, label: '7 轮快速', labelEn: '7 Rounds · Quick', est: '~4min' },
+  { rounds: 15, label: '15 轮标准', labelEn: '15 Rounds · Standard', est: '~8min' },
+  { rounds: 25, label: '25 轮深度', labelEn: '25 Rounds · Deep', est: '~14min' },
 ];
 
 const DURATION_PRESETS = [12, 18, 25];
@@ -432,6 +448,7 @@ function TunerModalInner({
   const [showHistoryTable, setShowHistoryTable] = useState<boolean>(false);
   const [applied, setApplied] = useState<boolean>(false);
 
+  const isEn = settings.display.language === 'en-US';
   const activeGame = settings.game.activeGame;
   const activeYaw = getYawForGame(activeGame, settings.game.customYaw);
   const currentBaseForMode =
@@ -513,13 +530,13 @@ function TunerModalInner({
                     </span>
                     <span className="ms-new-badge">NEW</span>
                   </div>
-                  <div className="text-sm font-bold">{card.title}</div>
+                  <div className="text-sm font-bold">{isEn ? card.titleEn : card.title}</div>
                   <p
                     className={`text-xs leading-relaxed ${
                       active ? 'text-white/75' : 'text-[var(--text-secondary)]'
                     }`}
                   >
-                    {card.desc}
+                    {isEn ? card.descEn : card.desc}
                   </p>
                   {card.id === 'sniper' ? (
                     <div
@@ -530,7 +547,11 @@ function TunerModalInner({
                       }`}
                     >
                       <Lock className="w-2.5 h-2.5 shrink-0" />
-                      <span>全轮次强制锁定冥驹开镜 · 自动关闭自由练习模式</span>
+                      <span>
+                        {isEn
+                          ? 'Locks scoped Operator across all trials · disables freeplay'
+                          : '全轮次强制锁定冥驹开镜 · 自动关闭自由练习模式'}
+                      </span>
                     </div>
                   ) : null}
                 </div>
@@ -539,8 +560,10 @@ function TunerModalInner({
                     active ? 'border-white/15 text-white/60' : 'border-[var(--border-main)] text-[var(--text-muted)]'
                   }`}
                 >
-                  <div className="font-semibold text-[#00B9AA]">{card.spreadLabel}</div>
-                  <div className="truncate">{card.drillsNote}</div>
+                  <div className="font-semibold text-[#00B9AA]">
+                    {isEn ? card.spreadLabelEn : card.spreadLabel}
+                  </div>
+                  <div className="truncate">{isEn ? card.drillsNoteEn : card.drillsNote}</div>
                 </div>
               </button>
             );
@@ -551,7 +574,9 @@ function TunerModalInner({
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           {/* Round count */}
           <div className="p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)] space-y-2">
-            <div className="text-xs font-bold text-[var(--text-primary)]">盲测轮数</div>
+            <div className="text-xs font-bold text-[var(--text-primary)]">
+              {isEn ? 'Blind Rounds' : '盲测轮数'}
+            </div>
             <div className="space-y-1.5">
               {ROUND_PRESETS.map((r) => {
                 const active = totalRounds === r.rounds;
@@ -566,7 +591,7 @@ function TunerModalInner({
                         : 'bg-[var(--bg-panel)] text-[var(--text-secondary)] border-[var(--border-main)] hover:border-[var(--border-strong)]'
                     }`}
                   >
-                    <span>{r.label}</span>
+                    <span>{isEn ? r.labelEn : r.label}</span>
                     <span className="font-mono-num text-[10px] opacity-75">{r.est}</span>
                   </button>
                 );
@@ -577,7 +602,9 @@ function TunerModalInner({
           {/* Trial duration */}
           <div className="p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)] space-y-2 flex flex-col justify-between">
             <div className="space-y-2">
-              <div className="text-xs font-bold text-[var(--text-primary)]">单次试打时长</div>
+              <div className="text-xs font-bold text-[var(--text-primary)]">
+                {isEn ? 'Trial Duration' : '单次试打时长'}
+              </div>
               <div className="grid grid-cols-3 gap-1.5">
                 {DURATION_PRESETS.map((sec) => {
                   const active = trialDurationSec === sec;
@@ -616,8 +643,12 @@ function TunerModalInner({
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-[var(--text-primary)] block">
                 {setupMode === 'sniper'
-                  ? '起始狙击镜倍率'
-                  : `起始灵敏度（${GAME_PRESETS[activeGame].name}）`}
+                  ? isEn
+                    ? 'Starting Scope Multiplier'
+                    : '起始狙击镜倍率'
+                  : isEn
+                    ? `Starting Sens (${GAME_PRESETS[activeGame].shortName})`
+                    : `起始灵敏度（${GAME_PRESETS[activeGame].name}）`}
               </label>
               <input
                 type="number"
@@ -1108,12 +1139,18 @@ function TunerModalInner({
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg text-[var(--text-secondary)] hover:text-[var(--accent-red)] hover:bg-[var(--accent-red-soft)] cursor-pointer transition"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            {stage === 'done' ? '开始新一轮调试' : '放弃并重置进度'}
+            {stage === 'done'
+              ? isEn
+                ? 'Start New Session'
+                : '开始新一轮调试'
+              : isEn
+                ? 'Discard & Reset'
+                : '放弃并重置进度'}
           </button>
         ) : (
           <span className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
             <Crosshair className="w-3.5 h-3.5 text-[var(--accent-teal)]" />
-            基于自适应 PSA 区间二分收敛算法
+            {isEn ? 'Powered by adaptive PSA double-blind binary convergence' : '基于自适应 PSA 区间二分收敛算法'}
           </span>
         )}
       </div>
@@ -1124,7 +1161,13 @@ function TunerModalInner({
           onClick={onClose}
           className="px-4 py-2 text-xs font-semibold rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer transition"
         >
-          {stage === 'trial_a' || stage === 'trial_b' || stage === 'choose' ? '暂存并返回' : '关闭'}
+          {stage === 'trial_a' || stage === 'trial_b' || stage === 'choose'
+            ? isEn
+              ? 'Save & Pause'
+              : '暂存并返回'
+            : isEn
+              ? 'Close'
+              : '关闭'}
         </button>
 
         {!session || stage === 'setup' ? (
@@ -1134,7 +1177,7 @@ function TunerModalInner({
             className="ms-btn-primary inline-flex items-center gap-1.5 px-5 py-2 text-xs"
           >
             <Play className="w-3.5 h-3.5 fill-current" />
-            开始盲测调试
+            {isEn ? 'Start Blind Test' : '开始盲测调试'}
           </button>
         ) : null}
       </div>
@@ -1147,11 +1190,15 @@ function TunerModalInner({
       onClose={onClose}
       darkHeader
       eyebrow="SENSITIVITY TUNING"
-      title="盲测灵敏度调试器"
+      title={isEn ? 'Double-Blind Sensitivity Tuner' : '盲测灵敏度调试器'}
       subtitle={
         session && stage !== 'setup'
-          ? `${modeMeta.title} · 第 ${Math.min(session.currentRound, session.totalRounds)} / ${session.totalRounds} 轮`
-          : '通过多轮 A/B 双盲试打，科学收敛出最贴合你肌肉记忆的黄金灵敏度'
+          ? isEn
+            ? `${modeMeta.titleEn} · Round ${Math.min(session.currentRound, session.totalRounds)} / ${session.totalRounds}`
+            : `${modeMeta.title} · 第 ${Math.min(session.currentRound, session.totalRounds)} / ${session.totalRounds} 轮`
+          : isEn
+            ? 'Converge onto your natural muscle-memory sensitivity through double-blind A/B trials'
+            : '通过多轮 A/B 双盲试打，科学收敛出最贴合你肌肉记忆的黄金灵敏度'
       }
       maxWidthClass="max-w-4xl"
       footer={footer}

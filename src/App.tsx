@@ -1402,6 +1402,7 @@ export default function App(): React.ReactElement {
         {activeModal === 'library' && (
           <LibraryModal
             open
+            lang={settings.display.language}
             scenarios={allScenarios}
             activeScenarioId={activeScenario.id}
             favorites={favorites}
@@ -1464,6 +1465,7 @@ export default function App(): React.ReactElement {
         {activeModal === 'flash' && (
           <FlashModal
             open
+            lang={settings.display.language}
             flash={settings.flash}
             flashSoundStyle={settings.audio.flashSoundStyle}
             onClose={() => setActiveModal(null)}
@@ -1549,6 +1551,7 @@ export default function App(): React.ReactElement {
         {activeModal === 'playlists' && (
           <PlaylistsModal
             open
+            lang={settings.display.language}
             playlists={allPlaylists}
             scenarios={allScenarios}
             onClose={() => setActiveModal(null)}
@@ -1578,6 +1581,7 @@ export default function App(): React.ReactElement {
         {activeModal === 'history' && (
           <HistoryModal
             open
+            lang={settings.display.language}
             history={history}
             scenarios={allScenarios}
             onClose={() => setActiveModal(null)}

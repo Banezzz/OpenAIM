@@ -7,6 +7,7 @@ import {
   getEnabledFlashAgents,
 } from '../../core/flashMath';
 import type {
+  AppLanguage,
   FlashAgentType,
   FlashFrequencyPreset,
   FlashModeSettings,
@@ -16,6 +17,7 @@ import { ModalShell } from '../common/ModalShell';
 
 export interface FlashModalProps {
   open: boolean;
+  lang?: AppLanguage;
   flash: FlashModeSettings;
   flashSoundStyle?: FlashSoundStyle;
   onClose: () => void;
@@ -27,26 +29,39 @@ export interface FlashModalProps {
 
 const AGENT_SPEC_LIST = Object.values(FLASH_AGENT_SPECS);
 
+const AGENT_EN: Record<FlashAgentType, { name: string; subtitle: string }> = {
+  phoenix: { name: 'Phoenix Curveball', subtitle: 'Tight corner curve · 0.50s short fuse' },
+  breach: { name: 'Breach Flashpoint', subtitle: 'Through-wall drill charge · 0.65s fuse' },
+  yoru: { name: 'Yoru Blindside', subtitle: 'Wall-bounce dimensional pop · 0.62s fuse' },
+  skye: { name: 'Skye Guiding Light', subtitle: 'Diving emerald hawk screech · 0.82s fuse' },
+  kayo: { name: 'KAY/O FLASH/drive', subtitle: 'High-arc tactical pop grenade · 0.78s fuse' },
+  cs2: { name: 'CS2 Flashbang', subtitle: 'Metallic bounce clink · classic white pop 0.92s' },
+};
+
 const FREQUENCY_OPTIONS: Array<{
   id: FlashFrequencyPreset;
   label: string;
+  labelEn: string;
   range: string;
+  rangeEn?: string;
 }> = [
-  { id: 'easy', label: FLASH_FREQUENCY_PRESETS.easy.label, range: '9–15s' },
-  { id: 'medium', label: FLASH_FREQUENCY_PRESETS.medium.label, range: '5–10s' },
-  { id: 'expert', label: FLASH_FREQUENCY_PRESETS.expert.label, range: '2.8–5.8s' },
-  { id: 'custom', label: '自定义', range: '手动滑块' },
+  { id: 'easy', label: FLASH_FREQUENCY_PRESETS.easy.label, labelEn: 'Easy', range: '9–15s' },
+  { id: 'medium', label: FLASH_FREQUENCY_PRESETS.medium.label, labelEn: 'Medium', range: '5–10s' },
+  { id: 'expert', label: FLASH_FREQUENCY_PRESETS.expert.label, labelEn: 'Expert', range: '2.8–5.8s' },
+  { id: 'custom', label: '自定义', labelEn: 'Custom', range: '手动滑块', rangeEn: 'Manual' },
 ];
 
 const FLASH_SOUND_STYLES: Array<{
   id: FlashSoundStyle;
   label: string;
+  labelEn: string;
   desc: string;
+  descEn: string;
 }> = [
-  { id: 'agent', label: '各特工原味', desc: '专属甩闪/鹰鸣' },
-  { id: 'tactical', label: '战术电子', desc: '清脆雷达预警' },
-  { id: 'cs2', label: 'CS2 金属', desc: '弹跳叮当质感' },
-  { id: 'soft', label: '护耳柔和', desc: '低刺激柔波' },
+  { id: 'agent', label: '各特工原味', labelEn: 'Agent Authentic', desc: '专属甩闪/鹰鸣', descEn: 'Distinct agent cues' },
+  { id: 'tactical', label: '战术电子', labelEn: 'Tactical Digital', desc: '清脆雷达预警', descEn: 'Crisp radar ping' },
+  { id: 'cs2', label: 'CS2 金属', labelEn: 'CS2 Metallic', desc: '弹跳叮当质感', descEn: 'Pin & bounce clink' },
+  { id: 'soft', label: '护耳柔和', labelEn: 'Ear-Safe Soft', desc: '低刺激柔波', descEn: 'Gentle warm chime' },
 ];
 
 export function FlashModal(props: FlashModalProps): React.ReactElement | null {
@@ -56,6 +71,7 @@ export function FlashModal(props: FlashModalProps): React.ReactElement | null {
 
 function FlashModalInner({
   open,
+  lang,
   flash,
   flashSoundStyle = 'agent',
   onClose,
@@ -64,6 +80,7 @@ function FlashModalInner({
   onTestFlashAudio,
   onTestAgentFlash,
 }: FlashModalProps): React.ReactElement {
+  const isEn = lang === 'en-US';
   const enabledAgents = getEnabledFlashAgents(flash);
   const enabledAgentSet = new Set<FlashAgentType>(enabledAgents);
   const enabledCount = enabledAgents.length;
@@ -165,7 +182,7 @@ function FlashModalInner({
           className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer transition"
         >
           <Volume2 className="w-3.5 h-3.5 text-[var(--accent-teal)]" />
-          试听当前闪光音
+          {isEn ? 'Preview Flash Sound' : '试听当前闪光音'}
         </button>
         <button
           type="button"
@@ -176,11 +193,11 @@ function FlashModalInner({
           className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer transition"
         >
           <RotateCcw className="w-3.5 h-3.5" />
-          恢复默认
+          {isEn ? 'Reset Default' : '恢复默认'}
         </button>
       </div>
       <button type="button" onClick={onClose} className="ms-btn-primary px-5 py-2 text-xs">
-        完成设置
+        {isEn ? 'Done' : '完成设置'}
       </button>
     </div>
   );
@@ -191,8 +208,12 @@ function FlashModalInner({
       onClose={onClose}
       darkHeader
       eyebrow="FLASH DODGE MODULE · 6 AGENTS"
-      title="背闪训练设置"
-      subtitle="在常规瞄准训练中投掷 6 种特工/战术闪光，强化听声辨位与瞬时转身背闪"
+      title={isEn ? 'Flash Dodge Setup' : '背闪训练设置'}
+      subtitle={
+        isEn
+          ? 'Spawn 6 agent & tactical flashbangs mid-drill to train directional stereo reaction and 180° flash turning'
+          : '在常规瞄准训练中投掷 6 种特工/战术闪光，强化听声辨位与瞬时转身背闪'
+      }
       maxWidthClass="max-w-4xl"
       bodyClassName="p-4 sm:p-5"
       footer={footer}
@@ -220,7 +241,9 @@ function FlashModalInner({
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <span className="text-xs font-bold text-[var(--text-primary)]">生成背闪</span>
+                  <span className="text-xs font-bold text-[var(--text-primary)]">
+                    {isEn ? 'Enable Flashbangs' : '生成背闪'}
+                  </span>
                   <span
                     className={`text-[9px] font-bold px-1.5 py-0.5 rounded uppercase ${
                       flash.enabled
@@ -232,7 +255,7 @@ function FlashModalInner({
                   </span>
                 </div>
                 <p className="text-[10.5px] text-[var(--text-secondary)] truncate mt-0.5">
-                  训练中随机投掷并统计背闪率
+                  {isEn ? 'Throw random flashes & score dodge rate' : '训练中随机投掷并统计背闪率'}
                 </p>
               </div>
             </div>
@@ -278,14 +301,14 @@ function FlashModalInner({
                     flash.darkFlash ? 'text-white' : 'text-[var(--text-primary)]'
                   }`}
                 >
-                  护眼黑闪模式
+                  {isEn ? 'Eye-Safe Dark Flash' : '护眼黑闪模式'}
                 </div>
                 <p
                   className={`text-[10.5px] truncate mt-0.5 ${
                     flash.darkFlash ? 'text-white/65' : 'text-[var(--text-muted)]'
                   }`}
                 >
-                  深黑遮罩替代刺眼强白光
+                  {isEn ? 'Dark eclipse instead of harsh white glare' : '深黑遮罩替代刺眼强白光'}
                 </p>
               </div>
             </div>
@@ -327,10 +350,10 @@ function FlashModalInner({
               </div>
               <div className="min-w-0">
                 <div className="text-xs font-bold text-[var(--text-primary)] truncate">
-                  耍起模式（高频连闪）
+                  {isEn ? 'Chaos Mode (Rapid)' : '耍起模式（高频连闪）'}
                 </div>
                 <p className="text-[10.5px] text-[var(--text-secondary)] leading-tight mt-0.5">
-                  1.3–2.9s 疾速连发 + 偶发反侧双闪
+                  {isEn ? '1.3–2.9s rapid chain + double cross-flashes' : '1.3–2.9s 疾速连发 + 偶发反侧双闪'}
                 </p>
               </div>
             </div>
@@ -358,13 +381,13 @@ function FlashModalInner({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <span className="text-xs font-bold text-[var(--text-primary)]">
-                特工 / 战术闪光类型
+                {isEn ? 'Agent & Tactical Flash Types' : '特工 / 战术闪光类型'}
               </span>
               <span className="px-2 py-0.5 rounded-full text-[10.5px] font-mono-num font-bold bg-[var(--bg-dark)] text-white">
                 {enabledCount} / {AGENT_SPEC_LIST.length}
               </span>
               <span className="hidden sm:inline text-[11px] text-[var(--text-muted)]">
-                至少保留 1 种 · 点击右侧喇叭可单独试听
+                {isEn ? 'Keep at least 1 · click speaker to preview' : '至少保留 1 种 · 点击右侧喇叭可单独试听'}
               </span>
             </div>
             <div className="flex items-center gap-1.5 text-[10.5px]">
@@ -373,14 +396,14 @@ function FlashModalInner({
                 onClick={() => setAgentGroup('original')}
                 className="px-2 py-0.5 rounded-md border border-[var(--border-main)] bg-[var(--bg-panel)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer transition"
               >
-                仅原版 3 种
+                {isEn ? 'Core 3' : '仅原版 3 种'}
               </button>
               <button
                 type="button"
                 onClick={() => setAgentGroup('all')}
                 className="px-2 py-0.5 rounded-md border border-[var(--accent-teal)]/40 bg-[var(--accent-teal-soft)] text-[var(--accent-teal)] font-semibold hover:brightness-95 cursor-pointer transition"
               >
-                全选 6 种
+                {isEn ? 'Select All 6' : '全选 6 种'}
               </button>
             </div>
           </div>
@@ -411,11 +434,11 @@ function FlashModalInner({
                         }}
                       />
                       <span className="text-xs font-bold text-[var(--text-primary)] truncate">
-                        {spec.name}
+                        {isEn ? AGENT_EN[spec.id].name : spec.name}
                       </span>
                       {spec.isOriginalMslab ? (
                         <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-[var(--bg-subtle)] text-[var(--text-muted)] border border-[var(--border-main)] shrink-0">
-                          原版
+                          {isEn ? 'CORE' : '原版'}
                         </span>
                       ) : (
                         <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold tracking-wide bg-[var(--accent-red)] text-white shrink-0">
@@ -436,7 +459,7 @@ function FlashModalInner({
                         className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-semibold border border-[var(--border-main)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:border-[var(--accent-teal)] hover:text-[var(--accent-teal)] cursor-pointer transition"
                       >
                         <Volume2 className="w-3 h-3" />
-                        <span>试听</span>
+                        <span>{isEn ? 'Test' : '试听'}</span>
                       </button>
                       <input
                         type="checkbox"
@@ -451,7 +474,7 @@ function FlashModalInner({
                   </div>
 
                   <p className="text-[10.5px] leading-snug text-[var(--text-secondary)] pl-5">
-                    {spec.subtitle}
+                    {isEn ? AGENT_EN[spec.id].subtitle : spec.subtitle}
                   </p>
                 </div>
               );
@@ -466,7 +489,7 @@ function FlashModalInner({
             <div className="p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)] space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold tracking-wide text-[var(--text-primary)]">
-                  出现频率预设与引信
+                  {isEn ? 'Frequency Presets & Fuse Window' : '出现频率预设与引信'}
                 </span>
                 {flash.chaosMode ? (
                   <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/15 text-amber-500 border border-amber-500/35">
@@ -489,13 +512,15 @@ function FlashModalInner({
                           : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-card)]/70'
                       }`}
                     >
-                      <div className="text-[11px] font-bold leading-tight">{opt.label}</div>
+                      <div className="text-[11px] font-bold leading-tight">
+                        {isEn ? opt.labelEn : opt.label}
+                      </div>
                       <div
                         className={`text-[9.5px] font-mono-num mt-0.5 ${
                           active ? 'text-[#5EEAD4]' : 'text-[var(--text-muted)]'
                         }`}
                       >
-                        {opt.range}
+                        {isEn && opt.rangeEn ? opt.rangeEn : opt.range}
                       </div>
                     </button>
                   );
@@ -567,8 +592,12 @@ function FlashModalInner({
             {/* Flash Sound Pack Selector */}
             <div className="p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)] space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-[var(--text-primary)]">闪光音效包切换</span>
-                <span className="text-[10px] text-[var(--text-muted)]">点击切换并即时试听</span>
+                <span className="text-xs font-bold text-[var(--text-primary)]">
+                  {isEn ? 'Flash Sound Style' : '闪光音效包切换'}
+                </span>
+                <span className="text-[10px] text-[var(--text-muted)]">
+                  {isEn ? 'Click to switch & preview' : '点击切换并即时试听'}
+                </span>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                 {FLASH_SOUND_STYLES.map((st) => {
@@ -588,13 +617,15 @@ function FlashModalInner({
                           : 'bg-[var(--bg-panel)] text-[var(--text-primary)] border-[var(--border-main)] hover:border-[var(--border-strong)]'
                       } ${onChangeFlashSoundStyle ? 'cursor-pointer' : 'opacity-65 cursor-default'}`}
                     >
-                      <div className="text-[11px] font-bold leading-tight">{st.label}</div>
+                      <div className="text-[11px] font-bold leading-tight">
+                        {isEn ? st.labelEn : st.label}
+                      </div>
                       <div
                         className={`text-[9.5px] mt-0.5 ${
                           active ? 'text-white/65' : 'text-[var(--text-muted)]'
                         }`}
                       >
-                        {st.desc}
+                        {isEn ? st.descEn : st.desc}
                       </div>
                     </button>
                   );

@@ -12,14 +12,16 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { formatTag } from '../../core/i18n';
 import { sanitizeSharedScenario } from '../../core/share';
-import type { ScenarioConfig, ScenarioTag, SceneSettings } from '../../core/types';
+import type { AppLanguage, ScenarioConfig, ScenarioTag, SceneSettings } from '../../core/types';
 import { ModalShell } from '../common/ModalShell';
 import { ScenarioIcon } from '../common/ScenarioIcon';
 import { ScenarioPreviewCanvas } from '../common/ScenarioPreviewCanvas';
 
 export interface LibraryModalProps {
   open: boolean;
+  lang?: AppLanguage;
   scenarios: ScenarioConfig[];
   activeScenarioId: string;
   favorites: string[];
@@ -61,6 +63,7 @@ export function LibraryModal(props: LibraryModalProps): React.ReactElement | nul
 
 function LibraryModalInner({
   open,
+  lang,
   scenarios,
   activeScenarioId,
   favorites,
@@ -74,6 +77,7 @@ function LibraryModalInner({
   onDeleteCustom,
   onImportScenarioJson,
 }: LibraryModalProps): React.ReactElement {
+  const isEn = lang === 'en-US';
   const [category, setCategory] = useState<CategoryFilter>('全部');
   const [showStrafe, setShowStrafe] = useState<boolean>(true);
   const [onlyFavorites, setOnlyFavorites] = useState<boolean>(false);
@@ -195,7 +199,7 @@ function LibraryModalInner({
           className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-[var(--bg-dark)] text-white hover:brightness-110 cursor-pointer transition"
         >
           <Plus className="w-3.5 h-3.5 text-[#00B9AA]" />
-          新建自定义项目
+          {isEn ? 'New Custom Drill' : '新建自定义项目'}
         </button>
 
         <button
@@ -204,7 +208,7 @@ function LibraryModalInner({
           className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer transition"
         >
           <Upload className="w-3.5 h-3.5 text-[var(--accent-teal)]" />
-          导入 JSON
+          {isEn ? 'Import JSON' : '导入 JSON'}
         </button>
         <input
           ref={fileInputRef}
@@ -221,7 +225,13 @@ function LibraryModalInner({
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-[var(--border-main)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer transition"
           >
             <CopyPlus className="w-3.5 h-3.5" />
-            {selectedScenario.builtIn ? '编辑/克隆当前项目' : '编辑当前项目'}
+            {selectedScenario.builtIn
+              ? isEn
+                ? 'Edit / Clone Drill'
+                : '编辑/克隆当前项目'
+              : isEn
+                ? 'Edit Drill'
+                : '编辑当前项目'}
           </button>
         ) : null}
 
@@ -236,7 +246,13 @@ function LibraryModalInner({
             }`}
           >
             <Trash2 className="w-3.5 h-3.5" />
-            {confirmDeleteId === selectedScenario.id ? '确认删除？' : '删除'}
+            {confirmDeleteId === selectedScenario.id
+              ? isEn
+                ? 'Confirm Delete?'
+                : '确认删除？'
+              : isEn
+                ? 'Delete'
+                : '删除'}
           </button>
         ) : null}
       </div>
@@ -247,7 +263,7 @@ function LibraryModalInner({
           onClick={onClose}
           className="px-4 py-2 text-xs font-semibold rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer transition"
         >
-          返回
+          {isEn ? 'Back' : '返回'}
         </button>
         <button
           type="button"
@@ -258,7 +274,7 @@ function LibraryModalInner({
           className="ms-btn-primary inline-flex items-center gap-1.5 px-5 py-2 text-xs disabled:opacity-45"
         >
           <Play className="w-3.5 h-3.5 fill-current" />
-          <span>开始游玩</span>
+          <span>{isEn ? 'Play Drill' : '开始游玩'}</span>
         </button>
       </div>
     </div>
@@ -269,21 +285,25 @@ function LibraryModalInner({
       open={open}
       onClose={onClose}
       darkHeader
-      eyebrow={`PROJECT LIBRARY · ${scenarios.length}`}
-      title="训练项目库"
+      eyebrow={`SCENARIO LIBRARY · ${scenarios.length}`}
+      title={isEn ? 'Scenario Library' : '训练项目库'}
       subtitle={
         selectedScenario
-          ? `已选：${selectedScenario.name} — ${selectedScenario.subtitle}`
-          : '浏览全部内置与自定义 3D 瞄准训练项目'
+          ? isEn
+            ? `Selected: ${selectedScenario.name} — ${selectedScenario.subtitle}`
+            : `已选：${selectedScenario.name} — ${selectedScenario.subtitle}`
+          : isEn
+            ? 'Browse all built-in and custom 3D aim training scenarios'
+            : '浏览全部内置与自定义 3D 瞄准训练项目'
       }
       maxWidthClass="max-w-6xl"
       bodyClassName="flex min-h-0 flex-1 flex-col overflow-hidden! p-0"
       footer={footer}
       headerRight={
         <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/10 text-white/85 text-[11px] font-mono-num">
-          <span>筛选 {filtered.length}</span>
+          <span>{isEn ? `${filtered.length} shown` : `筛选 ${filtered.length}`}</span>
           <span className="text-white/35">/</span>
-          <span>共 {scenarios.length} 项</span>
+          <span>{isEn ? `${scenarios.length} total` : `共 ${scenarios.length} 项`}</span>
         </div>
       }
     >
@@ -314,7 +334,7 @@ function LibraryModalInner({
                           : 'bg-[var(--bg-card)] text-[var(--text-secondary)] border-[var(--border-main)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
                     }`}
                   >
-                    {cat}
+                    {cat === '全部' ? (isEn ? 'All' : '全部') : formatTag(lang, cat)}
                   </button>
                 );
               })}
@@ -330,7 +350,7 @@ function LibraryModalInner({
                   setQuery(e.target.value);
                   setPage(1);
                 }}
-                placeholder="搜索项目名称 / 标签..."
+                placeholder={isEn ? 'Search drills or tags...' : '搜索项目名称 / 标签...'}
                 className="w-full pl-8 pr-7 py-1.5 text-xs rounded-lg bg-[var(--bg-card)] border border-[var(--border-strong)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-red)]"
               />
               {query ? (
@@ -361,7 +381,7 @@ function LibraryModalInner({
                   }}
                   className="w-3.5 h-3.5 accent-[var(--accent-red)] cursor-pointer"
                 />
-                <span>显示急停项目</span>
+                <span>{isEn ? 'Show Strafe Drills' : '显示急停项目'}</span>
               </label>
 
               <label className="inline-flex items-center gap-1.5 text-[var(--text-secondary)] cursor-pointer select-none">
@@ -374,7 +394,7 @@ function LibraryModalInner({
                   }}
                   className="w-3.5 h-3.5 accent-[var(--accent-amber)] cursor-pointer"
                 />
-                <span>仅看收藏（{favoriteCount}）</span>
+                <span>{isEn ? `Saved Only (${favoriteCount})` : `仅看收藏（${favoriteCount}）`}</span>
               </label>
             </div>
 
@@ -382,8 +402,9 @@ function LibraryModalInner({
             <div className="flex items-center gap-1.5">
               {filtered.length > 0 ? (
                 <span className="hidden md:inline font-mono-num text-[11px] text-[var(--text-muted)] mr-1">
-                  第 {pageStart + 1}–{Math.min(pageStart + PAGE_SIZE, filtered.length)} /{' '}
-                  {filtered.length} 项
+                  {isEn
+                    ? `${pageStart + 1}–${Math.min(pageStart + PAGE_SIZE, filtered.length)} of ${filtered.length}`
+                    : `第 ${pageStart + 1}–${Math.min(pageStart + PAGE_SIZE, filtered.length)} / ${filtered.length} 项`}
                 </span>
               ) : null}
               <button
@@ -393,7 +414,7 @@ function LibraryModalInner({
                 className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-md text-xs font-medium border border-[var(--border-main)] bg-[var(--bg-card)] text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
-                上一页
+                {isEn ? 'Prev' : '上一页'}
               </button>
               {totalPages > 1 && totalPages <= 8 ? (
                 <div className="hidden sm:flex items-center gap-1">
@@ -422,7 +443,7 @@ function LibraryModalInner({
                 onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                 className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-md text-xs font-medium border border-[var(--border-main)] bg-[var(--bg-card)] text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
               >
-                下一页
+                {isEn ? 'Next' : '下一页'}
                 <ChevronRight className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -519,7 +540,7 @@ function LibraryModalInner({
                           className="inline-block px-1.5 py-0.5 text-[9px] font-extrabold tracking-wider text-white bg-[#00B9AA] border border-white/90 rounded shadow-xs"
                           style={{ transform: 'skewX(-10deg)' }}
                         >
-                          自定义
+                          {isEn ? 'CUSTOM' : '自定义'}
                         </span>
                       ) : s.isNew ? (
                         <span className="ms-new-badge">NEW</span>
@@ -551,7 +572,7 @@ function LibraryModalInner({
                           : 'bg-black/45 text-white/70'
                       }`}
                     >
-                      {isHovered ? '实时预览' : '悬停预览'}
+                      {isHovered ? (isEn ? 'Live Preview' : '实时预览') : isEn ? 'Hover Preview' : '悬停预览'}
                     </span>
                   </div>
 
@@ -590,7 +611,7 @@ function LibraryModalInner({
                                     : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
                           }`}
                         >
-                          {tag}
+                          {formatTag(lang, tag)}
                         </span>
                       ))}
                       <span className="ml-auto text-[10px] font-mono-num text-[var(--text-muted)]">

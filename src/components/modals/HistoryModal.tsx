@@ -16,14 +16,16 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import { localizeScenarioName } from '../../core/catalogI18n';
 import { GAME_PRESETS } from '../../core/defaults';
 import { formatSens } from '../../core/sensitivity';
 import { FULL_TELEMETRY_RUN_LIMIT, MAX_HISTORY_RUNS } from '../../core/storage';
-import type { GameId, RunTelemetry, ScenarioConfig } from '../../core/types';
+import type { AppLanguage, GameId, RunTelemetry, ScenarioConfig } from '../../core/types';
 import { ModalShell } from '../common/ModalShell';
 
 export interface HistoryModalProps {
   open: boolean;
+  lang?: AppLanguage;
   history: RunTelemetry[];
   scenarios: ScenarioConfig[];
   onClose: () => void;
@@ -339,6 +341,7 @@ export function HistoryModal(props: HistoryModalProps): React.ReactElement | nul
 
 function HistoryModalInner({
   open,
+  lang,
   history,
   scenarios,
   onClose,
@@ -349,6 +352,7 @@ function HistoryModalInner({
   onExportJson,
   onImportJson,
 }: HistoryModalProps): React.ReactElement {
+  const isEn = lang === 'en-US';
   const [scenarioFilter, setScenarioFilter] = useState<string>('all');
   const [gameFilter, setGameFilter] = useState<string>('all');
   const [peripheralFilter, setPeripheralFilter] = useState<string>('all');
@@ -472,7 +476,7 @@ function HistoryModalInner({
           className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-subtle)] disabled:cursor-not-allowed disabled:opacity-45"
         >
           <FileSpreadsheet className="h-3.5 w-3.5 text-[var(--accent-teal)]" />
-          导出 CSV
+          {isEn ? 'Export CSV' : '导出 CSV'}
         </button>
         <button
           type="button"
@@ -480,7 +484,7 @@ function HistoryModalInner({
           className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-subtle)]"
         >
           <Download className="h-3.5 w-3.5" />
-          导出完整备份 JSON
+          {isEn ? 'Export Full JSON' : '导出完整备份 JSON'}
         </button>
         <button
           type="button"
@@ -488,7 +492,7 @@ function HistoryModalInner({
           className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-subtle)]"
         >
           <Upload className="h-3.5 w-3.5" />
-          导入备份
+          {isEn ? 'Import Backup' : '导入备份'}
         </button>
       </div>
 
@@ -496,13 +500,15 @@ function HistoryModalInner({
         {history.length > 0 &&
           (confirmClear ? (
             <div className="flex items-center gap-1.5 rounded-lg border border-[var(--accent-red-border)] bg-[var(--accent-red-soft)] px-2.5 py-1 text-xs">
-              <span className="font-semibold text-[var(--accent-red)]">确认清空全部 {history.length} 条记录？</span>
+              <span className="font-semibold text-[var(--accent-red)]">
+                {isEn ? `Clear all ${history.length} runs?` : `确认清空全部 ${history.length} 条记录？`}
+              </span>
               <button
                 type="button"
                 onClick={() => setConfirmClear(false)}
                 className="cursor-pointer rounded bg-[var(--bg-card)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]"
               >
-                取消
+                {isEn ? 'Cancel' : '取消'}
               </button>
               <button
                 type="button"
@@ -512,7 +518,7 @@ function HistoryModalInner({
                 }}
                 className="cursor-pointer rounded bg-[var(--accent-red)] px-2 py-0.5 text-[11px] font-bold text-white"
               >
-                确认清空
+                {isEn ? 'Clear All' : '确认清空'}
               </button>
             </div>
           ) : (
@@ -522,7 +528,7 @@ function HistoryModalInner({
               className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--accent-red-border)] bg-[var(--bg-card)] px-3 py-1.5 text-xs font-medium text-[var(--accent-red)] transition hover:bg-[var(--accent-red-soft)]"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              清空记录
+              {isEn ? 'Clear History' : '清空记录'}
             </button>
           ))}
         <button
@@ -530,7 +536,7 @@ function HistoryModalInner({
           onClick={onClose}
           className="cursor-pointer rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] px-4 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
         >
-          关闭
+          {isEn ? 'Close' : '关闭'}
         </button>
       </div>
     </div>
@@ -540,9 +546,13 @@ function HistoryModalInner({
     <ModalShell
       open={open}
       onClose={onClose}
-      eyebrow="TRAINING HISTORY · 历史档案"
-      title="训练历史记录"
-      subtitle={`本地已保存 ${history.length} 局训练遥测（最多保留 ${MAX_HISTORY_RUNS} 局），支持多维筛选、排序与 CSV / JSON 备份`}
+      eyebrow={isEn ? 'TRAINING HISTORY' : 'TRAINING HISTORY · 历史档案'}
+      title={isEn ? 'Training Run History' : '训练历史记录'}
+      subtitle={
+        isEn
+          ? `${history.length} local runs saved (up to ${MAX_HISTORY_RUNS}) · filter, sort, and export CSV / JSON backups`
+          : `本地已保存 ${history.length} 局训练遥测（最多保留 ${MAX_HISTORY_RUNS} 局），支持多维筛选、排序与 CSV / JSON 备份`
+      }
       maxWidthClass="max-w-6xl"
       headerRight={
         <span className="hidden md:inline-flex items-center rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[10.5px] font-medium text-[var(--text-secondary)]">
@@ -782,10 +792,10 @@ function HistoryModalInner({
                       </td>
                       <td className="px-3 py-2">
                         <div className="max-w-[160px] truncate font-semibold text-[var(--text-primary)]">
-                          {run.scenarioName}
+                          {localizeScenarioName(run.scenarioId, run.scenarioName, lang)}
                         </div>
                         <div className="font-mono-num text-[10px] text-[var(--text-muted)]">
-                          {Math.round(run.durationSec)}s · {run.kills} 击杀
+                          {Math.round(run.durationSec)}s · {run.kills} {isEn ? 'kills' : '击杀'}
                         </div>
                       </td>
                       <td className="font-mono-num whitespace-nowrap px-3 py-2 text-[11px] text-[var(--text-secondary)]">
@@ -830,7 +840,7 @@ function HistoryModalInner({
                             className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[var(--border-main)] bg-[var(--bg-panel)] px-2 py-1 text-[11px] font-medium text-[var(--text-primary)] transition hover:border-[var(--accent-teal)] hover:text-[var(--accent-teal)]"
                           >
                             <Eye className="h-3 w-3" />
-                            查看
+                            {isEn ? 'Inspect' : '查看'}
                           </button>
                           <button
                             type="button"

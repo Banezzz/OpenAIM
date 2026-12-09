@@ -128,24 +128,33 @@ export function ConverterModal({
     onClose();
   };
 
+  const isEn = settings.display.language === 'en-US';
   return (
     <ModalShell
       open={open}
       onClose={onClose}
       darkHeader
       eyebrow="SENSITIVITY CALCULATOR"
-      title="跨游戏灵敏度与 DPI 计算器"
-      subtitle="按物理 360° 移动距离（cm/360°）无损换算各 FPS 游戏灵敏度，支持不同 DPI 迁移"
+      title={isEn ? 'Cross-Game Sensitivity & DPI Converter' : '跨游戏灵敏度与 DPI 计算器'}
+      subtitle={
+        isEn
+          ? 'Lossless FPS sensitivity conversion via physical 360° turn distance (cm/360°), including DPI migration'
+          : '按物理 360° 移动距离（cm/360°）无损换算各 FPS 游戏灵敏度，支持不同 DPI 迁移'
+      }
       maxWidthClass="max-w-3xl"
       footer={
         <div className="flex items-center justify-between w-full text-xs text-[var(--text-muted)]">
-          <span>公式：cm/360° = (360 ÷ (Sens × DPI × YAW)) × 2.54</span>
+          <span>
+            {isEn
+              ? 'Formula: cm/360° = (360 ÷ (Sens × DPI × YAW)) × 2.54'
+              : '公式：cm/360° = (360 ÷ (Sens × DPI × YAW)) × 2.54'}
+          </span>
           <button
             type="button"
             onClick={onClose}
             className="px-4 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] text-[var(--text-primary)] font-semibold hover:bg-[var(--bg-subtle)] cursor-pointer transition"
           >
-            关闭
+            {isEn ? 'Close' : '关闭'}
           </button>
         </div>
       }
@@ -157,16 +166,18 @@ export function ConverterModal({
             <div className="flex items-center justify-between">
               <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--text-primary)]">
                 <ArrowLeftRight className="w-3.5 h-3.5 text-[var(--accent-red)]" />
-                来源参数
+                {isEn ? 'Source Setup' : '来源参数'}
               </span>
               <span className="text-[11px] font-mono-num text-[var(--text-muted)]">
-                来源 eDPI {Math.round(calcEdpi(safeSourceSens, safeSourceDpi))}
+                {isEn ? 'Source eDPI' : '来源 eDPI'} {Math.round(calcEdpi(safeSourceSens, safeSourceDpi))}
               </span>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
-                <label className="text-[11px] font-medium text-[var(--text-secondary)]">来源游戏</label>
+                <label className="text-[11px] font-medium text-[var(--text-secondary)]">
+                  {isEn ? 'Source Game' : '来源游戏'}
+                </label>
                 <select
                   value={fromGame}
                   onChange={(e) => {
@@ -186,7 +197,9 @@ export function ConverterModal({
               </div>
 
               <div className="space-y-1">
-                <label className="text-[11px] font-medium text-[var(--text-secondary)]">来源灵敏度</label>
+                <label className="text-[11px] font-medium text-[var(--text-secondary)]">
+                  {isEn ? 'Source Sensitivity' : '来源灵敏度'}
+                </label>
                 <input
                   type="number"
                   step="0.001"
@@ -204,7 +217,9 @@ export function ConverterModal({
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
-                <label className="text-[11px] font-medium text-[var(--text-secondary)]">来源 DPI</label>
+                <label className="text-[11px] font-medium text-[var(--text-secondary)]">
+                  {isEn ? 'Source DPI' : '来源 DPI'}
+                </label>
                 <input
                   type="number"
                   step="50"
@@ -234,7 +249,9 @@ export function ConverterModal({
 
               <div className="space-y-1">
                 <div className="flex items-center justify-between">
-                  <label className="text-[11px] font-medium text-[var(--text-secondary)]">目标 DPI</label>
+                  <label className="text-[11px] font-medium text-[var(--text-secondary)]">
+                    {isEn ? 'Target DPI' : '目标 DPI'}
+                  </label>
                   <button
                     type="button"
                     onClick={() => {
@@ -247,7 +264,7 @@ export function ConverterModal({
                     }`}
                   >
                     <Link2 className="w-3 h-3" />
-                    {sameDpi ? '已同步' : '独立设置'}
+                    {sameDpi ? (isEn ? 'Synced' : '已同步') : isEn ? 'Separate' : '独立设置'}
                   </button>
                 </div>
                 <input
@@ -288,9 +305,9 @@ export function ConverterModal({
             <div className="flex items-center justify-between">
               <span className="inline-flex items-center gap-1.5 text-[11px] font-bold tracking-wider uppercase text-[#00B9AA]">
                 <Ruler className="w-3.5 h-3.5" />
-                锁定物理距离
+                {isEn ? 'Physical Turn Distance' : '锁定物理距离'}
               </span>
-              <span className="text-[10px] text-white/55">可直接反算</span>
+              <span className="text-[10px] text-white/55">{isEn ? 'Two-way editable' : '可直接反算'}</span>
             </div>
 
             <div className="grid grid-cols-2 gap-2.5">
@@ -332,7 +349,7 @@ export function ConverterModal({
 
             <div className="space-y-1 pt-2 border-t border-white/10">
               <div className="flex items-center justify-between text-[10px] text-white/65">
-                <span>自定义游戏 YAW (°/count)</span>
+                <span>{isEn ? 'Custom Game YAW (°/count)' : '自定义游戏 YAW (°/count)'}</span>
                 <span className="font-mono-num text-[#2DD4BF]">0.0005 – 1.0</span>
               </div>
               <input
@@ -355,7 +372,9 @@ export function ConverterModal({
         <div className="rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] overflow-hidden">
           <div className="flex items-center justify-between px-4 py-2.5 bg-[var(--bg-subtle)] border-b border-[var(--border-main)]">
             <span className="text-xs font-bold text-[var(--text-primary)]">
-              全游戏等价灵敏度矩阵（目标 DPI: <span className="font-mono-num">{Math.round(safeTargetDpi)}</span>）
+              {isEn ? 'Equivalent Sensitivity Matrix (Target DPI: ' : '全游戏等价灵敏度矩阵（目标 DPI: '}
+              <span className="font-mono-num">{Math.round(safeTargetDpi)}</span>
+              {isEn ? ')' : '）'}
             </span>
             <span className="text-[11px] font-mono-num text-[var(--accent-teal)] font-semibold">
               {cm360.toFixed(2)} cm/360°
@@ -366,12 +385,12 @@ export function ConverterModal({
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="text-[11px] text-[var(--text-muted)] border-b border-[var(--border-main)]">
-                  <th className="py-2.5 px-4 font-semibold">游戏</th>
+                  <th className="py-2.5 px-4 font-semibold">{isEn ? 'Game' : '游戏'}</th>
                   <th className="py-2.5 px-3 font-semibold">YAW</th>
-                  <th className="py-2.5 px-3 font-semibold">等价灵敏度</th>
-                  <th className="py-2.5 px-3 font-semibold">目标 eDPI</th>
-                  <th className="py-2.5 px-3 font-semibold hidden sm:table-cell">基准 HFOV</th>
-                  <th className="py-2.5 px-4 font-semibold text-right">操作</th>
+                  <th className="py-2.5 px-3 font-semibold">{isEn ? 'Converted Sens' : '等价灵敏度'}</th>
+                  <th className="py-2.5 px-3 font-semibold">{isEn ? 'Target eDPI' : '目标 eDPI'}</th>
+                  <th className="py-2.5 px-3 font-semibold hidden sm:table-cell">{isEn ? 'Base HFOV' : '基准 HFOV'}</th>
+                  <th className="py-2.5 px-4 font-semibold text-right">{isEn ? 'Actions' : '操作'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-main)] text-xs">
@@ -393,15 +412,17 @@ export function ConverterModal({
                     >
                       <td className="py-2.5 px-4">
                         <div className="flex items-center gap-2">
-                          <span className="font-bold text-[var(--text-primary)]">{preset.name}</span>
+                          <span className="font-bold text-[var(--text-primary)]">
+                            {isEn ? preset.shortName : preset.name}
+                          </span>
                           {isSource && (
                             <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
-                              来源
+                              {isEn ? 'Source' : '来源'}
                             </span>
                           )}
                           {isCurrent && (
                             <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--accent-red)] text-white">
-                              当前
+                              {isEn ? 'Active' : '当前'}
                             </span>
                           )}
                         </div>
@@ -431,12 +452,12 @@ export function ConverterModal({
                             {isCopied ? (
                               <>
                                 <Check className="w-3 h-3 text-[var(--accent-teal)]" />
-                                <span className="text-[var(--accent-teal)]">已复制</span>
+                                <span className="text-[var(--accent-teal)]">{isEn ? 'Copied' : '已复制'}</span>
                               </>
                             ) : (
                               <>
                                 <Copy className="w-3 h-3" />
-                                <span>复制</span>
+                                <span>{isEn ? 'Copy' : '复制'}</span>
                               </>
                             )}
                           </button>
@@ -445,7 +466,7 @@ export function ConverterModal({
                             onClick={() => handleApplyRow(id, converted)}
                             className="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-[var(--bg-dark)] text-white hover:bg-[var(--accent-red)] cursor-pointer transition"
                           >
-                            应用到当前设置
+                            {isEn ? 'Apply' : '应用到当前设置'}
                           </button>
                         </div>
                       </td>
