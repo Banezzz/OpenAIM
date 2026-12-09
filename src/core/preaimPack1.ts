@@ -4,7 +4,6 @@ import type {
   PreaimStance,
   Vec3Like,
   AabbLike,
-  AabbBox,
   PreaimBoxSpec,
   PreaimDefenderAngle,
   PreaimArenaBounds,
@@ -148,28 +147,7 @@ export function getPlayerEyeAt(
   };
 }
 
-export function isSolidCoverBox(spec: PreaimBoxSpec): boolean {
-  if (typeof spec.solidCover === 'boolean') {
-    return spec.solidCover;
-  }
-  return spec.kind !== 'trim' && spec.kind !== 'railing';
-}
-
-export function computeRouteCoverBoxes(route: PreaimShardRoute): AabbBox[] {
-  const out: AabbBox[] = [];
-  for (let i = 0; i < route.boxes.length; i++) {
-    const b = route.boxes[i];
-    if (!isSolidCoverBox(b)) continue;
-    const hx = b.size[0] * 0.5;
-    const hy = b.size[1] * 0.5;
-    const hz = b.size[2] * 0.5;
-    out.push({
-      min: { x: b.center[0] - hx, y: b.center[1] - hy, z: b.center[2] - hz },
-      max: { x: b.center[0] + hx, y: b.center[1] + hy, z: b.center[2] + hz },
-    });
-  }
-  return out;
-}
+export { isSolidCoverBox, computeRouteCoverBoxes } from './preaimTypes';
 
 export function pointInsideAabb(point: Vec3Like, box: AabbLike, margin = 0): boolean {
   const p = toVec3Obj(point);
@@ -615,11 +593,11 @@ export const ASCENT_A_RETAKE_ROUTE = makeClassicRoute(
   ['从花园拱门查看左侧二楼与桥下，穿过骰子与发电机之间的空地反清 A 大。',
     'Retake from Garden past Hell and Rafters on the left, then cross between Dice and Generator toward A Main.'],
   [4.2, 0, 3.8], ascentARetake(), [
-    [['桥下', 'Hell'], 'head_glitch', [-4.55, 0, -14.25], [7, -8.5], [6, -8.5]],
+    [['桥下', 'Hell'], 'head_glitch', [-4.55, 0, -14.25], [7, -8.5], [6, -8.6]],
     [['二楼栈桥', 'Rafters'], 'standing', [-3.55, 2.55, -14.8], [6.25, -8.75], [5.25, -8.75]],
     [['骰子箱', 'Dice'], 'crouch', [-2.35, 0, -18.85], [6, -8.75], [5, -8.75]],
-    [['发电机', 'Generator'], 'standing', [1.95, 0, -18.55], [0.75, -13.75], [1.75, -13.75]],
-    [['A 大入口', 'A-Main Choke'], 'standing', [-3, 0, -24.2], [-2, -18], [-1, -18]],
+    [['发电机', 'Generator'], 'standing', [1.95, 0, -18.55], [0.95, -15.25], [1.75, -14.65]],
+    [['A 大入口', 'A-Main Choke'], 'standing', [-3, 0, -24.2], [-2.1, -18], [-1.1, -18]],
     [['红酒', 'Wine'], 'standing', [-5.05, 0, -25.65], [-2, -21.75], [-2, -22.75]],
   ], [[[4.75, -8.75], 1], [[1.25, -13.75], 3]],
 );
@@ -653,12 +631,12 @@ export const ASCENT_B_RETAKE_ROUTE = makeClassicRoute(
   ['清过市场里的开关，穿门查看左侧木堆、下沉包点与对面外道。',
     'Clear the switch inside Market. Slice the doorway toward Logs, the sunken canal and the opposite Lane.'],
   [3.6, 0, 3.4], ascentBRetake(), [
-    [['市场开关', 'Switch'], 'crouch', [-1.55, 0, -5.25], [1.75, -2.75], [1.75, -3.75]],
-    [['木堆', 'Logs'], 'head_glitch', [-4.75, 0, -13.95], [1.75, -3.75], [1.75, -5]],
-    [['船屋', 'Boat House'], 'standing', [3.9, -1.05, -20.75], [-0.75, -7.75], [-1.75, -7.75]],
+    [['市场开关', 'Switch'], 'crouch', [-1.55, 0, -5.25], [-0.25, -3.35], [1.75, -3.65]],
+    [['木堆', 'Logs'], 'head_glitch', [-4.75, 0, -13.95], [1.75, -3.65], [1.75, -4.9]],
+    [['船屋', 'Boat House'], 'standing', [3.9, -1.05, -20.75], [-1.85, -7.95], [-1.75, -7.65]],
     [['外道', 'Lane'], 'standing', [1.25, 0, -25.3], [-1.75, -7.75], [-0.75, -7.75]],
-    [['警家台阶', 'Stairs'], 'standing', [6.05, 0, -14.4], [1.75, -12.75], [0.5, -12.75]],
-    [['B 大拱门', 'B-Main Arch'], 'standing', [-8.4, 0, -17.2], [0.25, -13], [-1, -13]],
+    [['警家台阶', 'Stairs'], 'standing', [6.05, 0, -14.4], [2.05, -12.65], [0.8, -12.85]],
+    [['B 大拱门', 'B-Main Arch'], 'standing', [-8.4, 0, -17.2], [0.25, -13.1], [-1, -13]],
   ], [[[1.75, -5.5], 1], [[-0.75, -8.25], 3]],
 );
 
@@ -691,10 +669,10 @@ export const BIND_A_DEFENSE_ROUTE = makeClassicRoute(
     'Check Bath from the tower, descend the right CT ramp and work around Triple and Truck toward Short.'],
   [-1.5, 2.65, 3.4], bindADefense(), [
     [['浴室凹位', 'Showers Cubby'], 'standing', [-6.65, 0, -12], [2, 1.75], [1, 1.75]],
-    [['长凳', 'Bench'], 'crouch', [-3.8, 0, -12.65], [5, -6.5], [4, -6.5]],
-    [['三箱', 'Triple'], 'standing', [-4.15, 0, -14.55], [-2.75, -11.5], [-3.5, -11.5]],
-    [['卡车平板', 'Truck Head-Glitch'], 'head_glitch', [0.68, 0, -18.1], [6.25, -14.5], [7.25, -14.5]],
-    [['短道拐角', 'Short Corner'], 'standing', [2.9, 0, -24.45], [2.75, -14], [3.75, -14]],
+    [['长凳', 'Bench'], 'crouch', [-3.8, 0, -12.65], [4, -7.2], [4, -6.5]],
+    [['三箱', 'Triple'], 'standing', [-4.15, 0, -14.55], [-3.05, -11.8], [-3.8, -11.8]],
+    [['卡车平板', 'Truck Head-Glitch'], 'head_glitch', [0.68, 0, -18.1], [8.05, -13.1], [7.65, -14]],
+    [['短道拐角', 'Short Corner'], 'standing', [2.9, 0, -24.45], [2.95, -14], [4.25, -14]],
     [['油灯房出口', 'Lamps Exit'], 'standing', [5.9, 0, -21.55], [4.75, -15.75], [3.75, -15.75]],
   ], [[[4.5, -6.25], 1], [[6.75, -14.5], 3]],
 );
@@ -728,11 +706,11 @@ export const BIND_B_DEFENSE_ROUTE = makeClassicRoute(
   ['从警家转入后厅，从双拱之间观察后点柱，再绕橙色通道查看花园、手肘与窗口。',
     'Turn from CT into Hall and clear the pillars through the twin arches, then work around Tube toward Garden and Hookah.'],
   [5.2, 0.35, 3.8], bindBDefense(), [
-    [['后厅凹角', 'Cubby'], 'crouch', [5.55, 0.35, -7.4], [-0.5, -4.75], [-0.5, -5.75]],
-    [['后点柱', 'Back Site'], 'standing', [6.9, 0, -11.9], [-0.5, -5.75], [-1.75, -5.75]],
-    [['手肘', 'Elbow'], 'standing', [5.65, 0, -19.55], [-0.5, -7.5], [0.5, -7.5]],
-    [['花园拱门', 'Garden Arch'], 'standing', [3.15, 0, -24.65], [0.5, -7.5], [1.5, -7.5]],
-    [['柱侧', 'Pillar'], 'standing', [5.02, 0, -13.2], [-1.25, -8], [-1.25, -9]],
+    [['后厅凹角', 'Cubby'], 'crouch', [5.55, 0.35, -7.4], [-1.5, -3.25], [-1.8, -7.05]],
+    [['后点柱', 'Back Site'], 'standing', [6.9, 0, -11.9], [-1.8, -7.05], [-1.75, -5.75]],
+    [['手肘', 'Elbow'], 'standing', [5.65, 0, -19.55], [-0.4, -7.9], [-1.5, -7.9]],
+    [['花园拱门', 'Garden Arch'], 'standing', [3.15, 0, -24.65], [0.3, -7.9], [1.3, -7.6]],
+    [['柱侧', 'Pillar'], 'standing', [5.02, 0, -13.2], [-1.65, -7.8], [-1.65, -8.8]],
     [['钩子房窗口', 'Window/Hookah Drop'], 'head_glitch', [-5.85, 1.45, -18.75], [1.25, -8], [1.75, -8]],
   ], [[[-1.75, -5.25], 1], [[2, -7.5], 3]],
 );
@@ -764,11 +742,11 @@ export const HAVEN_A_DEFENSE_ROUTE = makeClassicRoute(
   ['从警家连廊贴近桥下，绕过佛塔查看短道下水道，再从坡顶向下清长道沙袋。',
     'Enter from A Link, clear Hell and work past the shrine to Sewer before looking down Long toward Sandbags.'],
   [2.9, 0, 3.6], havenADefense(), [
-    [['默认佛塔', 'Default Shrine'], 'standing', [-1.9, 0, -16.95], [-4.75, -6], [-3.75, -6]],
-    [['桥下', 'Hell'], 'crouch', [-6.2, 0, -11.6], [-4.25, -6.75], [-3.25, -6.75]],
-    [['短道下水道', 'Short Sewer Exit'], 'standing', [7.15, -0.65, -13.65], [-3.25, -6.75], [-3.25, -7.75]],
+    [['默认佛塔', 'Default Shrine'], 'standing', [-1.9, 0, -16.95], [-4.75, -6], [-3.95, -6.2]],
+    [['桥下', 'Hell'], 'crouch', [-6.2, 0, -11.6], [-4.55, -6.15], [-3.75, -6.65]],
+    [['短道下水道', 'Short Sewer Exit'], 'standing', [7.15, -0.65, -13.65], [-3.75, -6.65], [-3.75, -7.65]],
     [['长道坡顶', 'Ramp Top'], 'standing', [2.9, 0, -19.45], [-3.25, -8], [-2.25, -8]],
-    [['长道低位', 'Long Cubby'], 'standing', [3.95, -0.75, -24.4], [2, -17.75], [2, -16.75]],
+    [['长道低位', 'Long Cubby'], 'standing', [3.95, -0.75, -24.4], [1.9, -17.65], [1.9, -16.65]],
     [['沙袋', 'Sandbags'], 'head_glitch', [4.5, -0.75, -27.85], [2.25, -18.5], [3.25, -18.5]],
   ], [[[-3.25, -7.25], 1], [[0.25, -10.5], 3]],
 );
@@ -799,11 +777,11 @@ export const HAVEN_C_DEFENSE_ROUTE = makeClassicRoute(
   ['从连廊逐步查看左侧车库窗口和木堆，绕过默认箱反清长道及凹室。',
     'Slice from C Link to the left Garage window and Logs, then clear Long and its recessed Cubby beyond Default.'],
   [3.65, 0, 3.6], havenCDefense(), [
-    [['车库窗口', 'Garage Window'], 'head_glitch', [-6.1, 0.55, -12.65], [1.25, -5.5], [1.25, -6.5]],
-    [['后高台', 'Back Plat'], 'standing', [5.65, 0.65, -15.8], [2, -7.25], [1, -7.25]],
-    [['木堆', 'Logs'], 'crouch', [-3.3, 0, -17.55], [0.5, -8.75], [1.5, -8.75]],
-    [['默认箱', 'Center Plat'], 'standing', [1.35, 0, -18.8], [2.5, -14.25], [3.75, -14.25]],
-    [['长道出口', 'C-Long Choke'], 'standing', [-3.8, 0, -22.6], [0, -13.25], [-1, -13.25]],
+    [['车库窗口', 'Garage Window'], 'head_glitch', [-6.1, 0.55, -12.65], [1.65, -5], [1.65, -6]],
+    [['后高台', 'Back Plat'], 'standing', [5.65, 0.65, -15.8], [1.4, -6.55], [0.9, -7.35]],
+    [['木堆', 'Logs'], 'crouch', [-3.55, 0, -17.85], [0.5, -8.65], [1.5, -8.75]],
+    [['默认箱', 'Center Plat'], 'standing', [1.15, 0, -19.05], [2.4, -14.25], [3.65, -14.25]],
+    [['长道出口', 'C-Long Choke'], 'standing', [-3.6, 0, -22.6], [0, -13.25], [-1, -13.25]],
     [['长道凹室', 'Cubby'], 'standing', [-1.8, 0, -24.6], [-2.5, -19.5], [-3.5, -19.5]],
   ], [[[0.5, -7.25], 1], [[-4.5, -14.25], 3]],
 );

@@ -259,8 +259,8 @@ describe('decomposePreaimError & getFloorElevationAt Math', () => {
         ? [[offset, 2.5, -6], [offset, 2.5, 6]] as const : [[-6, 2.5, offset], [6, 2.5, offset]] as const;
       for (const build of [createArchwayPortalBoxes, createHollowTubeContainerBoxes]) {
         const parts = build(opts);
-        const boxes = computeRouteCoverBoxes({ ...PREAIM_ROUTES[0], boxes: parts });
-        expect(boxes).toHaveLength(2);
+        const boxes = computeRouteCoverBoxes({ ...PREAIM_ROUTES[0], floorZones: [], boxes: parts });
+        expect(boxes).toHaveLength(3);
         expect(hasLineOfSight(...through(0), boxes)).toBe(true);
         expect(hasLineOfSight(...through(1.28), boxes)).toBe(false);
         expect(parts[2].center[1] - parts[2].size[1] / 2).toBeGreaterThanOrEqual(3.25);
@@ -279,7 +279,7 @@ describe('decomposePreaimError & getFloorElevationAt Math', () => {
     }
     const opts = { id: 'landmark', origin };
     const cover = (boxes: ReturnType<typeof createVehicleTruckBoxes>) =>
-      computeRouteCoverBoxes({ ...PREAIM_ROUTES[0], boxes });
+      computeRouteCoverBoxes({ ...PREAIM_ROUTES[0], floorZones: [], boxes });
     const pyramid = cover(createSteppedPyramidBoxes(opts));
     expect(pyramid).toHaveLength(3);
     expect(hasLineOfSight([1.3, 1.5, -5], [1.3, 1.5, 5], pyramid)).toBe(false);
@@ -474,8 +474,9 @@ describe('decomposePreaimError & getFloorElevationAt Math', () => {
     expect(enHtml).toContain(bind.nameEn);
     expect(enHtml).toContain('Teaching');
     expect(enHtml).toContain('Exam');
-    expect(enHtml).toContain('3 / ' + bind.angles.length);
-    expect(enHtml).toContain(bind.angles[2].calloutEn);
+    expect(enHtml).toContain('2 / ' + bind.angles.length);
+    expect(enHtml).toContain('Exam Blind · Clear Remaining Angles');
+    expect(enHtml).not.toContain(bind.angles[2].calloutEn);
     expect(enHtml).toContain('H: -2.1°');
     expect(enHtml).toContain('V: +1.3°');
     expect(enHtml).toContain('OVER-PEEK (3 ANGLES)');
@@ -507,7 +508,7 @@ describe('Classic site topology', () => {
     const route = getPreaimRouteById(id);
     const roof = route.boxes.find(b => b.id.endsWith('tube-lintel'))!;
     const [x, y, z] = roof.center;
-    expect(roof.solidCover).toBe(false);
+    expect(roof.solidCover).toBe(true);
     expect(roof.minimapRole).toBe('roof');
     expect(getFloorElevationAt(route, x, z)).toBe(0.25);
     expect(y - roof.size[1] / 2).toBeGreaterThanOrEqual(2.5);
@@ -534,7 +535,7 @@ describe('Classic site topology', () => {
     const [x, y, z] = lintel.center;
     const floor = getFloorElevationAt(route, x, z);
     expect(y - lintel.size[1] / 2 - floor).toBeGreaterThanOrEqual(2.25);
-    expect(lintel.solidCover).toBe(false);
+    expect(lintel.solidCover).toBe(true);
     const boxes = computeRouteCoverBoxes(route);
     for (const offset of [-0.9, 0, 0.9]) {
       expect(hasLineOfSight([x + offset, floor + 1, z + 0.4], [x + offset, floor + 1, z - 0.4], boxes)).toBe(true);

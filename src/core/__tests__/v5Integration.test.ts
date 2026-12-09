@@ -23,6 +23,10 @@ import {
   getActiveSens,
   getDefenderHeadPosition,
   getPreaimMapById,
+  PREAIM_PLAYER_EYE_HEIGHT,
+  PREAIM_PLAYER_RADIUS,
+  type PreaimRouteId,
+  type Vec3Tuple,
   getPreaimRouteById,
   getPreaimRoutesForMap,
   getScenarioGameplaySyncKey,
@@ -245,6 +249,205 @@ function withHeadlessBrowserDom<T>(run: (harness: HeadlessDomHarness) => T): T {
     }
   }
 }
+
+function withRunningRoute(id: PreaimRouteId, run: (dom: HeadlessDomHarness, engine: AimEngine) => void) {
+  withHeadlessBrowserDom(dom => {
+    const settings = structuredClone(DEFAULT_SETTINGS);
+    Object.assign(settings.training, { preaimRouteId: id, countdownSec: 0, clickToStart: false });
+    const scenario = BUILTIN_SCENARIOS.find(s => s.id === 'preaim-peek')!;
+    const engine = new AimEngine(dom.container, settings, scenario,
+      { sizeMultiplier: 1, speedMultiplier: 1, durationSec: 60 },
+      { onHudUpdate: () => {}, onRunComplete: () => {} });
+    try {
+      engine.start();
+      run(dom, engine);
+    } finally {
+      engine.dispose();
+    }
+  });
+}
+
+describe('Pre-Aim route movement, shooting and visible geometry', () => {
+  it.each([
+    ['abyss-a-attack', 5.7, -17.8, 6.6],
+    ['abyss-b-defense', 4.45, -18, 5.2],
+  ] as const)('%s slides along the rim during a jump', (id, x, z, edge) => {
+    withRunningRoute(id, (dom, engine) => {
+      const state = engine as unknown as { playerPos: THREE.Vector3; yawRad: number };
+      state.playerPos.set(x, 0, z);
+      state.yawRad = 0;
+      for (const code of ['KeyD', 'KeyW', 'Space']) dom.dispatchWindow('keydown', { code });
+      let apex = 0;
+      for (let frame = 0; frame < 38; frame++) {
+        dom.tickFrames(1);
+        apex = Math.max(apex, state.playerPos.y);
+        expect(state.playerPos.y).toBeGreaterThanOrEqual(-0.05);
+        expect(state.playerPos.x).toBeLessThanOrEqual(edge - PREAIM_PLAYER_RADIUS + 1e-6);
+      }
+      expect(apex).toBeGreaterThan(0.75);
+      expect(state.playerPos.z).toBeLessThan(z - 0.8);
+      expect(state.playerPos.x).toBeCloseTo(edge - PREAIM_PLAYER_RADIUS, 4);
+      for (const code of ['KeyD', 'KeyW', 'Space']) dom.dispatchWindow('keyup', { code });
+      dom.tickFrames(15);
+      expect(state.playerPos.y).toBeCloseTo(0);
+      state.playerPos.y = -6.5;
+      dom.tickFrames(1);
+      expect(state.playerPos.toArray()).toEqual([...getPreaimRouteById(id).waypoints[0].position]);
+    });
+  });
+
+  it('blocks a jump into the Bind Tower wall and permits movement on its deck', () => {
+    withRunningRoute('bind-a-short', (dom, engine) => {
+      const state = engine as unknown as { playerPos: THREE.Vector3; yawRad: number };
+      state.playerPos.set(-2.1, 0, -22.3);
+      state.yawRad = 0;
+      dom.dispatchWindow('keydown', { code: 'Space' });
+      dom.dispatchWindow('keydown', { code: 'KeyW' });
+      let apex = 0;
+      for (let frame = 0; frame < 60; frame++) {
+        dom.tickFrames(1);
+        apex = Math.max(apex, state.playerPos.y);
+        expect(state.playerPos.z).toBeGreaterThanOrEqual(-23.2 + PREAIM_PLAYER_RADIUS - 1e-6);
+      }
+      expect(apex).toBeGreaterThan(0.75);
+      expect(apex).toBeLessThan(1);
+      expect(state.playerPos.y).toBeCloseTo(0);
+    });
+    withRunningRoute('bind-a-defense', (dom, engine) => {
+      const state = engine as unknown as { playerPos: THREE.Vector3; yawRad: number };
+      const start = state.playerPos.clone();
+      state.yawRad = 0;
+      dom.dispatchWindow('keydown', { code: 'KeyA' });
+      dom.tickFrames(12);
+      expect(state.playerPos.x).toBeLessThan(start.x - 0.4);
+      expect(state.playerPos.y).toBeCloseTo(2.65);
+    });
+  });
+
+  it.each([false, true])('uses current foot height at the B Elbow lintel (jump=%s)', jump => {
+    withRunningRoute('breeze-b-defense', (dom, engine) => {
+      const state = engine as unknown as { playerPos: THREE.Vector3; yawRad: number };
+      state.playerPos.set(-6.6, 0, -18.1);
+      state.yawRad = 0;
+      dom.dispatchWindow('keydown', { code: 'KeyW' });
+      if (jump) dom.dispatchWindow('keydown', { code: 'Space' });
+      dom.tickFrames(22);
+      if (jump) {
+        expect(state.playerPos.y).toBeGreaterThan(2.35 - 1.72);
+        expect(state.playerPos.z).toBeCloseTo(-19.4 + 0.325 + PREAIM_PLAYER_RADIUS, 4);
+      } else {
+        expect(state.playerPos.z).toBeLessThan(-19.4);
+      }
+    });
+  });
+
+  interface ShotProbe {
+    routeId: PreaimRouteId;
+    from: Vec3Tuple;
+    index: number;
+    offset: number;
+    hit: boolean;
+    obstruction?: string;
+  }
+  const shots: ShotProbe[] = [];
+  for (const offset of [-0.12, 0.12]) {
+    shots.push(
+      { routeId: 'ascent-b-main', from: getPreaimRouteById('ascent-b-main').angles[0].safePos, index: 0, offset, hit: false },
+      { routeId: 'bind-b-long', from: getPreaimRouteById('bind-b-long').angles[0].peekPos, index: 5, offset, hit: false },
+    );
+  }
+  shots.push(
+    { routeId: 'bind-a-short', from: [-7, 0, -25], index: 3, offset: 0, hit: false, obstruction: 'bind-a-short-tower-floor' },
+    { routeId: 'breeze-b-defense', from: [-6, 0, -2], index: 2, offset: 0, hit: false, obstruction: 'b-elbow-lintel' },
+    { routeId: 'ascent-b-main', from: getPreaimRouteById('ascent-b-main').angles[0].peekPos, index: 0, offset: 0, hit: true },
+    { routeId: 'ascent-b-main', from: getPreaimRouteById('ascent-b-main').angles[0].peekPos,
+      index: 0, offset: 0, hit: false, obstruction: 'test-canopy' },
+  );
+  it.each(shots)('$routeId resolves angle $index at lateral offset $offset from $from', probe => {
+    withRunningRoute(probe.routeId, (_, engine) => {
+      const state = engine as unknown as {
+        playerPos: THREE.Vector3; yawRad: number; pitchRad: number; targets: { handle: ReturnType<typeof createTarget> }[];
+        sceneBuilder: SceneBuilder; tryFire: (initial: boolean) => void; shots: number; hits: number; headshots: number;
+      };
+      const route = getPreaimRouteById(probe.routeId);
+      const angle = route.angles[probe.index];
+      state.playerPos.set(...probe.from);
+      const eye = state.playerPos.clone();
+      eye.y += PREAIM_PLAYER_EYE_HEIGHT;
+      const direction = new THREE.Vector3().copy(getDefenderHeadPosition(angle)).sub(eye);
+      const horizontal = Math.hypot(direction.x, direction.z);
+      direction.add(new THREE.Vector3(direction.z, 0, -direction.x).multiplyScalar(probe.offset / horizontal));
+      const distance = direction.length();
+      direction.normalize();
+      if (probe.obstruction === 'test-canopy') {
+        const center = eye.clone().addScaledVector(direction, distance / 2);
+        state.sceneBuilder.setPreaimRoute({ ...route, roofRects: [{
+          id: probe.obstruction, xRange: [center.x - 0.25, center.x + 0.25],
+          zRange: [center.z - 0.25, center.z + 0.25], bottomY: center.y - 0.1, thickness: 0.2,
+        }] }, DEFAULT_SETTINGS.scene);
+      }
+      if (probe.obstruction) {
+        const ray = new THREE.Raycaster(eye, direction, 0, distance);
+        expect(ray.intersectObjects(state.sceneBuilder.getEnvironmentMeshes())[0]?.object.name).toBe(probe.obstruction);
+      }
+      state.yawRad = Math.atan2(-direction.x, -direction.z);
+      state.pitchRad = Math.asin(direction.y);
+      const target = state.targets[probe.index].handle;
+      target.group.updateMatrixWorld(true);
+      const raw = new THREE.Raycaster(eye, direction).intersectObjects(target.hitMeshes, false);
+      expect(raw[0]?.object.userData.zone).toBe('head');
+      state.tryFire(true);
+      expect(state.shots).toBe(1);
+      expect(state.hits).toBe(Number(probe.hit));
+      expect(state.headshots).toBe(Number(probe.hit));
+    });
+  });
+
+  it.each(PREAIM_ROUTES)('$id keeps the aiming band clear of placards and the head center clear of masonry', route => {
+    withHeadlessBrowserDom(() => {
+      const scene = buildPreaimMapScene(route, DEFAULT_SETTINGS.scene);
+      try {
+        scene.group.updateMatrixWorld(true);
+        const signs = scene.group.getObjectByName('preaim-placards')!.children;
+        expect(signs.length).toBeGreaterThan(0);
+        const architecture = scene.group.getObjectByName('preaim-architecture')!;
+        architecture.traverseVisible(object => {
+          if (object instanceof THREE.Mesh && !object.material.transparent) {
+            expect(scene.envMeshes.includes(object)).toBe(true);
+          }
+        });
+        for (const angle of route.angles) {
+          const eye = new THREE.Vector3(...angle.peekPos);
+          eye.y += PREAIM_PLAYER_EYE_HEIGHT;
+          const center = new THREE.Vector3().copy(getDefenderHeadPosition(angle)).sub(eye);
+          const lateral = new THREE.Vector3(center.z, 0, -center.x).normalize();
+          for (const x of [-0.16, 0, 0.16]) {
+            for (const y of [-0.16, 0, 0.16]) {
+              const dir = center.clone().addScaledVector(lateral, x);
+              dir.y += y;
+              const ray = new THREE.Raycaster(eye, dir.clone().normalize(), 0, dir.length());
+              expect(ray.intersectObjects(signs).map(hit => hit.object.userData.placardText), angle.id).toEqual([]);
+              if (x === 0 && y === 0) expect(ray.intersectObjects(scene.envMeshes), angle.id).toHaveLength(0);
+            }
+          }
+        }
+        for (const spec of route.boxes.filter(b => b.visualArchetype === 'octagonal_column')) {
+          const body = scene.group.getObjectByName(spec.id) as THREE.Mesh;
+          const p = body.geometry.getAttribute('position');
+          const n = body.geometry.getAttribute('normal');
+          const sides = new Set<string>();
+          for (let i = 0; i < n.count; i++) {
+            if (Math.abs(n.getY(i)) > 0.01) continue;
+            sides.add([Math.round(n.getX(i) * 100), Math.round(n.getZ(i) * 100)].join(','));
+            expect(Math.abs(p.getX(i))).toBeLessThanOrEqual(spec.size[0] / 2 + 1e-5);
+            expect(Math.abs(p.getZ(i))).toBeLessThanOrEqual(spec.size[2] / 2 + 1e-5);
+          }
+          expect(sides).toEqual(new Set(['100,0', '-100,0', '0,100', '0,-100', '71,71', '71,-71', '-71,71', '-71,-71']));
+        }
+      } finally { scene.dispose(); }
+    });
+  });
+});
 
 describe('OpenAim v5.0 Cross-Module Integration Suite', () => {
   it('unifies all 12 official Valorant maps & 30 Attack/Defense routes with headless 3D greybox scenes and zero-CJK en-US PreaimRouteBar', () => {
@@ -946,12 +1149,12 @@ describe('OpenAim v5.0 Cross-Module Integration Suite', () => {
     );
     const hudStore = createHudStore(60);
 
-    // Idle preaim-peek HUD: verify top hero clearance (`pt-20`) & zero CJK
-    const idlePreaimHtml = renderToStaticMarkup(
+    // Idle preaim-peek HUD: verify top hero clearance (`pt-24`) & zero CJK
+    const renderPreaimHud = (settings = enSettings) => renderToStaticMarkup(
       React.createElement(ViewportHud, {
         hudStore,
         scenario: preaimScenario,
-        settings: enSettings,
+        settings,
         quickTweak: { sizeMultiplier: 1, speedMultiplier: 1, durationSec: 60 },
         isFullscreen: false,
         comprehensive: IDLE_COMPREHENSIVE_STATE,
@@ -968,9 +1171,32 @@ describe('OpenAim v5.0 Cross-Module Integration Suite', () => {
         onCancelSession: () => {},
       }),
     );
-    expect(idlePreaimHtml).toContain('pt-20');
+    const idlePreaimHtml = renderPreaimHud();
+    expect(idlePreaimHtml).toContain('pt-24');
     expect(idlePreaimHtml).toContain('Tactical minimap');
     expect(CJK_REGEX.test(idlePreaimHtml)).toBe(false);
+
+    const examSettings = { ...enSettings, training: { ...enSettings.training, preaimTeachingMode: false } };
+    const firstAngle = getPreaimRouteById('ascent-a-main').angles[0];
+    for (const phase of ['running', 'paused'] as const) {
+      hudStore.setSnapshot({
+        ...hudStore.getSnapshot(), phase,
+        preaimState: {
+          routeId: 'ascent-a-main', teachingMode: false, currentAngleIndex: 0,
+          totalAngles: 7, clearedCount: 0, repsCompleted: 0, activeWaypointIndex: 0,
+          isOverPeek: true, overPeekCount: 2, lastError: { totalDeg: 1, horizDeg: 1, vertDeg: 0 },
+        },
+      });
+      const exam = renderPreaimHud(examSettings);
+      expect(exam).toContain('Exam Blind · Clear Remaining Angles');
+      expect(exam).toContain('0 / 7');
+      expect(exam).toContain('OVER-PEEK');
+      expect(exam).toContain('H: +1.0°');
+      expect(exam).toContain('V: +0.0°');
+      expect(exam).not.toContain(firstAngle.calloutEn);
+      expect(exam).not.toContain('Standing');
+      expect(exam).not.toContain(firstAngle.tipEn);
+    }
 
     for (const cleanStrafe of [true, false]) {
       hudStore.setSnapshot({

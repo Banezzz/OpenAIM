@@ -6,7 +6,6 @@ import type {
   PreaimStance,
   Vec3Like,
   AabbLike,
-  AabbBox,
   PreaimBoxSpec,
   PreaimDefenderAngle,
   PreaimArenaBounds,
@@ -151,28 +150,7 @@ export function getPlayerEyeAt(
   };
 }
 
-export function isSolidCoverBox(spec: PreaimBoxSpec): boolean {
-  if (typeof spec.solidCover === 'boolean') {
-    return spec.solidCover;
-  }
-  return spec.kind !== 'trim' && spec.kind !== 'railing';
-}
-
-export function computeRouteCoverBoxes(route: PreaimShardRoute): AabbBox[] {
-  const out: AabbBox[] = [];
-  for (let i = 0; i < route.boxes.length; i++) {
-    const b = route.boxes[i];
-    if (!isSolidCoverBox(b)) continue;
-    const hx = b.size[0] * 0.5;
-    const hy = b.size[1] * 0.5;
-    const hz = b.size[2] * 0.5;
-    out.push({
-      min: { x: b.center[0] - hx, y: b.center[1] - hy, z: b.center[2] - hz },
-      max: { x: b.center[0] + hx, y: b.center[1] + hy, z: b.center[2] + hz },
-    });
-  }
-  return out;
-}
+export { isSolidCoverBox, computeRouteCoverBoxes } from './preaimTypes';
 
 /**
  * Exact 3D Kay-Kajiya slab-method line segment `[p0, p1]` vs AABB intersection check.
@@ -518,13 +496,13 @@ const fractureA = buildRoute({
     {
       id: 'fracture-a-2-door',
       target: ['Hydraulic door', '液压门外侧', 'crouch', [6.5, 0, -8.6]],
-      approach: ['Door approach', '液压门内侧', [3.5, -3.5], [3, -4]],
+      approach: ['Door approach', '液压门内侧', [3.6, -3.4], [3.1, -3.9]],
       tip: ['Lower the crosshair as the orange jamb clears.', '越过橙色门柱时压低准星。'],
     },
     {
       id: 'fracture-a-under',
       target: ['Under site', '反应堆下层', 'crouch', [-1.65, 0, -18.6]],
-      approach: ['Main ramp foot', 'A 大坡脚', [5, -11], [4.5, -10.5]],
+      approach: ['Main ramp foot', 'A 大坡脚', [5.1, -11.1], [4.5, -10.5]],
       tip: ['Look beneath the mezzanine beside its front pier.', '从前柱旁看向夹层下方。'],
     },
     {
@@ -601,13 +579,13 @@ const fractureB = buildRoute({
     {
       id: 'fracture-b-1-generator',
       target: ['Generator', '发电机旁', 'standing', [-2.8, 0, -12.15]],
-      approach: ['Tower entry', '高塔入口', [5.5, -3], [5.5, -4.5]],
+      approach: ['Tower entry', '高塔入口', [5.4, -3.1], [5.6, -5.1]],
       tip: ['Keep the turbine housing at the edge of the sightline.', '沿涡轮外壳边缘清角。'],
     },
     {
       id: 'fracture-b-3-stairs',
       target: ['Stair crest', '阶梯上沿', 'head_glitch', [-5.65, 0, -15.15]],
-      approach: ['Tower window', '高塔侧窗', [5.5, -5], [5, -4.5]],
+      approach: ['Tower window', '高塔侧窗', [5.6, -5.1], [5.1, -4.6]],
       tip: ['Sight down from Tower to the stair lip.', '从塔上瞄向阶梯矮墙。'],
     },
     {
@@ -667,13 +645,13 @@ const pearlB = buildRoute({
     {
       id: 'pearl-b-2-pillar',
       target: ['Pillar plinth', '立柱基座', 'head_glitch', [-1.64, 1.1, -5.5]],
-      approach: ['Club exit', '俱乐部出口', [-4.5, 3], [-3, 3]],
+      approach: ['Club exit', '俱乐部出口', [-4.4, 3], [-2.9, 3]],
       tip: ['Clear the exposed shoulder beside the shaft.', '沿柱身侧边清理基座后的头线。'],
     },
     {
       id: 'pearl-b-3-screen',
       target: ['Screen', '屏风左侧', 'standing', [-6.8, 0, -18.4]],
-      approach: ['Pillar shoulder', '立柱侧面', [-1, -2.5], [-0.5, -3]],
+      approach: ['Pillar shoulder', '立柱侧面', [-0.9, -2.1], [-0.5, -2.7]],
       tip: ['Open the left lane beside the tiled monolith.', '检查瓷砖屏风左侧通道。'],
     },
     {
@@ -753,7 +731,7 @@ const pearlA = buildRoute({
     {
       id: 'pearl-a-1-dugout',
       target: ['Dugout lip', '地坑矮墙', 'head_glitch', [-7.5, -0.8, -14]],
-      approach: ['Secret vestibule', '密道前厅', [0.5, -5], [0.5, -6.5]],
+      approach: ['Secret vestibule', '密道前厅', [0.4, -4.9], [0.7, -6.3]],
       tip: ['Drop from the planter line to the pit parapet.', '从花坛高度下调至地坑矮墙。'],
     },
     {
@@ -831,23 +809,23 @@ const lotusA = buildRoute({
     {
       id: 'lotus-a-drop',
       target: ['Drop doorway', '落差高门', 'standing', [-6.7, 2.25, -21.45]],
-      approach: ['Main gate jamb', '主门门柱', [-3.5, -8.5], [-3, -9]],
+      approach: ['Main gate jamb', '主门门柱', [-3.8, -8.9], [-2.9, -8.8]],
       tip: ['Lift to the opening beneath the left canopy.', '抬枪看向左侧顶棚下的门洞。'],
     },
     {
       id: 'lotus-a-hut',
       target: ['Hut shrine', '小屋神龛', 'crouch', [-0.6, 0, -19.9]],
-      approach: ['Temple threshold', '寺庙门槛', [0.5, -9.5], [0.5, -11]],
+      approach: ['Temple threshold', '寺庙门槛', [-1.6, -8.6], [-1.1, -10]],
       tip: ['Look between the front pair of shrine columns.', '从小屋前方两根石柱之间看入。'],
     },
     {
       id: 'lotus-a-5-top-site',
-      target: ['Top site', '阶梯高台', 'standing', [2.55, 1.35, -24.75]],
+      target: ['Top site', '阶梯高台', 'standing', [2.4, 1.35, -24.8]],
       approach: ['Hut forecourt', '小屋前场', [1, -15], [2, -15]],
       tip: ['Follow the stairs to the far side of the reliquary.', '顺着阶梯清理石龛远侧。'],
     },
   ],
-  wideSwings: [[1, [-4.5, -8.25], 2], [3, [-2.5, -9.5], 5]],
+  wideSwings: [[1, [-4.5, -8.25], 2], [3, [1.15, -8.35], 5]],
 });
 
 const lotusC = buildRoute({
@@ -900,13 +878,13 @@ const lotusC = buildRoute({
     {
       id: 'lotus-c-6-hall',
       target: ['C Hall', '石廊高位', 'standing', [4.6, 1.35, -13.1]],
-      approach: ['Waterfall steps', '瀑布台阶', [-1.5, -9.5], [-2.5, -9.5]],
+      approach: ['Waterfall steps', '瀑布台阶', [-0.9, -8.9], [-2.2, -9.4]],
       tip: ['Raise to the space between the gallery columns.', '抬枪瞄向石廊两柱之间。'],
     },
     {
       id: 'lotus-c-4-gravel',
       target: ['Gravel box', '碎石箱侧', 'standing', [3.25, 0, -14.15]],
-      approach: ['Waterfall landing', '瀑布坡脚', [-2.5, -9.5], [-2.5, -11]],
+      approach: ['Waterfall landing', '瀑布坡脚', [-2.3, -9.3], [-2.3, -10.8]],
       tip: ['Find the side of the box below the gallery.', '清理高廊下方的箱侧。'],
     },
     {

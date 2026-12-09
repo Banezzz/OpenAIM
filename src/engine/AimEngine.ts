@@ -15,6 +15,7 @@ import {
   getFloorElevationAt,
   getPreaimRouteById,
   getPreaimFloorSurface,
+  getPreaimVoidBarriers,
   PREAIM_BIOMES,
   PREAIM_PLAYER_RADIUS,
   hasLineOfSight,
@@ -2715,12 +2716,16 @@ export class AimEngine {
       }
     }
 
+    const preaimRoute = this.isPreaimCorridorMode() ? this.getActivePreaimRoute() : null;
+    if (preaimRoute && this.playerPos.y < preaimRoute.baseFloorY - 2.5) {
+      const [x, y, z] = preaimRoute.waypoints[this.preaimActiveWaypointIdx]?.position ?? preaimRoute.playerSpawn;
+      this.playerPos.set(x, y, z);
+      this.playerVel.set(0, 0, 0);
+      this.playerGrounded = true;
+    }
     const previousX = this.playerPos.x, previousZ = this.playerPos.z;
     this.playerPos.x += this.playerVel.x * dt;
     this.playerPos.z += this.playerVel.z * dt;
-
-    const isPreaimRoute = this.isPreaimCorridorMode();
-    const preaimRoute = isPreaimRoute ? this.getActivePreaimRoute() : null;
 
     // Arena boundary clamp keeping player inside the tactical engagement zone
     const isRing360 = this.getEffectiveSpawnStyle() === 'ring_360';
@@ -2758,18 +2763,18 @@ export class AimEngine {
     }
 
     // Circle vs AABB collision clamp against solid cover boxes (movement collision uses forShooting = false)
-    const curFloorRefY = preaimRoute
-      ? getFloorElevationAt(preaimRoute, previousX, previousZ)
-      : 0;
+    const currentFootY = this.playerPos.y;
+    const barriers = preaimRoute ? getPreaimVoidBarriers(preaimRoute) : [];
     const stepUpHeight = 0.36;
     const playerHeadClearance = 1.72;
     const boxes = this.sceneBuilder.getCoverBoxes(false);
     for (let pass = 0; pass < (preaimRoute ? 3 : 1); pass++) {
-      for (const box of boxes) {
+      for (let i = 0; i < boxes.length + barriers.length; i++) {
+        const box = boxes[i] ?? barriers[i - boxes.length];
         if (
           preaimRoute &&
-          (box.max.y <= curFloorRefY + stepUpHeight ||
-            box.min.y >= curFloorRefY + playerHeadClearance)
+          (box.max.y <= currentFootY + stepUpHeight ||
+            box.min.y >= currentFootY + playerHeadClearance)
         ) {
           continue;
         }
@@ -2820,16 +2825,15 @@ export class AimEngine {
     let targetFloorY = preaimRoute
       ? getFloorElevationAt(preaimRoute, this.playerPos.x, this.playerPos.z)
       : 0;
-    if (preaimRoute && this.playerGrounded) {
+    if (preaimRoute && targetFloorY > currentFootY + 0.38) {
       const nextSurface = getPreaimFloorSurface(preaimRoute, this.playerPos.x, this.playerPos.z);
-      const forbidden = nextSurface && 'walkable' in nextSurface && nextSurface.walkable === false;
       const continuousRamp = nextSurface && 'slopeAxis' in nextSurface &&
         nextSurface === getPreaimFloorSurface(preaimRoute, previousX, previousZ);
-      if (forbidden || (targetFloorY - curFloorRefY > 0.38 && !continuousRamp)) {
+      if (!continuousRamp) {
         this.playerPos.x = previousX;
         this.playerPos.z = previousZ;
         this.playerVel.x = this.playerVel.z = 0;
-        targetFloorY = curFloorRefY;
+        targetFloorY = getFloorElevationAt(preaimRoute, previousX, previousZ);
       }
     }
     if (!this.playerGrounded || this.playerVel.y > 0) {
@@ -2956,7 +2960,20 @@ export class AimEngine {
     const muzzleWorld = this.viewmodel.getMuzzleWorldPosition(this.camera, this.tmpMuzzle);
 
     // 1. Check solid cover occlusion first (forShooting = true clears lowering Iso shield immediately)
-    const coverHit = this.raycastCoverBoxes(eye, shotDir, 90, true);
+    let coverHit = this.raycastCoverBoxes(eye, shotDir, 90, true);
+    if (this.isPreaimCorridorMode()) {
+      // Sloped terrain and decorative masonry can intercept a ray before the nearest solid box.
+      this.raycaster.set(eye, shotDir);
+      this.raycaster.near = 0.01;
+      this.raycaster.far = coverHit?.dist ?? 90;
+      const [surface] = this.raycaster.intersectObjects(this.sceneBuilder.getEnvironmentMeshes(), false);
+      if (surface) {
+        this.tmpCoverHit.point.copy(surface.point);
+        this.getIntersectionWorldNormal(surface, shotDir, this.tmpCoverHit.normal);
+        this.tmpCoverHit.dist = surface.distance;
+        coverHit = this.tmpCoverHit;
+      }
+    }
     const maxTargetDist = coverHit ? coverHit.dist : 90;
 
     // 2. Raycast against visible active targets

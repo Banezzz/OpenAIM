@@ -9,7 +9,6 @@ import type {
   PreaimStance,
   Vec3Like,
   AabbLike,
-  AabbBox,
   PreaimBoxSpec,
   PreaimDefenderAngle,
   PreaimArenaBounds,
@@ -113,28 +112,7 @@ export function getTargetHeadPosition(angle: PreaimDefenderAngle): {
   };
 }
 
-export function isSolidCoverBox(spec: PreaimBoxSpec): boolean {
-  if (typeof spec.solidCover === 'boolean') {
-    return spec.solidCover;
-  }
-  return spec.kind !== 'trim' && spec.kind !== 'railing';
-}
-
-export function computeShardRouteCoverBoxes(route: PreaimShardRoute): AabbBox[] {
-  const out: AabbBox[] = [];
-  for (let i = 0; i < route.boxes.length; i++) {
-    const b = route.boxes[i];
-    if (!isSolidCoverBox(b)) continue;
-    const hx = b.size[0] * 0.5;
-    const hy = b.size[1] * 0.5;
-    const hz = b.size[2] * 0.5;
-    out.push({
-      min: { x: b.center[0] - hx, y: b.center[1] - hy, z: b.center[2] - hz },
-      max: { x: b.center[0] + hx, y: b.center[1] + hy, z: b.center[2] + hz },
-    });
-  }
-  return out;
-}
+export { isSolidCoverBox, computeRouteCoverBoxes as computeShardRouteCoverBoxes } from './preaimTypes';
 
 /**
  * Exact 3D Kay-Kajiya slab-method line segment `[p0, p1]` vs AABB intersection test.
@@ -501,13 +479,13 @@ const sunsetB = buildSite({
     box('boba-neon-pink', 'trim', [0.8, 2.6, -25.7], [4.8, 0.12, 0.15], 'metal', { accentHex: '#F472B6' }),
   ],
   slices: [
-    slice('cubby', '主道左凹位', 'B Main Cubby', 'crouch', [-5, -4.9], [-1.75, 1], [-1.75, -0.5], 0,
+    slice('cubby', '主道左凹位', 'B Main Cubby', 'crouch', [-5, -4.9], [-2.45, 0.7], [-2.45, -0.8], 0,
       '左墙在屋檐下向后凹进一格。', 'The left wall steps back beneath the B Main roof.'),
     slice('outer', '外侧台阶', 'Outer Stairs', 'head_glitch', [-5.4, -16.1], [-2.5, -6.5], [-1, -6.5], 1,
       '外侧矮墙立在抬高的包点台面上。', 'The outer parapet rises from the raised site deck.'),
-    slice('pillar', '纪念柱侧面', 'Monument Flank', 'standing', [1.95, -18.1], [-0.25, -7.75], [0.25, -7.75], 1,
+    slice('pillar', '纪念柱侧面', 'Monument Flank', 'standing', [1.95, -18.1], [-0.35, -7.95], [0.15, -7.95], 1,
       '留意纪念柱右侧金属饰条旁的空隙。', 'Look along the right edge of the bronze-trimmed monument.'),
-    slice('market', '市场门', 'Market Door', 'standing', [6.6, -16.1], [-0.75, -9.5], [-0.75, -10], 2,
+    slice('market', '市场门', 'Market Door', 'standing', [6.6, -16.1], [-0.45, -9.3], [-0.65, -10], 2,
       '市场门在右侧，门槛比包点台面更高。', 'The Market threshold on the right sits above the site deck.'),
     slice('boba', '后院奶茶店', 'Rear Boba', 'head_glitch', [0.9, -24.6], [1.75, -12.5], [2.25, -12.5], 3,
       '穿过柱后看向霓虹招牌，后院比包点低 0.55 米。', 'Look past the pillar to the neon sign. The patio is 0.55 m below the site deck.'),
@@ -544,7 +522,7 @@ const sunsetA = buildSite({
     box('rafter-stack', 'crate', [-5.9, 1.075, -22.75], [2.6, 2.15, 3.5], 'wood', sign('箱顶', 'Top Box')),
   ],
   slices: [
-    slice('rafters', '后方箱顶', 'Back Rafters', 'standing', [-5.6, -22.9], [-2.75, -4.5], [-2.75, -5.5], 0,
+    slice('rafters', '后方箱顶', 'Back Rafters', 'standing', [-5.6, -22.9], [-2.95, -4.5], [-2.75, -5.5], 0,
       '从联络门能望见左后方最高的一层木箱。', 'The top of the rear-left box stack is visible through Link.'),
     slice('main', '主道入口', 'A Main Choke', 'standing', [6.6, -14.1], [-2.75, -5.5], [-2.75, -7], 0,
       '主道门洞开在包点右墙上。', 'The A Main opening cuts through the right-hand wall.'),
@@ -552,9 +530,9 @@ const sunsetA = buildSite({
       '联络门左侧的短墙围出一处低矮凹位。', 'The short wall left of Link shelters a low recess.'),
     slice('default', '默认箱', 'Default', 'head_glitch', [1.8, -18.35], [-0.75, -11.5], [-0.25, -11.5], 1,
       '绿色箱子带有橙色饰条，位置在防爆墙右边。', 'Find the green crate with the orange band beside the blast wall.'),
-    slice('alley', '小巷木箱', 'Alley Crate', 'standing', [-6.9, -17.6], [-4.5, -13.25], [-5, -13.25], 2,
+    slice('alley', '小巷木箱', 'Alley Crate', 'standing', [-6.9, -17.6], [-4.4, -13.25], [-5, -13.25], 2,
       '木箱位于左巷台阶顶端。', 'The wooden crate stands at the top of the left Alley steps.'),
-    slice('elbow', '深处肘区', 'Deep Elbow', 'crouch', [5.4, -21.4], [-3.5, -17.25], [-3.5, -17.75], 3,
+    slice('elbow', '深处肘区', 'Deep Elbow', 'crouch', [5.4, -21.4], [-2.4, -17.25], [-3.5, -17.75], 3,
       '沿主道向后看，肘区藏在右侧砖墙拐角后。', 'Beyond Main, Elbow wraps behind the brick return on the right.'),
   ],
   wideSwings: [{ from: 0, at: [-2.75, -6] }, { from: 1, at: [-2.75, -7.5] }],
@@ -595,17 +573,17 @@ const abyssA = buildSite({
     box('cliff-spur', 'wall', [1.3, 1.25, -20.2], [1.65, 2.5, 1.45], 'basalt'),
   ],
   slices: [
-    slice('recess', '主洞右凹位', 'Main Recess', 'crouch', [4.3, -4.9], [-0.25, -1.25], [-0.25, -1.75], 0,
+    slice('recess', '主洞右凹位', 'Main Recess', 'crouch', [4.3, -4.9], [0.95, -1.95], [0.85, -2.45], 0,
       '主洞右壁在石门前向内凹进。', 'The recess breaks the right wall before the stone choke.'),
-    slice('bridge', '吊桥护栏', 'Bridge Parapet', 'head_glitch', [5.25, -17.7], [0.5, -3.75], [0.5, -5.25], 1,
+    slice('bridge', '吊桥护栏', 'Bridge Parapet', 'head_glitch', [5.25, -17.7], [0.6, -3.75], [0.5, -5.25], 1,
       '护栏沿吊桥内侧延伸，桥外是深渊。', 'The parapet follows the inner edge of the bridge above the chasm.'),
-    slice('tower-perch', '塔楼高台', 'Tower Perch', 'standing', [-6, -16.7], [0, -6.25], [0, -7.75], 1,
+    slice('tower-perch', '塔楼高台', 'Tower Perch', 'standing', [-6, -16.7], [0.2, -5.95], [0.2, -7.45], 1,
       '左侧玄武岩塔楼比孤岛高 2.45 米。', 'The basalt tower on the left stands 2.45 m above the island.'),
-    slice('security', '安保门', 'Security Door', 'standing', [-6.2, -23], [0.75, -8.75], [0.75, -10], 2,
+    slice('security', '安保门', 'Security Door', 'standing', [-6.2, -23], [0.55, -8.55], [0.55, -9.8], 2,
       '安保室的门在塔楼后方，门槛回到孤岛高度。', 'Security is beyond Tower, with its threshold back at island level.'),
     slice('obelisk', '方尖碑', 'Default Obelisk', 'standing', [-1.9, -17.5], [-0.75, -12.5], [-1.5, -12.5], 3,
       '方尖碑左侧的棱面贴近孤岛西缘。', 'The left facet of the obelisk faces the west edge of the island.'),
-    slice('back-cliff', '后方崖边', 'Back Cliff', 'crouch', [1.6, -22.5], [-3.75, -14.75], [-3.75, -15.25], 4,
+    slice('back-cliff', '后方崖边', 'Back Cliff', 'crouch', [1.6, -22.5], [-3.45, -14.45], [-3.75, -15.05], 4,
       '后方低角位于突出岩块与断崖之间。', 'The low rear corner lies between the basalt spur and the cliff edge.'),
   ],
   wideSwings: [{ from: 0, at: [-0.25, -2.25] }, { from: 1, at: [0.5, -5.75] }],
@@ -624,7 +602,8 @@ const abyssB = buildSite({
     floor('low-platform', [-8.2, -4.2], [-22.5, -15.5], -0.6, '下层平台', 'Low Platform', '#394654'),
     floor('nest', [-2, 1.4], [-25.5, -22], 1.85, '鸟巢窗口', 'B Nest Window'),
   ],
-  ramps: [ramp('link-descent', 'z', [-4, 0.2], [-12, -8.6], 0, 0.85),
+  ramps: [ramp('link-descent-crest', 'z', [-4, 0.2], [-9.1, -8.6], 0.78, 0.85),
+    ramp('link-descent', 'z', [-4, 0.2], [-12, -9.1], 0, 0.78),
     ramp('low-stairs', 'z', [-7.9, -4.5], [-15.5, -12.4], -0.6, 0)],
   roofRects: [roof('link-arch-roof', [-5.5, 1.5], [-8.6, -3.3], 4.65, 'basalt'),
     roof('nest-roof', [-2.3, 1.7], [-25.8, -21.9], 4.5, 'metal')],
@@ -641,15 +620,15 @@ const abyssB = buildSite({
     ...gate('main-choke', [2.8, 0, -23.1], 2.4, 'basalt', 0.7),
   ],
   slices: [
-    slice('low', '左侧低台', 'Low Platform', 'standing', [-6.9, -19.1], [1, -5.5], [0.5, -5.5], 0,
+    slice('low', '左侧低台', 'Low Platform', 'standing', [-6.9, -19.1], [1.6, -5.6], [0.5, -5.5], 0,
       '左侧岩阶通往比包点低 0.60 米的平台。', 'The stone steps lead to a platform 0.60 m below the site on the left.'),
-    slice('danger', '右侧崖道', 'B Danger', 'head_glitch', [4.7, -15.75], [-1.25, -6], [-1.25, -7], 1,
+    slice('danger', '右侧崖道', 'B Danger', 'head_glitch', [4.7, -15.75], [0.25, -6.9], [-1.25, -7], 1,
       '沿右侧护栏可看到崖道，护栏外缘紧贴深渊。', 'Find the narrow Danger ledge beside the right-hand parapet and chasm.'),
     slice('pillar', '中央岩柱', 'Pillar Flank', 'crouch', [-3.25, -18.1], [-1.75, -9.5], [-2.25, -9.5], 2,
       '中央岩柱背面的左侧有一处低角。', 'The low corner is beside the rear-left face of the central pillar.'),
     slice('nest-window', '鸟巢窗台', 'Nest Window', 'head_glitch', [-0.4, -22.95], [-1, -11.5], [-0.25, -11.5], 3,
       '鸟巢窗台在主洞旁的高处，窗后地面高 1.85 米。', 'The Nest sill marks the window beside Main, 1.85 m above the site.'),
-    slice('crate', '源能箱', 'Radianite Box', 'standing', [2.75, -19.2], [1.25, -13.5], [1.75, -13.5], 4,
+    slice('crate', '源能箱', 'Radianite Box', 'standing', [2.75, -19.2], [1.15, -13.5], [1.65, -13.5], 4,
       '金属箱立在岩柱右后方与主洞入口之间。', 'The metal crate stands between the pillar and the rear entrance to Main.'),
     slice('b-main', '后方主洞', 'Back B Main', 'standing', [2.45, -24.35], [2.25, -15], [2.75, -15], 4,
       '主洞石门在鸟巢右边，门内地面低于窗台。', 'The stone gateway right of Nest returns to the lower floor of B Main.'),
@@ -686,6 +665,7 @@ const corrodeA = buildSite({
     ...gate('link-door', [-6.2, 0, -14.9], 2.35, 'brick', 1, 'x'),
     box('catwalk-grate', 'platform', [-4.6, 0.64, -18], [2.8, 0.22, 5], 'metal',
       { ...sign('栈道', 'Catwalk'), visualArchetype: 'catwalk_deck' }),
+    box('catwalk-end-post', 'pillar', [-3.3, 1.65, -15.75], [0.3, 1.8, 0.5], 'metal'),
     box('catwalk-rail', 'head_glitch', [-3.3, 1.45, -16.95], [0.2, 1.4, 2.9], 'metal', sign('护栏', 'Catwalk Rail')),
     box('elbow-return', 'wall', [5.65, 1.8, -17.8], [3.1, 3.6, 0.8], 'brick', sign('肘区', 'A Elbow')),
     box('crane-foundation', 'platform', [4.5, 1.225, -22.25], [5.4, 2.45, 4.5], 'metal'),
@@ -694,17 +674,17 @@ const corrodeA = buildSite({
       { solidCover: false, minimapRole: 'roof', accentHex: '#D69B4A', ...sign('吊臂', 'Crane Boom') }),
   ],
   slices: [
-    slice('pocket', '石龛', 'A Pocket', 'crouch', [-4.75, -5.1], [-1, 1.5], [-1, 0], 0,
+    slice('pocket', '石龛', 'A Pocket', 'crouch', [-4.75, -5.1], [-1.3, 1.7], [-1.2, 0.2], 0,
       '从大厅看向左侧石龛，凹位上方有一小片屋顶。', 'The small roof marks the recessed stone pocket left of A Main.'),
     slice('crane', '吊车平台', 'A Crane', 'standing', [4.7, -21.4], [-0.5, -2.5], [-0.5, -3.75], 1,
       '右后方吊臂下的平台比包点高 2.45 米。', 'The deck beneath the far-right crane boom is 2.45 m above the site.'),
-    slice('elbow', '右侧肘区', 'Fortress Elbow', 'standing', [6, -16.35], [-0.25, -6.5], [-0.25, -7.25], 2,
+    slice('elbow', '右侧肘区', 'Fortress Elbow', 'standing', [6, -16.35], [-0.25, -6.5], [-0.55, -7.25], 2,
       '右边砖墙伸出的拐角通向肘区。', 'The projecting brick corner on the right marks Elbow.'),
-    slice('link', '中路石门', 'A Link', 'standing', [-7.2, -15.1], [-1, -8.5], [-1, -10], 2,
+    slice('link', '中路石门', 'A Link', 'standing', [-7.2, -15.1], [-0.5, -7.1], [-0.5, -8.6], 2,
       '通往中路的门洞位于盐仓左侧。', 'The opening to Mid lies left of the salt silo.'),
-    slice('rail', '栈道护栏', 'Catwalk Rail', 'head_glitch', [-4.2, -18.1], [0, -12.5], [0.5, -12.5], 3,
+    slice('rail', '栈道护栏', 'Catwalk Rail', 'head_glitch', [-4.2, -18.1], [1.2, -13.5], [0.7, -13.5], 3,
       '金属坡道接到栈道，护栏下方能看到落差。', 'The metal ramp meets the raised catwalk beside its rail.'),
-    slice('silo', '盐仓侧面', 'Silo Flank', 'crouch', [1.8, -17.6], [1.25, -14.75], [1.75, -14.75], 4,
+    slice('silo', '盐仓侧面', 'Silo Flank', 'crouch', [1.75, -17.75], [1.25, -14.75], [1.75, -14.75], 4,
       '浅色盐仓在卤水渠前，右侧棱面后有一道空隙。', 'At the brine strip, look beside the right facet of the pale silo.'),
   ],
   wideSwings: [{ from: 0, at: [-1, -1.25] }, { from: 1, at: [-0.5, -4.5] }],
@@ -740,13 +720,13 @@ const corrodeB = buildSite({
       wallWidth: 1.8, clearance: 4.8, depth: 1.65, surface: 'sandstone' }),
   ],
   slices: [
-    slice('tower', '右后方石塔', 'B Tower', 'standing', [4.45, -20.3], [3.5, -1], [2.25, -1], 0,
+    slice('tower', '右后方石塔', 'B Tower', 'standing', [4.45, -20.3], [3.5, -0.9], [2.55, -0.9], 0,
       '右后的石塔位于高处，能从连接廊看见平台边。', 'The elevated lip of the rear-right tower is visible from Connector.'),
-    slice('elbow', '右侧肘区', 'B Elbow', 'crouch', [6.65, -15.2], [1, -3.75], [1, -5.25], 1,
+    slice('elbow', '右侧肘区', 'B Elbow', 'crouch', [6.65, -15.2], [1.9, -3.85], [0.2, -4.05], 1,
       '右侧近点在肘区扶壁后，低于塔楼。', 'The near Elbow recess lies below Tower, behind the right buttress.'),
-    slice('pipe', '卤水管', 'Brine Pipe', 'head_glitch', [-4.75, -16.65], [0.5, -6.5], [0.5, -7.75], 2,
+    slice('pipe', '卤水管', 'Brine Pipe', 'head_glitch', [-4.75, -16.65], [-0.2, -6.9], [0.9, -7.55], 2,
       '横放的卤水管位于砖窑与盐渣堆之间。', 'The horizontal brine pipe runs between the kiln and the slag mound.'),
-    slice('kiln', '砖窑侧面', 'Kiln Flank', 'standing', [-6.6, -12.25], [0.25, -8], [0.25, -9.5], 2,
+    slice('kiln', '砖窑侧面', 'Kiln Flank', 'standing', [-6.6, -12.25], [0.85, -7.7], [0.85, -9.2], 2,
       '左侧红砖烟囱标出了盐窑的位置。', 'The red-brick smokestack marks the kiln on the left.'),
     slice('slag', '盐渣堆', 'Slag Mound', 'standing', [-1.75, -18.55], [-0.5, -13.5], [-1, -13.5], 3,
       '包点中间的盐晶箱立在浅色凸台上。', 'The salt-crusted crate sits on the pale mound in the middle of the site.'),

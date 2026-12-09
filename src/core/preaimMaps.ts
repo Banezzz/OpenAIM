@@ -12,7 +12,6 @@ import type {
   Vec3Like,
   AabbLike,
   AabbBox,
-  PreaimBoxSpec,
   PreaimDefenderAngle,
   PreaimMapMeta,
   PreaimMapRoute,
@@ -90,35 +89,6 @@ export function getPlayerEyeAt(
     y: floorY + (crouched ? PREAIM_PLAYER_CROUCH_EYE_HEIGHT : PREAIM_PLAYER_EYE_HEIGHT),
     z,
   };
-}
-
-/**
- * Determines whether a `PreaimBoxSpec` acts as solid physical cover for LOS and movement.
- */
-export function isSolidCoverBox(spec: PreaimBoxSpec): boolean {
-  if (typeof spec.solidCover === 'boolean') {
-    return spec.solidCover;
-  }
-  return spec.kind !== 'trim' && spec.kind !== 'railing';
-}
-
-/**
- * Builds pure AABB cover boxes for a route (1:1 identical to `PreaimMapBuilder`'s `THREE.Box3[]`).
- */
-export function computeRouteCoverBoxes(route: PreaimMapRoute): AabbBox[] {
-  const out: AabbBox[] = [];
-  for (let i = 0; i < route.boxes.length; i++) {
-    const b = route.boxes[i];
-    if (!isSolidCoverBox(b)) continue;
-    const hx = b.size[0] * 0.5;
-    const hy = b.size[1] * 0.5;
-    const hz = b.size[2] * 0.5;
-    out.push({
-      min: { x: b.center[0] - hx, y: b.center[1] - hy, z: b.center[2] - hz },
-      max: { x: b.center[0] + hx, y: b.center[1] + hy, z: b.center[2] + hz },
-    });
-  }
-  return out;
 }
 
 /**
@@ -305,6 +275,36 @@ export function getPreaimFloorSurface(route: PreaimMapRoute, x: number, z: numbe
   return undefined;
 }
 
+const routeRims = new WeakMap<PreaimMapRoute, AabbBox[]>();
+
+/** Movement-only barriers. Overlaid bridge decks and ramps carve openings in a chasm. */
+export function getPreaimVoidBarriers(route: PreaimMapRoute): readonly AabbBox[] {
+  const cached = routeRims.get(route);
+  if (cached) return cached;
+  const barriers: AabbBox[] = [];
+  const surfaces = [...route.floorZones, ...route.ramps];
+  for (const zone of route.floorZones) {
+    if (zone.walkable !== false) continue;
+    const cuts = (axis: 'xRange' | 'zRange') => {
+      const [lo, hi] = zone[axis];
+      return [...new Set([lo, hi, ...surfaces.flatMap(s => s[axis]).filter(v => lo < v && v < hi)])]
+        .sort((a, b) => a - b);
+    };
+    const xs = cuts('xRange'), zs = cuts('zRange');
+    for (let i = 1; i < xs.length; i++) {
+      for (let j = 1; j < zs.length; j++) {
+        if (getPreaimFloorSurface(route, (xs[i - 1] + xs[i]) / 2, (zs[j - 1] + zs[j]) / 2) !== zone) continue;
+        barriers.push({
+          min: { x: xs[i - 1], y: -Infinity, z: zs[j - 1] },
+          max: { x: xs[i], y: Infinity, z: zs[j] },
+        });
+      }
+    }
+  }
+  routeRims.set(route, barriers);
+  return barriers;
+}
+
 export function getFloorElevationAt(route: PreaimMapRoute, x: number, z: number): number {
   const surface = getPreaimFloorSurface(route, x, z);
   if (!surface) return route.baseFloorY;
@@ -451,12 +451,12 @@ const ASCENT_B_MAIN_ROUTE = makeClassicRoute(
   ['从工棚拐角进入运河包点，沿上层步道观察市场，再下石阶清船屋。',
     'Turn through the shed onto the upper walkway. Check Market before descending the steps to Boat House.'],
   [2.8, 0, 4], ascentBMain(), [
-    [['工棚内角', 'B Main Arch'], 'standing', [0.35, 0, -4.95], [-1.75, -2.25], [-2.75, -2.25]],
-    [['警家石阶', 'Stairs'], 'standing', [2.85, 0, -16.25], [-3.25, -4.5], [-3.25, -5.75]],
-    [['市场门', 'Market Door'], 'standing', [7.15, 0, -15.65], [-2.5, -14.25], [-3.75, -14.25]],
-    [['木堆', 'Logs'], 'head_glitch', [4.55, 0, -18.7], [-3.75, -14.5], [-3.75, -13.5]],
-    [['外道', 'Lane'], 'standing', [-7.65, 0, -18.9], [-3.75, -13.5], [-3.75, -12.5]],
-    [['下沉包点', 'Site Pit'], 'crouch', [-1.75, -1.05, -20.55], [-1.75, -15], [-0.75, -15]],
+    [['工棚内角', 'B Main Arch'], 'standing', [0.35, 0, -4.95], [-2.25, -1.25], [-2.85, -2.05]],
+    [['警家石阶', 'Stairs'], 'standing', [2.85, 0, -16.25], [-3.15, -3.9], [-3.15, -5.15]],
+    [['市场门', 'Market Door'], 'standing', [7.15, 0, -15.65], [-2.7, -16.65], [-3.45, -15.65]],
+    [['木堆', 'Logs'], 'head_glitch', [4.55, 0, -18.7], [-3.35, -15.1], [-3.35, -14.1]],
+    [['外道', 'Lane'], 'standing', [-7.65, 0, -18.9], [-3.75, -13.7], [-3.75, -12.7]],
+    [['下沉包点', 'Site Pit'], 'crouch', [-1.75, -1.05, -20.55], [-1.85, -15], [-0.85, -15]],
     [['船屋', 'Boat House'], 'standing', [-3.05, -1.05, -25.45], [-0.75, -15.5], [-0.75, -16.5]],
   ], [[[-3.25, -6.25], 1], [[-3.75, -13], 3]],
 );
@@ -488,7 +488,7 @@ const BIND_A_SHORT_ROUTE = makeClassicRoute(
     [['近点木箱', 'Close Box'], 'crouch', [-4.35, 0, -15.15], [0, -8], [-1, -8]],
     [['卡车平板', 'Truck'], 'head_glitch', [0.48, 0, -15.25], [-7.25, -10.25], [-8.25, -10.25]],
     [['三箱', 'Triple Box'], 'standing', [2.9, 0, -17.1], [-8.25, -10.5], [-7.25, -10.5]],
-    [['浴室出口', 'Showers Exit'], 'standing', [7.15, 0, -19.4], [0.75, -15.25], [0.75, -14.25]],
+    [['浴室出口', 'Showers Exit'], 'standing', [7.15, 0, -19.4], [0.65, -15.45], [0.65, -14.45]],
     [['高塔窗口', 'Heaven Tower'], 'standing', [-2.3, 2.65, -25.2], [0.25, -14.5], [0.25, -13.5]],
   ], [[[-1.5, -8], 1], [[4.5, -16.5], 3]],
 );
@@ -531,12 +531,12 @@ const BIND_B_LONG_ROUTE = makeClassicRoute(
   ['穿过传送门旁的花园，依次查看手肘、钩子房窗口和橙色通道后的双拱。',
     'Cross Garden from the teleporter. Check Elbow and Hookah before the twin arches behind Tube.'],
   [-3.2, 0, 4], bindBLong(), [
-    [['花园拱门', 'Garden Arch'], 'standing', [1.4, 0, -6.8], [-2.5, 0], [-3.5, 0]],
-    [['手肘', 'Elbow'], 'standing', [-5.65, 0, -15.6], [-2.75, -7.5], [-1.75, -7.5]],
-    [['钩子房窗口', 'Hookah Window'], 'standing', [5.85, 1.45, -12.65], [-2.25, -7.25], [-3.25, -7.25]],
-    [['后点柱', 'Back Site'], 'crouch', [-4.45, 0, -23.35], [-2, -12], [-3, -12]],
+    [['花园拱门', 'Garden Arch'], 'standing', [1.4, 0, -6.8], [-5.5, -1.3], [-4.5, -1.3]],
+    [['手肘', 'Elbow'], 'standing', [-5.65, 0, -15.6], [-2.95, -6.5], [-0.05, -6.5]],
+    [['钩子房窗口', 'Hookah Window'], 'standing', [5.85, 1.45, -12.65], [-3.05, -6.65], [-4.05, -6.65]],
+    [['后点柱', 'Back Site'], 'crouch', [-4.45, 0, -23.35], [-1.9, -12.2], [-2.9, -12.2]],
     [['后厅矮墙', 'Hall Door'], 'head_glitch', [-2.8, 0.35, -25.55], [-2.25, -14], [-1.25, -14]],
-    [['警家门', 'CT Door'], 'standing', [6.05, 0.35, -25.65], [1.75, -14.5], [2.75, -14.5]],
+    [['警家门', 'CT Door'], 'standing', [6.05, 0.35, -25.65], [1.45, -14.5], [2.45, -14.5]],
   ], [[[-1.75, -8], 1], [[1.5, -12], 3]],
 );
 
@@ -564,12 +564,12 @@ const HAVEN_A_LONG_ROUTE = makeClassicRoute(
   ['从长道低位越过沙袋线，上坡后查看涂鸦墙、下水道出口及寺院二楼。',
     'Start below site at Long, clear Sandbags and climb to the graffiti wall, Sewer and monastery window.'],
   [1.9, -0.75, 3.8], havenALong(), [
-    [['沙袋', 'Sandbags'], 'head_glitch', [6.2, -0.75, -5.65], [0.75, 2.75], [1.75, 2.75]],
-    [['涂鸦墙角', 'Graffiti Corner'], 'standing', [5.95, 0, -17.15], [4.75, -10.25], [3.75, -10.25]],
-    [['下水道', 'Sewer Exit'], 'standing', [-7.15, -0.65, -16.9], [3.5, -10.5], [3.5, -11.5]],
-    [['包点佛塔', 'Default Shrine'], 'standing', [-2.7, 0, -18.55], [3.5, -11.25], [2.5, -11.25]],
-    [['桥下', 'Hell'], 'crouch', [0.3, 0, -24.5], [2.5, -13.5], [3.5, -13.5]],
-    [['二楼窗口', 'Heaven Window'], 'standing', [2.4, 2.65, -24.65], [2.75, -13.5], [1.75, -13.5]],
+    [['沙袋', 'Sandbags'], 'head_glitch', [6.2, -0.75, -5.65], [0.35, 2.45], [1.35, 2.45]],
+    [['涂鸦墙角', 'Graffiti Corner'], 'standing', [5.95, 0, -17.15], [4.25, -8.25], [3.65, -9.05]],
+    [['下水道', 'Sewer Exit'], 'standing', [-7.15, -0.65, -16.9], [3.7, -11.1], [3.5, -12]],
+    [['包点佛塔', 'Default Shrine'], 'standing', [-2.7, 0, -18.55], [3.7, -11.15], [2.9, -11.15]],
+    [['桥下', 'Hell'], 'crouch', [0.3, 0, -24.5], [2.8, -13.5], [3.8, -13.5]],
+    [['二楼窗口', 'Heaven Window'], 'standing', [2.4, 2.65, -24.65], [2.85, -13.5], [1.85, -13.5]],
     [['警家连廊', 'CT Connector'], 'standing', [-6.3, 0, -24.15], [1.75, -13.5], [0.75, -13.5]],
   ], [[[3.25, -10.25], 1], [[4.75, -8.75], 3]],
 );
@@ -599,12 +599,12 @@ const HAVEN_C_LONG_ROUTE = makeClassicRoute(
   ['从大厅左转上长道，先排右手凹室，再切开木堆、车库及后高台。',
     'Turn left from Lobby onto Long. Clear the recessed Cubby before Logs, Garage and Back Plat.'],
   [2.5, 0, 3.8], havenCLong(), [
-    [['长道凹室', 'C Cubby'], 'standing', [0.25, 0, -5.15], [-3.25, -2.75], [-3.25, -3.75]],
-    [['木堆', 'Logs'], 'head_glitch', [4.1, 0, -15.45], [-3.25, -8.25], [-4.25, -8.25]],
-    [['车库侧门', 'Garage Side'], 'standing', [6.15, 0, -16.55], [-3.25, -8.5], [-4.25, -8.5]],
-    [['默认箱', 'Default Stack'], 'standing', [-1.18, 0, -19.05], [-4.25, -11.75], [-5.5, -11.75]],
+    [['长道凹室', 'C Cubby'], 'standing', [0.25, 0, -5.15], [-3.65, -2.75], [-3.75, -3.75]],
+    [['木堆', 'Logs'], 'head_glitch', [4.1, 0, -15.45], [-4.35, -7.15], [-4.45, -8.05]],
+    [['车库侧门', 'Garage Side'], 'standing', [6.15, 0, -16.55], [-4.35, -7.3], [-4.55, -8.2]],
+    [['默认箱', 'Default Stack'], 'standing', [-1.13, 0, -19.05], [-2.85, -13.85], [-3.4, -14.95]],
     [['后高台', 'Back Plat'], 'standing', [-5.65, 0.65, -23.5], [-5, -11.25], [-6, -11.25]],
-    [['深角', 'Site Corner'], 'crouch', [-7.65, 0, -26.65], [-5.25, -12], [-4.25, -12]],
+    [['深角', 'Site Corner'], 'crouch', [-7.8, 0, -26.95], [-5.25, -12], [-4.25, -12]],
     [['警家连廊', 'CT Cross'], 'standing', [4.75, 0, -24.1], [-4, -15.25], [-4, -16.25]],
   ], [[[-4.25, -8.75], 1], [[-6, -11.75], 3]],
 );

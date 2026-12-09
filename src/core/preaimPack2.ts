@@ -8,7 +8,6 @@ import type {
   PreaimStance,
   Vec3Like,
   AabbLike,
-  AabbBox,
   PreaimBoxSpec,
   PreaimDefenderAngle,
   PreaimArenaBounds,
@@ -154,28 +153,7 @@ export function getPlayerEyeAt(
   };
 }
 
-export function isSolidCoverBox(spec: PreaimBoxSpec): boolean {
-  if (typeof spec.solidCover === 'boolean') {
-    return spec.solidCover;
-  }
-  return spec.kind !== 'trim' && spec.kind !== 'railing';
-}
-
-export function computeRouteCoverBoxes(route: PreaimShardRoute): AabbBox[] {
-  const out: AabbBox[] = [];
-  for (let i = 0; i < route.boxes.length; i++) {
-    const b = route.boxes[i];
-    if (!isSolidCoverBox(b)) continue;
-    const hx = b.size[0] * 0.5;
-    const hy = b.size[1] * 0.5;
-    const hz = b.size[2] * 0.5;
-    out.push({
-      min: { x: b.center[0] - hx, y: b.center[1] - hy, z: b.center[2] - hz },
-      max: { x: b.center[0] + hx, y: b.center[1] + hy, z: b.center[2] + hz },
-    });
-  }
-  return out;
-}
+export { isSolidCoverBox, computeRouteCoverBoxes } from './preaimTypes';
 
 /**
  * Exact 3D Kay-Kajiya slab-method line segment `[p0, p1]` vs axis-aligned bounding box intersection test.
@@ -565,7 +543,7 @@ const breezeA: Geometry = {
     ...createArchwayPortalBoxes({ id: 'cave-arch', origin: [3.1, 0, -7.2], openingWidth: 5,
       wallWidth: 1.8, clearance: 3.4, surface: 'sandstone' }),
     ...shop.boxes,
-    ...createSteppedPyramidBoxes({ id: 'left-pyramid', origin: [-2.8, -0.15, -17.2],
+    ...createSteppedPyramidBoxes({ id: 'left-pyramid', origin: [-2.9, -0.15, -17.2],
       width: 3.9, height: 3.8, surface: 'metal' }),
     ...createSteppedPyramidBoxes({ id: 'right-pyramid', origin: [3, -0.15, -17.2],
       width: 3.9, height: 3.8, surface: 'metal' }),
@@ -745,7 +723,7 @@ export const SPLIT_B_DEFENSE_ROUTE = buildRoute({
     ['default', '默认箱', 'Default Stack', 'head_glitch', [-5.6, 0, -16.3], [-2, -7.25], [-1.25, -8],
       '默认箱在木阳台下方，两处高度相差一层。',
       'Look beneath the balcony for Default behind the radianite stack.'],
-    ['pillar', '包点方柱', 'B Pillar', 'standing', [0.6, 0, -17.85], [-1, -9.25], [-0.25, -10],
+    ['pillar', '包点方柱', 'B Pillar', 'standing', [0.65, 0, -18.6], [-1, -9.25], [-0.25, -10],
       '方柱旁的新箱标出包点中央。',
       'New Box marks the center of the site beside the square pillar.'],
   ],
@@ -755,8 +733,8 @@ export const SPLIT_B_DEFENSE_ROUTE = buildRoute({
       'The concrete wing hides the recessed pocket on the right.'],
   ],
 ], [
-  [2, [-0.75, -6.75], '从掩体拉出过远会同时看到包点方柱、默认箱、二楼邮件室。',
-    'A wide swing brings B Pillar and Default Stack and Heaven Mail into view together.'],
+  [2, [-0.75, -6.75], '从掩体拉出过远会同时看到默认箱和二楼邮件室。',
+    'A wide swing brings Default Stack and Heaven Mail into view together.'],
   [3, [-0.5, -8.75], '从掩体拉出过远会同时看到包点方柱、默认箱。',
     'A wide swing brings B Pillar and Default Stack into view together.'],
 ]);
@@ -862,18 +840,18 @@ export const BREEZE_A_ATTACK_ROUTE = buildRoute({
       'The left edge of the cave shoulder opens onto the water in front of Right Pyramid.'],
   ],
   [
-    ['doors', '中路双开门', 'Mid Wood Doors', 'standing', [-8.15, 0, -18.7], [1.5, -5], [2.25, -5.75],
+    ['doors', '中路双开门', 'Mid Wood Doors', 'standing', [-8.15, 0, -18.7], [1.4, -5.6], [1.65, -6.65],
       '木质双开门位于水池远左侧的长廊下。',
       'The double wooden doors sit beneath Hall on the far left side of the basin.'],
-    ['shop', '商店出口', 'A Shop', 'standing', [-4.5, 0, -9.65], [2, -6.25], [2, -7.25],
+    ['shop', '商店出口', 'A Shop', 'standing', [-4.5, 0, -9.65], [1.4, -6.15], [1.5, -7.25],
       '商店在洞口近左侧，门面朝向水池。',
       'Shop opens toward the basin just left of the cave mouth.'],
   ],
   [
-    ['bridge', '高架桥面', 'Bridge', 'standing', [2.95, 2.55, -26.2], [1.5, -8.25], [0.75, -9],
+    ['bridge', '高架桥面', 'Bridge', 'standing', [2.95, 2.55, -26.2], [1.4, -7.75], [0.65, -8.5],
       '后场金属桥横跨水池，比双塔后面的台阶更高。',
       'The metal bridge crosses the back of the basin above the rear stairs.'],
-    ['left', '左金字塔', 'Left Pyramid', 'standing', [-4.95, -0.15, -17.1], [-1.25, -11], [-2, -11.75],
+    ['left', '左金字塔', 'Left Pyramid', 'standing', [-4.95, -0.15, -17.1], [-1.25, -11.1], [-2.2, -11.65],
       '左塔西侧与木门之间有一条水道。',
       'A strip of water separates the west side of Left Pyramid from Wood Doors.'],
   ],
@@ -885,7 +863,7 @@ export const BREEZE_A_ATTACK_ROUTE = buildRoute({
 ], [
   [1, [3, -6.5], '从掩体拉出过远会同时看到后场石阶、中路双开门。',
     'A wide swing brings Back Stairs and Mid Wood Doors into view together.'],
-  [3, [-1.6875, -11.4375], '从掩体拉出过远会同时看到左金字塔、高架桥面。',
+  [3, [-1.99, -11.24], '从掩体拉出过远会同时看到左金字塔、高架桥面。',
     'A wide swing brings Left Pyramid and Bridge into view together.'],
 ]);
 
@@ -897,18 +875,18 @@ export const BREEZE_B_DEFENSE_ROUTE = buildRoute({
   spawn: [-2.9, -1.25], ceilingY: 6.5, environment: 'open_sky',
 }, breezeB, [
   [
-    ['tunnel', '近侧隧道', 'B Tunnel', 'standing', [-6.17, 0, -10.85], [-1.75, -3.5], [-1.75, -4.5],
+    ['tunnel', '近侧隧道', 'B Tunnel', 'standing', [-6.17, 0, -10.85], [-1.85, -3.5], [-1.95, -4.5],
       '双拱门外最近的左侧开口通往隧道。',
       'The first opening on the left beyond CT Arches leads into Tunnel.'],
   ],
   [
-    ['elbow', '手肘拱门', 'B Elbow', 'crouch', [-5.6, 0, -20.95], [-3, -7.75], [-4, -7.75],
+    ['elbow', '手肘拱门', 'B Elbow', 'crouch', [-5.6, 0, -20.95], [-2.9, -7.75], [-3.9, -7.75],
       '手肘是隧道后方的第二个左侧石门。',
       'Elbow is the second stone opening down the left side beyond Tunnel.'],
     ['window', '主道石窗', 'B Main Window', 'standing', [-5.6, 1.1, -26.55], [-4.25, -7.75], [-5.25, -7.75],
       '主道石窗在手肘后方，窗台高出包点地面。',
       'The raised B Main window looks across the site from beyond Elbow.'],
-    ['pillar', '遗迹石柱', 'B Pillar', 'standing', [-1.64, 0, -17.75], [-5.25, -7.75], [-6, -8.5],
+    ['pillar', '遗迹石柱', 'B Pillar', 'standing', [-1.19, 0, -18.65], [-5.25, -7.75], [-6, -8.5],
       '残柱的多段柱面遮住中央偏左的低处。',
       'The facets of the ruined pillar conceal its left rear corner.'],
   ],
@@ -925,7 +903,7 @@ export const BREEZE_B_DEFENSE_ROUTE = buildRoute({
 ], [
   [0, [-1.75, -5.75], '从掩体拉出过远会同时看到近侧隧道、主道石窗。',
     'A wide swing brings B Tunnel and B Main Window into view together.'],
-  [2, [-6.25, -7.75], '从掩体拉出过远会同时看到遗迹石柱、主道石窗。',
+  [2, [-6.35, -7.75], '从掩体拉出过远会同时看到遗迹石柱、主道石窗。',
     'A wide swing brings B Pillar and B Main Window into view together.'],
 ]);
 

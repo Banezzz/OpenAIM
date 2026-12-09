@@ -96,7 +96,7 @@ export interface PreaimBoxSpec {
   center: Vec3Tuple;
   /** World-space dimensions [widthX, heightY, depthZ] in meters. */
   size: Vec3Tuple;
-  /** Whether this box blocks shots, line-of-sight, and player movement (default true except 'trim' / 'railing'). */
+  /** Include the box in movement and sightline AABBs (default true except 'trim' / 'railing'). Shots also intersect opaque meshes. */
   solidCover?: boolean;
   /** Optional bilingual structural placard label rendered in 3D greybox view. */
   labelZh?: string;
@@ -446,7 +446,7 @@ function portal(opts: PreaimPortalOptions, archetype: PreaimVisualArchetype, min
   return [
     landmarkPart(opts, 'left', [-(gap + w) / 2, h / 2, 0], [w, h, d], 'wall', archetype),
     landmarkPart(opts, 'right', [(gap + w) / 2, h / 2, 0], [w, h, d], 'wall', archetype),
-    landmarkPart(opts, 'lintel', [0, h + t / 2, 0], [gap + 2 * w, t, d], 'trim', 'roof_slab', false, 'roof'),
+    landmarkPart(opts, 'lintel', [0, h + t / 2, 0], [gap + 2 * w, t, d], 'trim', 'roof_slab', true, 'roof'),
   ];
 }
 
@@ -455,7 +455,7 @@ export function createArchwayPortalBoxes(opts: PreaimPortalOptions): PreaimBoxSp
 }
 
 export function createHollowTubeContainerBoxes(opts: PreaimPortalOptions): PreaimBoxSpec[] {
-  return portal({ surface: 'container', ...opts }, 'container_wall', 2.25, 5, 0.16);
+  return portal({ surface: 'container', ...opts }, 'container_wall', 2.35, 5, 0.16);
 }
 
 export function createSteppedPyramidBoxes(opts: PreaimLandmarkOptions & {
@@ -518,4 +518,40 @@ export function createEnclosedRoomBoxes(opts: PreaimLandmarkOptions & {
       accentHex: opts.accentHex
     }]
   };
+}
+
+/**
+ * Determines whether a `PreaimBoxSpec` acts as solid physical cover for LOS and movement.
+ */
+export function isSolidCoverBox(spec: PreaimBoxSpec): boolean {
+  if (typeof spec.solidCover === 'boolean') {
+    return spec.solidCover;
+  }
+  return spec.kind !== 'trim' && spec.kind !== 'railing';
+}
+
+/**
+ * Builds pure AABB cover boxes for a route (1:1 identical to `PreaimMapBuilder`'s `THREE.Box3[]`).
+ */
+export function computeRouteCoverBoxes(route: PreaimMapRoute): AabbBox[] {
+  const out: AabbBox[] = [];
+  for (let i = 0; i < route.boxes.length; i++) {
+    const b = route.boxes[i];
+    if (!isSolidCoverBox(b)) continue;
+    const hx = b.size[0] * 0.5;
+    const hy = b.size[1] * 0.5;
+    const hz = b.size[2] * 0.5;
+    out.push({
+      min: { x: b.center[0] - hx, y: b.center[1] - hy, z: b.center[2] - hz },
+      max: { x: b.center[0] + hx, y: b.center[1] + hy, z: b.center[2] + hz },
+    });
+  }
+  for (const zone of route.floorZones) {
+    if (zone.walkable === false || zone.elevationY <= route.baseFloorY + 0.01) continue;
+    out.push({
+      min: { x: zone.xRange[0], y: route.baseFloorY, z: zone.zRange[0] },
+      max: { x: zone.xRange[1], y: zone.elevationY, z: zone.zRange[1] },
+    });
+  }
+  return out;
 }

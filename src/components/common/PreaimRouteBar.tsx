@@ -286,7 +286,7 @@ export function PreaimRouteBar({
                     type="button"
                     disabled={!interactive}
                     onClick={() => interactive && onSelectRoute(r.id)}
-                    title={isEn ? r.summaryEn : r.summaryZh}
+                    title={teachingMode ? (isEn ? r.summaryEn : r.summaryZh) : undefined}
                     className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-semibold leading-none transition-colors disabled:cursor-default"
                     style={
                       selected
@@ -412,7 +412,7 @@ export function PreaimRouteBar({
         {activeAngle && (
           <div className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5">
             <span className="font-mono-num text-[11px] font-bold text-teal-300">
-              {displayStepNum} / {totalAngles}
+              {teachingMode ? displayStepNum : clearedCount ?? clampedIdx} / {totalAngles}
             </span>
             <span className="text-white/25">·</span>
             <span className="font-semibold text-white">
@@ -420,9 +420,9 @@ export function PreaimRouteBar({
                 ? isEn
                   ? 'Route Cleared'
                   : '全路线已肃清'
-                : angleCalloutDisplay}
+                : teachingMode ? angleCalloutDisplay : isEn ? 'Exam Blind · Clear Remaining Angles' : '盲测考核 · 自主搜点清角'}
             </span>
-            {!isRouteCleared && (
+            {teachingMode && !isRouteCleared && (
               <span
                 className="rounded px-1.5 py-0.5 text-[9.5px] font-bold leading-none"
                 style={

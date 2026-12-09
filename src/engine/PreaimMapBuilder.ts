@@ -5,7 +5,6 @@ import {
   getFloorElevationAt,
   getPreaimFloorSurface,
   PREAIM_BIOMES,
-  isSolidCoverBox,
   type PreaimSurfaceKind,
   PREAIM_PLAYER_EYE_HEIGHT,
   type PreaimBoxSpec,
@@ -194,12 +193,10 @@ export function buildPreaimMapScene(
     x: number,
     y: number,
     z: number,
-    raycast = false,
   ): THREE.Mesh => {
     const mesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, h, d)), mat);
     mesh.position.set(x, y, z);
     parent.add(mesh);
-    if (raycast) envMeshes.push(mesh);
     return mesh;
   };
 
@@ -229,7 +226,6 @@ export function buildPreaimMapScene(
     plane.rotation.x = -Math.PI / 2;
     plane.position.set(cx, y, cz);
     archGroup.add(plane);
-    envMeshes.push(plane);
 
     if (withGrid && gridMat) {
       const gGeo = trackGeo(new THREE.PlaneGeometry(qw, qd));
@@ -297,14 +293,14 @@ export function buildPreaimMapScene(
             if (rim <= y) continue;
             addBoxMesh(archGroup, vertical ? 0.08 : hi - lo, rim - y,
               vertical ? hi - lo : 0.08, pillarMat, vertical ? edge + sign * 0.04 : mid,
-              (rim + y) / 2, vertical ? mid : edge + sign * 0.04, true);
+              (rim + y) / 2, vertical ? mid : edge + sign * 0.04);
           }
         }
       }
     } else if (y > route.baseFloorY + 0.01) {
       // Elevated walkable site platform block
       const h = y - route.baseFloorY;
-      addBoxMesh(archGroup, zw, h, zd, coverMat, cx, route.baseFloorY + h * 0.5, cz, true);
+      addBoxMesh(archGroup, zw, h, zd, coverMat, cx, route.baseFloorY + h * 0.5, cz).name = zone.id;
       addHorizontalFloorQuad(
         zone.xRange[0],
         zone.xRange[1],
@@ -326,7 +322,7 @@ export function buildPreaimMapScene(
       addFloatingPlacard(
         zone.labelZh, zone.labelEn,
         cx,
-        Math.max(route.baseFloorY, y) + 0.38,
+        y + 0.24,
         zone.zRange[1] - 0.25,
         accentHex,
         1.55,
@@ -372,7 +368,6 @@ export function buildPreaimMapScene(
       const wedgeGeo = trackGeo(createZSlopeWedgeGeometry(x0, x1, z0, z1, ramp.yAtMin, ramp.yAtMax, baseBottomY));
       const wedgeMesh = new THREE.Mesh(wedgeGeo, coverMat);
       archGroup.add(wedgeMesh);
-      envMeshes.push(wedgeMesh);
 
       const rise = ramp.yAtMax - ramp.yAtMin;
       const slopeLen = Math.hypot(d, rise);
@@ -387,7 +382,6 @@ export function buildPreaimMapScene(
       deckMesh.position.set(cx, (ramp.yAtMin + ramp.yAtMax) * 0.5, cz);
       deckMesh.name = ramp.id + '-deck';
       archGroup.add(deckMesh);
-      envMeshes.push(deckMesh);
 
       // Glowing side guide rails along the ramp
       const railGeo = trackGeo(new THREE.BoxGeometry(0.07, 0.045, slopeLen));
@@ -402,7 +396,6 @@ export function buildPreaimMapScene(
       const wedgeGeo = trackGeo(createXSlopeWedgeGeometry(x0, x1, z0, z1, ramp.yAtMin, ramp.yAtMax, baseBottomY));
       const wedgeMesh = new THREE.Mesh(wedgeGeo, coverMat);
       archGroup.add(wedgeMesh);
-      envMeshes.push(wedgeMesh);
 
       const rise = ramp.yAtMax - ramp.yAtMin;
       const slopeLen = Math.hypot(w, rise);
@@ -416,14 +409,13 @@ export function buildPreaimMapScene(
       deckMesh.position.set(cx, (ramp.yAtMin + ramp.yAtMax) * 0.5, cz);
       deckMesh.name = ramp.id + '-deck';
       archGroup.add(deckMesh);
-      envMeshes.push(deckMesh);
     }
 
     if (ramp.labelZh && ramp.labelEn) {
       addFloatingPlacard(
         ramp.labelZh, ramp.labelEn,
         cx,
-        Math.max(ramp.yAtMin, ramp.yAtMax) + 0.45,
+        getFloorElevationAt(route, cx, cz) + 0.24,
         cz,
         accentHex,
         1.5,
@@ -536,14 +528,36 @@ export function buildPreaimMapScene(
       spec.kind === 'pillar' || spec.kind === 'platform' ? biome.secondaryWallHex : biome.wallHex);
     const mat = spec.kind === 'railing' ? railingGlassMat :
       surfaceMaterial(spec.surface ?? (crate ? 'metal' : biome.wallSurface), hex);
-    const body = addBoxMesh(archGroup, w, h, d, mat, cx, cy, cz, isSolidCoverBox(spec));
-    body.name = spec.id;
-    const uv = body.geometry.getAttribute('uv');
-    // BoxGeometry emits four vertices for each of +/-X, +/-Y and +/-Z.
-    for (let i = 0; i < uv.count; i++) {
-      const face = Math.floor(i / 8);
-      uv.setXY(i, uv.getX(i) * (face === 0 ? d : w) / 3, uv.getY(i) * (face === 1 ? d : h) / 3);
+    const octagonal = spec.visualArchetype === 'octagonal_column';
+    let body: THREE.Mesh;
+    if (octagonal) {
+      // Cut equal distances from both axes so rectangular sections also have 45-degree faces.
+      const cut = Math.min(w, d) * (1 - Math.SQRT1_2);
+      const outline = new THREE.Shape();
+      const x = w / 2, z = d / 2;
+      outline.moveTo(-x + cut, -z);
+      outline.lineTo(x - cut, -z);
+      outline.lineTo(x, -z + cut);
+      outline.lineTo(x, z - cut);
+      outline.lineTo(x - cut, z);
+      outline.lineTo(-x + cut, z);
+      outline.lineTo(-x, z - cut);
+      outline.lineTo(-x, -z + cut);
+      outline.closePath();
+      const geometry = trackGeo(new THREE.ExtrudeGeometry(outline, { depth: h, bevelEnabled: false }));
+      geometry.rotateX(-Math.PI / 2).translate(0, -h / 2, 0);
+      body = new THREE.Mesh(geometry, mat);
+      body.position.set(cx, cy, cz);
+      archGroup.add(body);
+    } else {
+      body = addBoxMesh(archGroup, w, h, d, mat, cx, cy, cz);
+      const uv = body.geometry.getAttribute('uv');
+      for (let i = 0; i < uv.count; i++) {
+        const face = Math.floor(i / 8);
+        uv.setXY(i, uv.getX(i) * (face === 0 ? d : w) / 3, uv.getY(i) * (face === 1 ? d : h) / 3);
+      }
     }
+    body.name = spec.id;
 
     // Flush architectural relief uses normalized parts inside the source AABB.
     // Polygon offset lets coplanar outside faces read without widening a sightline.
@@ -608,6 +622,7 @@ export function buildPreaimMapScene(
         detail(0, -0.38, 0, 1, 0.10, 1);
         break;
       case 'octagonal_column':
+        break;
       case 'pagoda_tier':
         for (const y of [-0.40, 0.40]) detail(0, y, 0, 1, 0.05, 1, steelTrimMat);
         break;
@@ -616,13 +631,14 @@ export function buildPreaimMapScene(
           detail(0, 0.46, 0, 1, 0.08, 1);
         }
     }
-    if (spec.headLineTrim) {
+    if (spec.headLineTrim && !octagonal) {
       const localY = (getFloorElevationAt(route, cx, cz) + PREAIM_PLAYER_EYE_HEIGHT - cy) / h;
       if (Math.abs(localY) < 0.48) detail(0, localY, 0, 1, 0.016, 1, headTickMat);
     }
 
     if (spec.labelZh && spec.labelEn && !isPerimeter) {
-      const labelY =
+      const lowCover = spec.kind === 'head_glitch' || h <= 1.95;
+      const labelY = lowCover ? bottomY + Math.min(0.78, h * 0.55) :
         spec.kind === 'wall' && h > 3.6
           ? bottomY + 2.45
           : Math.min(ceilingY - 0.65, topY + 0.36);
@@ -635,7 +651,7 @@ export function buildPreaimMapScene(
         labelY,
         cz + dz * offset,
         accentHex,
-        1.48, yaw,
+        lowCover ? Math.min(1.48, w * Math.abs(dz) + d * Math.abs(dx)) : 1.48, yaw,
       );
     }
   }
@@ -1025,6 +1041,11 @@ export function buildPreaimMapScene(
 
   applySceneColors(sceneSettings);
   syncTeachingAndWaypoints();
+
+  archGroup.updateMatrixWorld(true);
+  archGroup.traverseVisible(object => {
+    if (object instanceof THREE.Mesh && !object.material.transparent) envMeshes.push(object);
+  });
 
   return {
     group,

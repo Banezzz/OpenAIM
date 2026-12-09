@@ -19,7 +19,6 @@ import {
   ROUTES_PACK_4,
   segmentIntersectsAabb,
   type AabbBox,
-  type PreaimBoxSpec,
   type PreaimShardRoute,
   type Vec3Tuple,
 } from '../preaimPack4';
@@ -71,8 +70,8 @@ function verifySlabSegmentHitsAabb(
   return tMax >= tMin;
 }
 
-function independentCoverBoxes(boxes: readonly PreaimBoxSpec[]): AabbBox[] {
-  return boxes
+function independentCoverBoxes(route: typeof ROUTES_PACK_4[number]): AabbBox[] {
+  return route.boxes
     .filter((b) => (typeof b.solidCover === 'boolean' ? b.solidCover : b.kind !== 'trim' && b.kind !== 'railing'))
     .map((b) => ({
       min: {
@@ -85,7 +84,11 @@ function independentCoverBoxes(boxes: readonly PreaimBoxSpec[]): AabbBox[] {
         y: b.center[1] + b.size[1] * 0.5,
         z: b.center[2] + b.size[2] * 0.5,
       },
-    }));
+    })).concat(route.floorZones.filter(zone => zone.walkable !== false && zone.elevationY > route.baseFloorY + 0.01)
+      .map(zone => ({
+        min: { x: zone.xRange[0], y: route.baseFloorY, z: zone.zRange[0] },
+        max: { x: zone.xRange[1], y: zone.elevationY, z: zone.zRange[1] },
+      })));
 }
 
 function pointInsideExpandedAabb(
@@ -239,7 +242,7 @@ describe('Pre-Aim Pack 4 (Sunset, Abyss, Corrode — Attack + Defense Routes)', 
       });
 
       it('connects spawn, stage and peek positions across walkable ground', () => {
-        const boxes = independentCoverBoxes(route.boxes);
+        const boxes = independentCoverBoxes(route);
         const points: Vec3Tuple[] = [
           [route.playerSpawn[0], route.playerSpawn[1], route.playerSpawn[2]],
           ...route.angles.flatMap(a => [a.safePos, a.peekPos]),
@@ -313,7 +316,7 @@ describe('Pre-Aim Pack 4 (Sunset, Abyss, Corrode — Attack + Defense Routes)', 
       });
 
       it('places player floor positions cleanly on walkable surfaces and target heads outside all solid cover', () => {
-        const coverBoxes = independentCoverBoxes(route.boxes);
+        const coverBoxes = independentCoverBoxes(route);
         expect(computeShardRouteCoverBoxes(route)).toEqual(coverBoxes);
 
         const { xMin, xMax, zMin, zMax, ceilingY } = route.arenaBounds;
@@ -378,7 +381,7 @@ describe('Pre-Aim Pack 4 (Sunset, Abyss, Corrode — Attack + Defense Routes)', 
       });
 
       it('proves safePos occlusion, peekPos clear LOS, 1.40m head-glitch torso shielding, and 1v1 slice isolation', () => {
-        const coverBoxes = independentCoverBoxes(route.boxes);
+        const coverBoxes = independentCoverBoxes(route);
 
         route.angles.forEach((angle, angleIdx) => {
           const headOffset =
@@ -421,8 +424,11 @@ describe('Pre-Aim Pack 4 (Sunset, Abyss, Corrode — Attack + Defense Routes)', 
             const torsoShielded = coverBoxes.some((box) =>
               verifySlabSegmentHitsAabb(peekEye, torsoPos, box),
             );
-            const waistHigh = independentCoverBoxes(route.boxes.filter(b => b.kind === 'head_glitch' &&
-              Math.abs(b.size[1] - 1.4) < 1e-6));
+            const waistHigh = independentCoverBoxes({
+              ...route,
+              boxes: route.boxes.filter(b => b.kind === 'head_glitch' && Math.abs(b.size[1] - 1.4) < 1e-6),
+              floorZones: [],
+            });
             expect(waistHigh.some(b => verifySlabSegmentHitsAabb(peekEye, [headPos[0], angle.position[1] + 1, headPos[2]], b)),
               angle.id + ' uses 1.40m cover').toBe(true);
             expect(torsoShielded, `${angle.id} torso must be shielded behind head_glitch cover`).toBe(
@@ -440,7 +446,7 @@ describe('Pre-Aim Pack 4 (Sunset, Abyss, Corrode — Attack + Defense Routes)', 
       });
 
       it('proves at least 2 valid overPeekProbes simultaneously expose >= 2 uncleared angles', () => {
-        const coverBoxes = independentCoverBoxes(route.boxes);
+        const coverBoxes = independentCoverBoxes(route);
         expect(route.overPeekProbes.length).toBeGreaterThanOrEqual(2);
 
         for (const probe of route.overPeekProbes) {

@@ -14,6 +14,16 @@ function bilingual(zh: string, en: string) {
   expect(en).not.toMatch(cjk);
 }
 
+type Point = { x: number; y: number; z: number };
+
+export function headSamples(eye: Point, head: Point, lateral = 0.15, crown = 0.14): Point[] {
+  const dx = head.x - eye.x, dz = head.z - eye.z;
+  const length = Math.hypot(dx, dz);
+  const sideX = dz * lateral / length, sideZ = -dx * lateral / length;
+  return [head, { x: head.x + sideX, y: head.y, z: head.z + sideZ },
+    { x: head.x - sideX, y: head.y, z: head.z - sideZ }, { ...head, y: head.y + crown }];
+}
+
 export function assertAuthenticRouteInvariants(route: PreaimMapRoute, minClearance = 0.40): void {
   expect(route.angles.length).toBeGreaterThanOrEqual(6);
   expect(route.angles.length).toBeLessThanOrEqual(8);
@@ -28,6 +38,12 @@ export function assertAuthenticRouteInvariants(route: PreaimMapRoute, minClearan
     if (item.labelEn !== undefined || item.labelZh !== undefined) {
       bilingual(item.labelZh ?? '', item.labelEn ?? '');
     }
+  }
+  for (const box of route.boxes.filter(b => b.id.endsWith('-lintel'))) {
+    expect(box.solidCover, box.id).toBe(true);
+    expect(box.minimapRole, box.id).toBe('roof');
+    const floor = getFloorElevationAt(route, box.center[0], box.center[2]);
+    expect(box.center[1] - box.size[1] / 2 - floor + 1e-8, box.id).toBeGreaterThanOrEqual(2.35);
   }
   const boxes = computeRouteCoverBoxes(route);
   const checkFloor = ([x, y, z]: readonly number[]) => {
@@ -64,7 +80,14 @@ export function assertAuthenticRouteInvariants(route: PreaimMapRoute, minClearan
     }
     const safe = getPlayerEyeAt(route, angle.safePos[0], angle.safePos[2]);
     const peek = getPlayerEyeAt(route, angle.peekPos[0], angle.peekPos[2]);
-    expect(hasLineOfSight(safe, head, boxes), angle.id).toBe(false);
+    for (const [j, defender] of route.angles.entries()) {
+      if (j < i) continue;
+      const target = getDefenderHeadPosition(defender);
+      for (const eye of j === i ? [safe] : [safe, peek]) {
+        expect(headSamples(eye, target).some(point => hasLineOfSight(eye, point, boxes)),
+          `${angle.id} ${eye === safe ? 'safe' : 'peek'} exposes ${defender.id}`).toBe(false);
+      }
+    }
     expect(hasLineOfSight(peek, head, boxes), angle.id).toBe(true);
     expect(evaluateOverPeekExposure(peek, route.angles.slice(i), boxes).exposedAngleIds).toEqual([angle.id]);
     if (angle.stance === 'head_glitch') {
