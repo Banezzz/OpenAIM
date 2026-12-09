@@ -1,5 +1,9 @@
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { WEAPON_SPECS } from '../defaults';
+import { TunerModal } from '../../components/modals/TunerModal';
+import { DEFAULT_SETTINGS, WEAPON_SPECS } from '../defaults';
+import { BUILTIN_SCENARIOS } from '../scenarios';
 import {
   ALL_SCOPE_MODE_OPTIONS,
   formatScopeModeLabel,
@@ -13,6 +17,7 @@ import {
   resolveScopeReleaseZoom,
   SCOPE_MODE_OPTIONS,
 } from '../sniperScope';
+import { createTunerSession } from '../tuner';
 
 const CJK_REGEX = /[\u4e00-\u9fff]/;
 
@@ -192,3 +197,104 @@ describe('sniperScope pure state transitions', () => {
   });
 });
 
+describe('TunerModal inline Sniper Scope Mode selector', () => {
+  const noop = () => {};
+
+  it('renders the 2-way Sniper Scope Mode toggle in both Setup and Trial views (zh-CN & en-US)', () => {
+    const zhSettings = {
+      ...DEFAULT_SETTINGS,
+      display: { ...DEFAULT_SETTINGS.display, language: 'zh-CN' as const },
+      controls: { ...DEFAULT_SETTINGS.controls, adsMode: 'toggle' as const },
+    };
+
+    const setupHtmlZh = renderToStaticMarkup(
+      React.createElement(TunerModal, {
+        open: true,
+        session: null,
+        settings: zhSettings,
+        scenarios: BUILTIN_SCENARIOS,
+        initialSetupMode: 'sniper',
+        onClose: noop,
+        onStartSession: noop,
+        onLaunchTrial: noop,
+        onSubmitChoice: noop,
+        onApplyRecommendation: noop,
+        onResetSession: noop,
+      }),
+    );
+
+    expect(setupHtmlZh).toContain('长按开镜（按住右键）');
+    expect(setupHtmlZh).toContain('单击开/关镜（点按切换）');
+
+    const sniperSession = createTunerSession({
+      mode: 'sniper',
+      baseSens: 1.0,
+      totalRounds: 7,
+      trialDurationSec: 18,
+      rng: () => 0.25,
+    });
+
+    const enSettings = {
+      ...DEFAULT_SETTINGS,
+      display: { ...DEFAULT_SETTINGS.display, language: 'en-US' as const },
+      controls: { ...DEFAULT_SETTINGS.controls, adsMode: 'hold' as const },
+    };
+
+    const trialHtmlEn = renderToStaticMarkup(
+      React.createElement(TunerModal, {
+        open: true,
+        session: sniperSession,
+        settings: enSettings,
+        scenarios: BUILTIN_SCENARIOS,
+        onClose: noop,
+        onStartSession: noop,
+        onLaunchTrial: noop,
+        onSubmitChoice: noop,
+        onApplyRecommendation: noop,
+        onResetSession: noop,
+      }),
+    );
+
+    expect(trialHtmlEn).toContain('Hold RMB to Scope');
+    expect(trialHtmlEn).toContain('Click RMB Toggle (Open/Close)');
+    // Strip shared ModalShell close button aria-label before asserting zero CJK inside TunerModal body
+    expect(CJK_REGEX.test(trialHtmlEn.replace('aria-label="关闭弹窗"', ''))).toBe(false);
+
+    const setupHtmlEn = renderToStaticMarkup(
+      React.createElement(TunerModal, {
+        open: true,
+        session: null,
+        settings: enSettings,
+        scenarios: BUILTIN_SCENARIOS,
+        initialSetupMode: 'sniper',
+        onClose: noop,
+        onStartSession: noop,
+        onLaunchTrial: noop,
+        onSubmitChoice: noop,
+        onApplyRecommendation: noop,
+        onResetSession: noop,
+      }),
+    );
+    expect(setupHtmlEn).toContain('Hold RMB to Scope');
+    expect(setupHtmlEn).toContain('Click RMB Toggle (Open/Close)');
+    expect(CJK_REGEX.test(setupHtmlEn.replace('aria-label="关闭弹窗"', ''))).toBe(false);
+
+    // Basic mode setup does not render sniper scope selector
+    const basicSetupHtml = renderToStaticMarkup(
+      React.createElement(TunerModal, {
+        open: true,
+        session: null,
+        settings: enSettings,
+        scenarios: BUILTIN_SCENARIOS,
+        initialSetupMode: 'basic',
+        onClose: noop,
+        onStartSession: noop,
+        onLaunchTrial: noop,
+        onSubmitChoice: noop,
+        onApplyRecommendation: noop,
+        onResetSession: noop,
+      }),
+    );
+    expect(basicSetupHtml).not.toContain('Hold RMB to Scope');
+  });
+});
