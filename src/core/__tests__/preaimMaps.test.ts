@@ -8,6 +8,7 @@ import {
   computeRouteCoverBoxes,
   decomposePreaimError,
   evaluateOverPeekExposure,
+  formatPreaimSideLabel,
   formatPreaimStanceLabel,
   getDefenderHeadPosition,
   getFloorElevationAt,
@@ -49,15 +50,34 @@ function horizDistToBox(x: number, z: number, box: AabbBox): number {
 }
 
 describe('Valorant Multi-Map Pre-Aim Registry & Bilingual Metadata', () => {
-  it('ships 3 classic Valorant maps x 2 golden routes = 6 routes and 38-42 authentic angles', () => {
-    expect(PREAIM_MAPS).toHaveLength(3);
-    expect(PREAIM_MAPS.map((m) => m.id)).toEqual(['ascent', 'bind', 'haven']);
-    expect(PREAIM_ROUTES).toHaveLength(6);
+  it('ships all 12 official Valorant maps and 30 Attack/Defense routes (15 Attack + 15 Defense)', () => {
+    expect(PREAIM_MAPS).toHaveLength(12);
+    expect(PREAIM_MAPS.map((m) => m.id)).toEqual([
+      'ascent',
+      'bind',
+      'haven',
+      'split',
+      'icebox',
+      'breeze',
+      'fracture',
+      'pearl',
+      'lotus',
+      'sunset',
+      'abyss',
+      'corrode',
+    ]);
+    expect(PREAIM_ROUTES).toHaveLength(30);
+    expect(PREAIM_ROUTES.filter((r) => r.side === 'attack')).toHaveLength(15);
+    expect(PREAIM_ROUTES.filter((r) => r.side === 'defense')).toHaveLength(15);
 
     let totalAngles = 0;
     for (const map of PREAIM_MAPS) {
       const mapRoutes = getPreaimRoutesForMap(map.id);
-      expect(mapRoutes).toHaveLength(2);
+      const attackRoutes = getPreaimRoutesForMap(map.id, 'attack');
+      const defenseRoutes = getPreaimRoutesForMap(map.id, 'defense');
+      expect(attackRoutes.length).toBeGreaterThanOrEqual(1);
+      expect(defenseRoutes.length).toBeGreaterThanOrEqual(1);
+      expect(mapRoutes.length).toBe(attackRoutes.length + defenseRoutes.length);
       expect(getPreaimMapById(map.id).id).toBe(map.id);
       for (const route of mapRoutes) {
         expect(getPreaimRouteById(route.id).id).toBe(route.id);
@@ -67,11 +87,14 @@ describe('Valorant Multi-Map Pre-Aim Registry & Bilingual Metadata', () => {
       }
     }
 
-    expect(totalAngles).toBeGreaterThanOrEqual(38);
-    expect(totalAngles).toBeLessThanOrEqual(42);
+    expect(totalAngles).toBe(184);
   });
 
   it('enforces complete zh-CN / en-US metadata with zero CJK characters in English strings', () => {
+    for (const side of ['attack', 'defense'] as const) {
+      expect(HAS_HAN_REGEX.test(formatPreaimSideLabel(side, 'zh-CN'))).toBe(true);
+      expect(CJK_REGEX.test(formatPreaimSideLabel(side, 'en-US'))).toBe(false);
+    }
     for (const stance of ['standing', 'crouch', 'head_glitch'] as const) {
       expect(HAS_HAN_REGEX.test(formatPreaimStanceLabel(stance, 'zh-CN'))).toBe(true);
       expect(CJK_REGEX.test(formatPreaimStanceLabel(stance, 'en-US'))).toBe(false);

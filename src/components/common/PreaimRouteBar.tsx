@@ -1,6 +1,7 @@
 import React from 'react';
-import { AlertTriangle, Crosshair, Eye, MapPin } from 'lucide-react';
+import { AlertTriangle, Crosshair, Eye, MapPin, Shield, Swords } from 'lucide-react';
 import {
+  formatPreaimSideLabel,
   formatPreaimStanceLabel,
   getPreaimMapById,
   getPreaimRouteById,
@@ -10,6 +11,7 @@ import {
   type PreaimMapId,
   type PreaimErrorDecomposition as PreaimSplitError,
   type PreaimRouteId,
+  type PreaimSide,
 } from '../../core/preaimMaps';
 import type { AppLanguage } from '../../core/types';
 
@@ -92,7 +94,9 @@ export function PreaimRouteBar({
   const isEn = lang === 'en-US';
   const route = getPreaimRouteById(routeId);
   const activeMap = getPreaimMapById(route.mapId);
-  const mapRoutes = getPreaimRoutesForMap(route.mapId);
+  const activeSide: PreaimSide = route.side;
+  const sideRoutes = getPreaimRoutesForMap(route.mapId, activeSide);
+  const mapRoutes = sideRoutes.length > 0 ? sideRoutes : getPreaimRoutesForMap(route.mapId);
 
   const totalAngles = route.angles.length;
   const clampedIdx = Math.max(0, Math.min(totalAngles - 1, currentAngleIndex));
@@ -105,7 +109,17 @@ export function PreaimRouteBar({
 
   const handleSelectMap = (mapId: PreaimMapId): void => {
     if (!interactive || mapId === route.mapId) return;
-    const candidateRoutes = getPreaimRoutesForMap(mapId);
+    const sameSideRoutes = getPreaimRoutesForMap(mapId, activeSide);
+    const candidateRoutes =
+      sameSideRoutes.length > 0 ? sameSideRoutes : getPreaimRoutesForMap(mapId);
+    if (candidateRoutes.length > 0) {
+      onSelectRoute(candidateRoutes[0].id);
+    }
+  };
+
+  const handleSelectSide = (nextSide: PreaimSide): void => {
+    if (!interactive || nextSide === activeSide) return;
+    const candidateRoutes = getPreaimRoutesForMap(route.mapId, nextSide);
     if (candidateRoutes.length > 0) {
       onSelectRoute(candidateRoutes[0].id);
     }
@@ -147,62 +161,125 @@ export function PreaimRouteBar({
         </div>
       )}
 
-      {/* Main Tactical Selector & Live Progress Bar */}
+      {/* 12-Map Valorant Selector Strip (Pre-Start & Pause) */}
+      {!compact && (
+        <div
+          className="flex max-w-[920px] flex-wrap items-center justify-center gap-1 rounded-xl border border-white/14 bg-[#0A0F15]/84 px-2 py-1 text-[10.5px] text-slate-200 shadow-lg backdrop-blur-md"
+          role="group"
+          aria-label={isEn ? 'Select Valorant map' : '选择无畏契约地图'}
+        >
+          {PREAIM_MAPS.map((m) => {
+            const selected = m.id === activeMap.id;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                disabled={!interactive}
+                onClick={() => handleSelectMap(m.id)}
+                title={isEn ? `${m.nameEn} · ${m.regionEn}` : `${m.nameZh} · ${m.regionZh}`}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-semibold leading-tight transition-colors disabled:cursor-default"
+                style={
+                  selected
+                    ? {
+                        backgroundColor: 'rgba(255, 255, 255, 0.13)',
+                        borderColor: m.accentHex,
+                        color: '#F8FAFC',
+                      }
+                    : {
+                        backgroundColor: 'rgba(255, 255, 255, 0.025)',
+                        borderColor: 'rgba(255, 255, 255, 0.06)',
+                        color: '#94A3B8',
+                      }
+                }
+              >
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{
+                    backgroundColor: selected ? m.accentHex : '#475569',
+                    boxShadow: selected ? `0 0 6px ${m.accentHex}` : 'none',
+                  }}
+                />
+                <span>{isEn ? m.nameEn : m.nameZh}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Main Tactical Side/Route Selector & Live Progress Bar */}
       <div className="flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-xl border border-white/14 bg-[#0A0F15]/84 px-2.5 py-1.5 text-[11px] text-slate-200 shadow-xl backdrop-blur-md">
-        {/* Map Switcher (Ascent / Bind / Haven) */}
+        {/* Attack / Defense Side Filter + Route Switcher */}
         {!compact && (
           <>
             <div
-              className="flex items-center gap-1 rounded-lg bg-white/[0.04] p-0.5"
+              className="inline-flex items-center rounded-lg border border-white/12 bg-white/[0.04] p-0.5"
               role="group"
-              aria-label={isEn ? 'Select Valorant map' : '选择无畏契约地图'}
+              aria-label={isEn ? 'Select tactical side' : '选择攻防阵营'}
             >
-              {PREAIM_MAPS.map((m) => {
-                const selected = m.id === activeMap.id;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    disabled={!interactive}
-                    onClick={() => handleSelectMap(m.id)}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold leading-none transition-colors disabled:cursor-default"
-                    style={
-                      selected
-                        ? {
-                            backgroundColor: 'rgba(255, 255, 255, 0.12)',
-                            borderColor: m.accentHex,
-                            color: '#F8FAFC',
-                          }
-                        : {
-                            backgroundColor: 'transparent',
-                            borderColor: 'transparent',
-                            color: '#94A3B8',
-                          }
-                    }
-                  >
-                    <span
-                      className="h-1.5 w-1.5 rounded-full"
-                      style={{
-                        backgroundColor: selected ? m.accentHex : '#475569',
-                        boxShadow: selected ? `0 0 6px ${m.accentHex}` : 'none',
-                      }}
-                    />
-                    <span>{isEn ? m.nameEn : m.nameZh}</span>
-                  </button>
-                );
-              })}
+              <button
+                type="button"
+                disabled={!interactive}
+                onClick={() => handleSelectSide('attack')}
+                title={
+                  isEn
+                    ? 'Attacker site entry & sequential angle clearing'
+                    : '进攻方进点搜点与逐角切线排点'
+                }
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-semibold leading-tight transition-colors disabled:cursor-default"
+                style={
+                  activeSide === 'attack'
+                    ? {
+                        backgroundColor: 'rgba(255, 70, 85, 0.25)',
+                        color: '#FFE4E6',
+                      }
+                    : {
+                        backgroundColor: 'transparent',
+                        color: '#94A3B8',
+                      }
+                }
+              >
+                <Swords className="h-3 w-3" />
+                <span>{formatPreaimSideLabel('attack', lang)}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={!interactive}
+                onClick={() => handleSelectSide('defense')}
+                title={
+                  isEn
+                    ? 'Defender retake clearing & post-plant anti-peek angles'
+                    : '防守方回防反清与残局下包后反架排点'
+                }
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-semibold leading-tight transition-colors disabled:cursor-default"
+                style={
+                  activeSide === 'defense'
+                    ? {
+                        backgroundColor: 'rgba(56, 189, 248, 0.24)',
+                        color: '#E0F2FE',
+                      }
+                    : {
+                        backgroundColor: 'transparent',
+                        color: '#94A3B8',
+                      }
+                }
+              >
+                <Shield className="h-3 w-3" />
+                <span>{formatPreaimSideLabel('defense', lang)}</span>
+              </button>
             </div>
 
             <span className="h-4 w-[1px] bg-white/12" />
 
-            {/* Route Switcher (2 Golden Attacking Routes per Map) */}
+            {/* Route Switcher for Active Map & Side */}
             <div
               className="flex items-center gap-1"
               role="group"
-              aria-label={isEn ? 'Select attacking route' : '选择黄金进攻清点路线'}
+              aria-label={isEn ? 'Select tactical pre-aim route' : '选择战术预瞄路线'}
             >
               {mapRoutes.map((r) => {
                 const selected = r.id === route.id;
+                const isDef = r.side === 'defense';
                 return (
                   <button
                     key={r.id}
@@ -210,13 +287,17 @@ export function PreaimRouteBar({
                     disabled={!interactive}
                     onClick={() => interactive && onSelectRoute(r.id)}
                     title={isEn ? r.summaryEn : r.summaryZh}
-                    className="cursor-pointer rounded-md border px-2 py-1 text-[11px] font-semibold leading-none transition-colors disabled:cursor-default"
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-semibold leading-none transition-colors disabled:cursor-default"
                     style={
                       selected
                         ? {
-                            backgroundColor: 'rgba(0, 185, 170, 0.24)',
-                            borderColor: 'rgba(45, 212, 191, 0.78)',
-                            color: '#CCFBF1',
+                            backgroundColor: isDef
+                              ? 'rgba(56, 189, 248, 0.22)'
+                              : 'rgba(0, 185, 170, 0.24)',
+                            borderColor: isDef
+                              ? 'rgba(56, 189, 248, 0.8)'
+                              : 'rgba(45, 212, 191, 0.78)',
+                            color: isDef ? '#E0F2FE' : '#CCFBF1',
                           }
                         : {
                             backgroundColor: 'rgba(255, 255, 255, 0.04)',
@@ -225,7 +306,23 @@ export function PreaimRouteBar({
                           }
                     }
                   >
-                    {isEn ? r.nameEn : r.nameZh}
+                    <span
+                      className="rounded px-1 py-0.5 text-[9px] font-bold tracking-wider uppercase"
+                      style={
+                        isDef
+                          ? {
+                              backgroundColor: 'rgba(56, 189, 248, 0.2)',
+                              color: '#7DD3FC',
+                            }
+                          : {
+                              backgroundColor: 'rgba(255, 70, 85, 0.22)',
+                              color: '#FDA4AF',
+                            }
+                      }
+                    >
+                      {isEn ? (isDef ? 'DEF' : 'ATK') : isDef ? '守' : '攻'}
+                    </span>
+                    <span>{isEn ? r.nameEn : r.nameZh}</span>
                   </button>
                 );
               })}
@@ -235,15 +332,15 @@ export function PreaimRouteBar({
           </>
         )}
 
-        {/* Compact Map/Route Tag during active run */}
+        {/* Compact Map/Side/Route Tag during active run */}
         {compact && (
           <>
             <span className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.05] px-2 py-0.5 text-[10.5px] font-semibold text-slate-200">
               <MapPin className="h-3 w-3 text-teal-300" />
               <span>
                 {isEn
-                  ? `${activeMap.nameEn} · ${route.nameEn}`
-                  : `${activeMap.nameZh} · ${route.nameZh}`}
+                  ? `${activeMap.nameEn} · ${formatPreaimSideLabel(route.side, lang)} · ${route.nameEn}`
+                  : `${activeMap.nameZh} · ${formatPreaimSideLabel(route.side, lang)} · ${route.nameZh}`}
               </span>
             </span>
             <span className="h-3.5 w-[1px] bg-white/12" />

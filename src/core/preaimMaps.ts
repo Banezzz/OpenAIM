@@ -1,6 +1,22 @@
 import type { AppLanguage } from './types';
+import { MAP_META_PACK_1, ROUTES_PACK_1 } from './preaimPack1';
+import { MAP_META_PACK_2, ROUTES_PACK_2 } from './preaimPack2';
+import { MAP_META_PACK_3, ROUTES_PACK_3 } from './preaimPack3';
+import { MAP_META_PACK_4, ROUTES_PACK_4 } from './preaimPack4';
 
-export type PreaimMapId = 'ascent' | 'bind' | 'haven';
+export type PreaimMapId =
+  | 'ascent'
+  | 'bind'
+  | 'haven'
+  | 'split'
+  | 'icebox'
+  | 'breeze'
+  | 'fracture'
+  | 'pearl'
+  | 'lotus'
+  | 'sunset'
+  | 'abyss'
+  | 'corrode';
 
 export type PreaimRouteId =
   | 'ascent-a-main'
@@ -8,7 +24,33 @@ export type PreaimRouteId =
   | 'bind-a-short'
   | 'bind-b-long'
   | 'haven-a-long'
-  | 'haven-c-long';
+  | 'haven-c-long'
+  | 'ascent-a-retake'
+  | 'ascent-b-retake'
+  | 'bind-a-defense'
+  | 'bind-b-defense'
+  | 'haven-a-defense'
+  | 'haven-c-defense'
+  | 'split-a-attack'
+  | 'split-b-defense'
+  | 'icebox-a-attack'
+  | 'icebox-b-defense'
+  | 'breeze-a-attack'
+  | 'breeze-b-defense'
+  | 'fracture-a-attack'
+  | 'fracture-b-defense'
+  | 'pearl-b-attack'
+  | 'pearl-a-defense'
+  | 'lotus-a-attack'
+  | 'lotus-c-defense'
+  | 'sunset-b-attack'
+  | 'sunset-a-defense'
+  | 'abyss-a-attack'
+  | 'abyss-b-defense'
+  | 'corrode-a-attack'
+  | 'corrode-b-defense';
+
+export type PreaimSide = 'attack' | 'defense';
 
 export type PreaimStance = 'standing' | 'crouch' | 'head_glitch';
 
@@ -163,6 +205,7 @@ export interface PreaimMapMeta {
 export interface PreaimMapRoute {
   id: PreaimRouteId;
   mapId: PreaimMapId;
+  side: PreaimSide;
   nameZh: string;
   nameEn: string;
   calloutZh: string;
@@ -525,10 +568,10 @@ export function computeIdealAimAnglesRad(
 }
 
 // ============================================================================
-// Map Metadata Registry (3 Classic Valorant Maps)
+// Map Metadata Registry (All 12 Official Valorant Maps)
 // ============================================================================
 
-export const PREAIM_MAPS: readonly PreaimMapMeta[] = [
+const BASE_CLASSIC_MAPS: readonly PreaimMapMeta[] = [
   {
     id: 'ascent',
     nameZh: '亚海悬城',
@@ -560,6 +603,21 @@ export const PREAIM_MAPS: readonly PreaimMapMeta[] = [
     routeIds: ['haven-a-long', 'haven-c-long'],
   },
 ] as const;
+
+export const PREAIM_MAPS: readonly PreaimMapMeta[] = [
+  ...BASE_CLASSIC_MAPS.map((baseMap) => {
+    const defenseMeta = MAP_META_PACK_1.find((m) => m.id === baseMap.id);
+    return {
+      ...baseMap,
+      routeIds: defenseMeta
+        ? ([...baseMap.routeIds, ...defenseMeta.routeIds] as readonly PreaimRouteId[])
+        : baseMap.routeIds,
+    };
+  }),
+  ...(MAP_META_PACK_2 as readonly PreaimMapMeta[]),
+  ...(MAP_META_PACK_3 as readonly PreaimMapMeta[]),
+  ...(MAP_META_PACK_4 as readonly PreaimMapMeta[]),
+];
 
 // ============================================================================
 // Perimeter Enclosure Helper
@@ -619,6 +677,7 @@ const ASCENT_A_BOUNDS: PreaimArenaBounds = {
 const ASCENT_A_MAIN_ROUTE: PreaimMapRoute = {
   id: 'ascent-a-main',
   mapId: 'ascent',
+  side: 'attack',
   nameZh: 'A 大进点',
   nameEn: 'A Main Entry',
   calloutZh: '红酒 → 树屋门 → 发电机 → 二楼/骰子',
@@ -937,6 +996,7 @@ const ASCENT_B_BOUNDS: PreaimArenaBounds = {
 const ASCENT_B_MAIN_ROUTE: PreaimMapRoute = {
   id: 'ascent-b-main',
   mapId: 'ascent',
+  side: 'attack',
   nameZh: 'B 大进点',
   nameEn: 'B Main Entry',
   calloutZh: '拱门 → 台阶/市场 → 走廊 → 下沉包点/船屋',
@@ -1257,6 +1317,7 @@ const BIND_A_BOUNDS: PreaimArenaBounds = {
 const BIND_A_SHORT_ROUTE: PreaimMapRoute = {
   id: 'bind-a-short',
   mapId: 'bind',
+  side: 'attack',
   nameZh: 'A 短推进',
   nameEn: 'A Short Push',
   calloutZh: '小黑屋 → 近点箱 → 卡车 → 三箱/浴室/高塔',
@@ -1534,6 +1595,7 @@ const BIND_B_BOUNDS: PreaimArenaBounds = {
 const BIND_B_LONG_ROUTE: PreaimMapRoute = {
   id: 'bind-b-long',
   mapId: 'bind',
+  side: 'attack',
   nameZh: 'B 长进点',
   nameEn: 'B Long Entry',
   calloutZh: '花园口 → 手肘 → 包点柱 → 后点/大厅/警家',
@@ -1811,6 +1873,7 @@ const HAVEN_A_BOUNDS: PreaimArenaBounds = {
 const HAVEN_A_LONG_ROUTE: PreaimMapRoute = {
   id: 'haven-a-long',
   mapId: 'haven',
+  side: 'attack',
   nameZh: 'A 长接斜坡',
   nameEn: 'A Long & Ramp',
   calloutZh: 'A 长拐角 → 沙袋 → 斜坡顶 → 包点/桥下/二楼窗',
@@ -2163,6 +2226,7 @@ const HAVEN_C_BOUNDS: PreaimArenaBounds = {
 const HAVEN_C_LONG_ROUTE: PreaimMapRoute = {
   id: 'haven-c-long',
   mapId: 'haven',
+  side: 'attack',
   nameZh: 'C 长清点',
   nameEn: 'C Long Execution',
   calloutZh: '左侧凹槽 → 前台子 → 木头/车库 → 后高台/深角',
@@ -2464,7 +2528,11 @@ export const PREAIM_ROUTES: readonly PreaimMapRoute[] = [
   BIND_B_LONG_ROUTE,
   HAVEN_A_LONG_ROUTE,
   HAVEN_C_LONG_ROUTE,
-] as const;
+  ...(ROUTES_PACK_1 as readonly PreaimMapRoute[]),
+  ...(ROUTES_PACK_2 as readonly PreaimMapRoute[]),
+  ...(ROUTES_PACK_3 as readonly PreaimMapRoute[]),
+  ...(ROUTES_PACK_4 as readonly PreaimMapRoute[]),
+];
 
 export const DEFAULT_PREAIM_MAP_ID: PreaimMapId = 'ascent';
 export const DEFAULT_PREAIM_ROUTE_ID: PreaimRouteId = 'ascent-a-main';
@@ -2477,6 +2545,10 @@ const MAP_BY_ID = new Map<PreaimMapId, PreaimMapMeta>(
   PREAIM_MAPS.map((map) => [map.id, map]),
 );
 
+export function isPreaimRouteId(value: unknown): value is PreaimRouteId {
+  return typeof value === 'string' && ROUTE_BY_ID.has(value as PreaimRouteId);
+}
+
 export function getPreaimMapById(mapId: PreaimMapId): PreaimMapMeta {
   return MAP_BY_ID.get(mapId) ?? PREAIM_MAPS[0];
 }
@@ -2485,8 +2557,28 @@ export function getPreaimRouteById(routeId: PreaimRouteId): PreaimMapRoute {
   return ROUTE_BY_ID.get(routeId) ?? ASCENT_A_MAIN_ROUTE;
 }
 
-export function getPreaimRoutesForMap(mapId: PreaimMapId): PreaimMapRoute[] {
-  return PREAIM_ROUTES.filter((r) => r.mapId === mapId);
+export function getPreaimRoutesForMap(
+  mapId: PreaimMapId,
+  side?: PreaimSide,
+): PreaimMapRoute[] {
+  return PREAIM_ROUTES.filter((r) => r.mapId === mapId && (!side || r.side === side));
+}
+
+export function formatPreaimSideLabel(
+  side: PreaimSide,
+  lang: AppLanguage,
+  variant: 'short' | 'full' = 'short',
+): string {
+  if (lang === 'en-US') {
+    if (variant === 'full') {
+      return side === 'defense' ? 'Defense Retake' : 'Attack Entry';
+    }
+    return side === 'defense' ? 'Defense' : 'Attack';
+  }
+  if (variant === 'full') {
+    return side === 'defense' ? '防守方回防' : '进攻方进点';
+  }
+  return side === 'defense' ? '防守方' : '进攻方';
 }
 
 export function formatPreaimStanceLabel(stance: PreaimStance, lang: AppLanguage): string {
