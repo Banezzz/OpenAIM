@@ -8,14 +8,21 @@ import {
   Eye,
   EyeOff,
   Lock,
+  MousePointerClick,
   Play,
   RotateCcw,
   ShieldCheck,
   Sparkles,
   Trophy,
 } from 'lucide-react';
+import { localizeScenario, localizeScenarioName } from '../../core/catalogI18n';
 import { GAME_PRESETS } from '../../core/defaults';
 import { calcCmPer360, calcEdpi, getActiveSens, getYawForGame } from '../../core/sensitivity';
+import {
+  normalizePrimaryScopeMode,
+  type PrimaryScopeInputMode,
+  SCOPE_MODE_OPTIONS,
+} from '../../core/sniperScope';
 import { computeObjectiveTunerWinner } from '../../core/tuner';
 import type {
   AppSettings,
@@ -44,6 +51,8 @@ export interface TunerModalProps {
   onSubmitChoice: (chosen: 'A' | 'B') => void;
   onApplyRecommendation: (mode: TunerMode, value: number) => void;
   onResetSession: () => void;
+  onChangeAdsMode?: (mode: 'hold' | 'toggle') => void;
+  initialSetupMode?: TunerMode;
 }
 
 const MODE_CARDS: Array<{
@@ -66,7 +75,8 @@ const MODE_CARDS: Array<{
     spreadLabel: '初始 ±42%',
     spreadLabelEn: 'Initial ±42%',
     desc: '经典双向自适应区间盲测，综合定位、跟枪与往返项目，快速锁定最顺手的基础灵敏度。',
-    descEn: 'Adaptive A/B blind sweep across flicking, tracking, and return drills to lock in your base sensitivity.',
+    descEn:
+      'Adaptive A/B blind sweep across flicking, tracking, and return drills to lock in your base sensitivity.',
     drillsNote: '四目标 · 人物跟枪 · 单球连击 · 三目标 · 定点往返',
     drillsNoteEn: 'Four Targets · Bot Track · Single Chain · Three Targets · Center Return',
   },
@@ -78,7 +88,8 @@ const MODE_CARDS: Array<{
     spreadLabel: '初始 ±35%',
     spreadLabelEn: 'Initial ±35%',
     desc: '专门校准狙击镜灵敏度倍率（sniperMultiplier），重点打磨开镜瞬狙甩枪与架枪微调。',
-    descEn: 'Calibrates your scoped zoom sensitivity multiplier across quick-scope flicks and corner holds.',
+    descEn:
+      'Calibrates your scoped zoom sensitivity multiplier across quick-scope flicks and corner holds.',
     drillsNote: '瞬狙训练 · 架枪反应 · 定点往返',
     drillsNoteEn: 'Quick-Scope · Sniper Micro · Sniper Flick · Corner Hold',
   },
@@ -90,7 +101,8 @@ const MODE_CARDS: Array<{
     spreadLabel: '初始 ±14%',
     spreadLabelEn: 'Initial ±14%',
     desc: '针对已有稳定手感的玩家进行窄幅精细收敛，消除远距爆头过冲或欠冲。',
-    descEn: 'Narrow ±14% refinement for dialed-in players to eliminate distant headshot over- or undershooting.',
+    descEn:
+      'Narrow ±14% refinement for dialed-in players to eliminate distant headshot over- or undershooting.',
     drillsNote: '三目标微调 · 六目标 · 头线定位 · 疾变跟枪',
     drillsNoteEn: 'Three Targets Micro · Sixshot · Headshot Line · Reactive Track',
   },
@@ -104,12 +116,112 @@ const ROUND_PRESETS = [
 
 const DURATION_PRESETS = [12, 18, 25];
 
+function SniperScopeModeSelector({
+  mode,
+  isEn,
+  compact = false,
+  onChange,
+}: {
+  mode: PrimaryScopeInputMode;
+  isEn: boolean;
+  compact?: boolean;
+  onChange: (nextMode: PrimaryScopeInputMode) => void;
+}): React.ReactElement {
+  return (
+    <div
+      className={`rounded-xl bg-[var(--bg-card)] border border-[var(--accent-teal)]/45 shadow-[var(--shadow-card)] ${
+        compact ? 'p-3 space-y-2' : 'p-3.5 space-y-2.5'
+      }`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="w-6 h-6 rounded-lg bg-[var(--bg-dark)] text-[#2DD4BF] inline-flex items-center justify-center shrink-0">
+            <MousePointerClick className="w-3.5 h-3.5" />
+          </span>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold text-[var(--text-primary)]">
+                {isEn ? 'Sniper Scope Input (Right-Click)' : '狙击开镜触发方式（鼠标右键）'}
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-[var(--accent-teal-soft)] text-[var(--accent-teal)] text-[10px] font-bold">
+                {isEn ? 'Live Sync' : '即时生效'}
+              </span>
+            </div>
+            {!compact ? (
+              <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                {isEn
+                  ? 'Match your Valorant / CS2 scoping habit — Toggle mode closes scope immediately on the 2nd click without cycling into 5.0×.'
+                  : '还原你平时实战的右键开镜肌肉记忆；单击模式下第二次右键将立即关镜，不会误入冥驹 5.0× 二段镜。'}
+              </p>
+            ) : null}
+          </div>
+        </div>
+      </div>
+
+      <div
+        role="radiogroup"
+        aria-label={isEn ? 'Sniper Scope Input Mode' : '狙击开镜触发方式'}
+        className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-1 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-main)]"
+      >
+        {SCOPE_MODE_OPTIONS.map((opt) => {
+          const active = mode === opt.value;
+          const label = isEn ? opt.tunerLabelEn : opt.tunerLabelZh;
+          const desc = isEn ? opt.descEn : opt.descZh;
+          return (
+            <button
+              key={opt.value}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              onClick={() => onChange(opt.value)}
+              className={`text-left rounded-lg border transition-all cursor-pointer ${
+                compact ? 'px-3 py-2' : 'px-3.5 py-2.5'
+              } ${
+                active
+                  ? 'bg-[var(--bg-dark)] text-white border-[#00B9AA] ring-1 ring-[#00B9AA]/45 shadow-sm'
+                  : 'bg-[var(--bg-card)] text-[var(--text-primary)] border-[var(--border-main)] hover:border-[var(--accent-teal)]/55'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2 text-xs font-bold">
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      active
+                        ? 'bg-[#2DD4BF] shadow-[0_0_6px_rgba(45,212,191,0.8)]'
+                        : 'border border-[var(--border-strong)] bg-transparent'
+                    }`}
+                  />
+                  <span>{label}</span>
+                </span>
+                {active ? (
+                  <span className="px-1.5 py-0.5 rounded bg-[#00B9AA]/20 text-[#5EEAD4] text-[9px] font-bold tracking-wider uppercase shrink-0">
+                    {isEn ? 'ACTIVE' : '当前'}
+                  </span>
+                ) : null}
+              </div>
+              <p
+                className={`mt-1 text-[11px] leading-snug pl-4 ${
+                  active ? 'text-white/75' : 'text-[var(--text-muted)]'
+                }`}
+              >
+                {desc}
+              </p>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function BlindConvergenceSparkline({
   history,
   totalRounds,
+  isEn,
 }: {
   history: TunerRoundRecord[];
   totalRounds: number;
+  isEn: boolean;
 }): React.ReactElement | null {
   if (history.length === 0) return null;
   const w = 340;
@@ -141,9 +253,17 @@ function BlindConvergenceSparkline({
   return (
     <div className="p-3 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)] flex flex-col sm:flex-row items-center justify-between gap-3">
       <div className="text-[11px] shrink-0">
-        <div className="font-bold text-[var(--text-primary)]">区间收敛趋势（数值已隐藏）</div>
+        <div className="font-bold text-[var(--text-primary)]">
+          {isEn ? 'Bracket Convergence (Values Hidden)' : '区间收敛趋势（数值已隐藏）'}
+        </div>
         <div className="text-[var(--text-muted)]">
-          已完成 {history.length} 轮 · 区间收窄{' '}
+          {isEn ? (
+            <>
+              Completed {history.length} {history.length === 1 ? 'round' : 'rounds'} · Narrowed{' '}
+            </>
+          ) : (
+            <>已完成 {history.length} 轮 · 区间收窄 </>
+          )}
           <span className="font-mono-num font-semibold text-[var(--accent-teal)]">
             {narrowedPct}%
           </span>
@@ -176,8 +296,10 @@ function BlindConvergenceSparkline({
 
 function FullConvergenceChart({
   session,
+  isEn,
 }: {
   session: TunerSessionState;
+  isEn: boolean;
 }): React.ReactElement {
   const { history, baseSens, recommendedValue, mode } = session;
   const suffix = mode === 'sniper' ? '×' : '';
@@ -229,24 +351,31 @@ function FullConvergenceChart({
   return (
     <div className="p-4 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)] space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <span className="font-bold text-[var(--text-primary)]">PSA 区间收敛曲线（SVG）</span>
+        <span className="font-bold text-[var(--text-primary)]">
+          {isEn ? 'PSA Bracket Convergence Curve (SVG)' : 'PSA 区间收敛曲线（SVG）'}
+        </span>
         <div className="flex items-center gap-3 text-[10px] text-[var(--text-secondary)]">
           <span className="inline-flex items-center gap-1">
             <span className="w-3 h-2 rounded-xs bg-[#00B9AA]/30 border border-[#00B9AA]" />
-            A/B 搜索区间
+            {isEn ? 'A/B Search Bracket' : 'A/B 搜索区间'}
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="w-3 h-0.5 bg-[#FF4655]" />
-            收敛中心线
+            {isEn ? 'Center Estimate' : '收敛中心线'}
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="w-3 h-0.5 border-t border-dashed border-[var(--text-muted)]" />
-            初始基准
+            {isEn ? 'Initial Baseline' : '初始基准'}
           </span>
         </div>
       </div>
 
-      <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-52" role="img" aria-label="灵敏度收敛图表">
+      <svg
+        viewBox={`0 0 ${w} ${h}`}
+        className="w-full h-52"
+        role="img"
+        aria-label={isEn ? 'Sensitivity convergence chart' : '灵敏度收敛图表'}
+      >
         {/* Horizontal Grid & Y Labels */}
         {yTicks.map((val, idx) => {
           const y = yFor(val);
@@ -375,44 +504,56 @@ function FullConvergenceChart({
 function TrialTelemetryPeek({
   run,
   isWinner,
+  isEn,
 }: {
   run: RunTelemetry;
   isWinner: boolean;
+  isEn: boolean;
 }): React.ReactElement {
   return (
     <div className="mt-3 p-3 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-main)] space-y-1.5 text-[11px]">
       <div className="flex items-center justify-between">
-        <span className="font-semibold text-[var(--text-secondary)]">客观遥测摘要</span>
+        <span className="font-semibold text-[var(--text-secondary)]">
+          {isEn ? 'Objective Telemetry' : '客观遥测摘要'}
+        </span>
         {isWinner ? (
           <span className="px-1.5 py-0.5 rounded bg-[var(--accent-teal-soft)] text-[var(--accent-teal)] text-[10px] font-bold">
-            数据略优
+            {isEn ? 'Slight Edge' : '数据略优'}
           </span>
         ) : null}
       </div>
       <div className="grid grid-cols-2 gap-x-3 gap-y-1 font-mono-num">
         <div className="flex justify-between">
-          <span className="text-[var(--text-muted)]">得分</span>
+          <span className="text-[var(--text-muted)]">{isEn ? 'Score' : '得分'}</span>
           <span className="font-bold text-[var(--text-primary)]">{Math.round(run.score)}</span>
         </div>
         <div className="flex justify-between">
           <span className="text-[var(--text-muted)]">
-            {run.scoringMode === 'tracking' ? '跟枪率' : '命中率'}
+            {run.scoringMode === 'tracking'
+              ? isEn
+                ? 'Track %'
+                : '跟枪率'
+              : isEn
+                ? 'Accuracy'
+                : '命中率'}
           </span>
           <span className="font-bold text-[var(--text-primary)]">
             {(run.scoringMode === 'tracking' ? run.trackingPct : run.accuracyPct).toFixed(1)}%
           </span>
         </div>
         <div className="flex justify-between">
-          <span className="text-[var(--text-muted)]">过冲 / 欠冲</span>
+          <span className="text-[var(--text-muted)]">{isEn ? 'Over / Under' : '过冲 / 欠冲'}</span>
           <span className="text-[var(--text-secondary)]">
             {Math.round(run.overshootRate * 100)}% / {Math.round(run.undershootRate * 100)}%
           </span>
         </div>
         <div className="flex justify-between">
-          <span className="text-[var(--text-muted)]">路径效率</span>
+          <span className="text-[var(--text-muted)]">{isEn ? 'Path Eff.' : '路径效率'}</span>
           <span className="text-[var(--text-secondary)]">
             {run.pathSampleCount === 0 || (run.scoringMode === 'tracking' && !run.pathSampleCount)
-              ? '未测量'
+              ? isEn
+                ? 'N/A'
+                : '未测量'
               : `${Math.round(run.pathEfficiency * 100)}%`}
           </span>
         </div>
@@ -437,8 +578,10 @@ function TunerModalInner({
   onSubmitChoice,
   onApplyRecommendation,
   onResetSession,
+  onChangeAdsMode,
+  initialSetupMode,
 }: TunerModalProps): React.ReactElement {
-  const [setupMode, setSetupMode] = useState<TunerMode>('basic');
+  const [setupMode, setSetupMode] = useState<TunerMode>(() => initialSetupMode ?? 'basic');
   const [totalRounds, setTotalRounds] = useState<number>(15);
   const [trialDurationSec, setTrialDurationSec] = useState<number>(18);
   const [baseSensText, setBaseSensText] = useState<string>(() =>
@@ -448,7 +591,20 @@ function TunerModalInner({
   const [showHistoryTable, setShowHistoryTable] = useState<boolean>(false);
   const [applied, setApplied] = useState<boolean>(false);
 
-  const isEn = settings.display.language === 'en-US';
+  const externalAdsMode = normalizePrimaryScopeMode(settings.controls.adsMode);
+  const [localAdsMode, setLocalAdsMode] = useState<PrimaryScopeInputMode>(externalAdsMode);
+
+  useEffect(() => {
+    setLocalAdsMode(externalAdsMode);
+  }, [externalAdsMode]);
+
+  const handleSelectAdsMode = (nextMode: PrimaryScopeInputMode) => {
+    setLocalAdsMode(nextMode);
+    onChangeAdsMode?.(nextMode);
+  };
+
+  const lang = settings.display.language;
+  const isEn = lang === 'en-US';
   const activeGame = settings.game.activeGame;
   const activeYaw = getYawForGame(activeGame, settings.game.customYaw);
   const currentBaseForMode =
@@ -482,8 +638,9 @@ function TunerModalInner({
 
   const activeScenario = useMemo(() => {
     if (!session) return null;
-    return scenarios.find((s) => s.id === session.scenarioId) ?? null;
-  }, [session, scenarios]);
+    const found = scenarios.find((s) => s.id === session.scenarioId) ?? null;
+    return found ? localizeScenario(found, lang) : null;
+  }, [session, scenarios, lang]);
 
   const objectiveResult = useMemo(() => {
     if (!session || session.stage !== 'choose' || !session.runA || !session.runB) return null;
@@ -502,6 +659,7 @@ function TunerModalInner({
 
   const renderSetup = () => {
     const previewCm = calcCmPer360(safeBase, settings.game.dpi, activeYaw);
+    const estMinutes = Math.max(1, Math.round((totalRounds * trialDurationSec * 2) / 60));
     return (
       <div className="space-y-5">
         {/* Mode cards */}
@@ -557,7 +715,9 @@ function TunerModalInner({
                 </div>
                 <div
                   className={`pt-2 border-t text-[10px] space-y-1 ${
-                    active ? 'border-white/15 text-white/60' : 'border-[var(--border-main)] text-[var(--text-muted)]'
+                    active
+                      ? 'border-white/15 text-white/60'
+                      : 'border-[var(--border-main)] text-[var(--text-muted)]'
                   }`}
                 >
                   <div className="font-semibold text-[#00B9AA]">
@@ -569,6 +729,15 @@ function TunerModalInner({
             );
           })}
         </div>
+
+        {/* Inline Sniper Scope Mode Toggle (Setup View) */}
+        {setupMode === 'sniper' ? (
+          <SniperScopeModeSelector
+            mode={localAdsMode}
+            isEn={isEn}
+            onChange={handleSelectAdsMode}
+          />
+        ) : null}
 
         {/* Config Row */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -626,15 +795,31 @@ function TunerModalInner({
               </div>
             </div>
             <p className="text-[11px] text-[var(--text-muted)]">
-              每轮需分别试打 A 与 B 共{' '}
-              <span className="font-mono-num font-semibold text-[var(--text-primary)]">
-                {trialDurationSec * 2}s
-              </span>
-              ，总计约{' '}
-              <span className="font-mono-num font-semibold text-[var(--text-primary)]">
-                {Math.max(1, Math.round((totalRounds * trialDurationSec * 2) / 60))} 分钟
-              </span>
-              。
+              {isEn ? (
+                <>
+                  Each round runs A &amp; B for{' '}
+                  <span className="font-mono-num font-semibold text-[var(--text-primary)]">
+                    {trialDurationSec * 2}s
+                  </span>{' '}
+                  total (~
+                  <span className="font-mono-num font-semibold text-[var(--text-primary)]">
+                    {estMinutes} min
+                  </span>
+                  ).
+                </>
+              ) : (
+                <>
+                  每轮需分别试打 A 与 B 共{' '}
+                  <span className="font-mono-num font-semibold text-[var(--text-primary)]">
+                    {trialDurationSec * 2}s
+                  </span>
+                  ，总计约{' '}
+                  <span className="font-mono-num font-semibold text-[var(--text-primary)]">
+                    {estMinutes} 分钟
+                  </span>
+                  。
+                </>
+              )}
             </p>
           </div>
 
@@ -662,10 +847,16 @@ function TunerModalInner({
             </div>
             <div className="text-[11px] font-mono-num text-[var(--text-muted)]">
               {setupMode === 'sniper'
-                ? `当前设置倍率：${settings.game.sniperMultiplier.toFixed(2)}×`
-                : `约 ${previewCm.toFixed(1)} cm/360° · eDPI ${Math.round(
-                    calcEdpi(safeBase, settings.game.dpi),
-                  )}`}
+                ? isEn
+                  ? `Current setting: ${settings.game.sniperMultiplier.toFixed(2)}×`
+                  : `当前设置倍率：${settings.game.sniperMultiplier.toFixed(2)}×`
+                : isEn
+                  ? `~${previewCm.toFixed(1)} cm/360° · eDPI ${Math.round(
+                      calcEdpi(safeBase, settings.game.dpi),
+                    )}`
+                  : `约 ${previewCm.toFixed(1)} cm/360° · eDPI ${Math.round(
+                      calcEdpi(safeBase, settings.game.dpi),
+                    )}`}
             </div>
           </div>
         </div>
@@ -676,18 +867,37 @@ function TunerModalInner({
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-bold text-[var(--text-primary)]">
-                严格双盲机制（消除心理暗示）
+                {isEn
+                  ? 'Strict Double-Blind Protocol (Zero Bias)'
+                  : '严格双盲机制（消除心理暗示）'}
               </span>
               {setupMode === 'sniper' ? (
                 <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-teal)]/45 bg-[var(--bg-card)]/85 px-2 py-0.5 text-[10px] font-bold text-[var(--accent-teal)]">
                   <Lock className="w-2.5 h-2.5" />
-                  全轮次强制锁定冥驹开镜 · 自动关闭自由练习模式
+                  {isEn
+                    ? 'Locks scoped Operator · disables freeplay'
+                    : '全轮次强制锁定冥驹开镜 · 自动关闭自由练习模式'}
                 </span>
               ) : null}
             </div>
             <p className="text-[var(--text-secondary)] leading-relaxed">
-              调试过程中，每轮 A / B 候选值的高低顺序会随机打乱，且具体数值将被完全隐藏，直到全部轮次结束生成收敛报告时才揭晓。盲测期间会自动绕过全局「自由练习（无限时长）」模式，确保每次试打按设定时长自动结算。
-              {settings.training.freeplayMode ? '（检测到当前已开启自由练习，盲测时将自动临时关闭）' : ''}
+              {isEn ? (
+                <>
+                  Candidate A and B values are randomly shuffled each round and completely masked
+                  until the final convergence report. Global Freeplay mode is temporarily bypassed
+                  so every trial settles automatically on time.
+                  {settings.training.freeplayMode
+                    ? ' (Freeplay detected — automatically suspended during blind trials.)'
+                    : ''}
+                </>
+              ) : (
+                <>
+                  调试过程中，每轮 A / B 候选值的高低顺序会随机打乱，且具体数值将被完全隐藏，直到全部轮次结束生成收敛报告时才揭晓。盲测期间会自动绕过全局「自由练习（无限时长）」模式，确保每次试打按设定时长自动结算。
+                  {settings.training.freeplayMode
+                    ? '（检测到当前已开启自由练习，盲测时将自动临时关闭）'
+                    : ''}
+                </>
+              )}
             </p>
           </div>
         </div>
@@ -701,20 +911,22 @@ function TunerModalInner({
     const progressPct = ((s.currentRound - 1 + (doneA ? 0.5 : 0)) / s.totalRounds) * 100;
 
     return (
-      <div className="space-y-5">
+      <div className="space-y-4">
         {/* Progress Header */}
         <div className="space-y-2">
           <div className="flex items-center justify-between text-xs">
             <div className="flex items-center gap-2">
               <span className="px-2 py-0.5 rounded bg-[var(--bg-dark)] text-[#2DD4BF] text-[10px] font-bold">
-                {modeMeta.title}
+                {isEn ? modeMeta.titleEn : modeMeta.title}
               </span>
               <span className="font-bold text-[var(--text-primary)] font-mono-num">
-                第 {s.currentRound} / {s.totalRounds} 轮
+                {isEn
+                  ? `Round ${s.currentRound} / ${s.totalRounds}`
+                  : `第 ${s.currentRound} / ${s.totalRounds} 轮`}
               </span>
             </div>
             <span className="text-[11px] text-[var(--text-muted)] font-mono-num">
-              进度 {Math.round(progressPct)}%
+              {isEn ? `${Math.round(progressPct)}% complete` : `进度 ${Math.round(progressPct)}%`}
             </span>
           </div>
           <div className="h-2 rounded-full bg-[var(--bg-subtle)] overflow-hidden">
@@ -733,27 +945,46 @@ function TunerModalInner({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-sm font-bold text-[var(--text-primary)]">
-                本轮测试项目：{activeScenario?.name ?? s.scenarioId}
+                {isEn
+                  ? `Active Drill: ${activeScenario?.name ?? s.scenarioId}`
+                  : `本轮测试项目：${activeScenario?.name ?? s.scenarioId}`}
               </span>
               <span className="px-2 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-secondary)] text-[10px] font-mono-num font-semibold">
-                {s.trialDurationSec}s / 次
+                {isEn ? `${s.trialDurationSec}s / trial` : `${s.trialDurationSec}s / 次`}
               </span>
               {s.mode === 'sniper' ? (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[var(--accent-teal)]/45 bg-[var(--accent-teal-soft)] text-[var(--accent-teal)] text-[10px] font-bold">
                   <Lock className="w-2.5 h-2.5" />
-                  全轮次强制锁定冥驹开镜 · 自动关闭自由练习模式
+                  {isEn
+                    ? 'Scoped Operator locked · Freeplay disabled'
+                    : '全轮次强制锁定冥驹开镜 · 自动关闭自由练习模式'}
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[var(--border-main)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] text-[10px] font-medium">
-                  自动关闭自由练习模式 · 限时自动结算
+                  {isEn
+                    ? 'Freeplay disabled · Timed auto-finish'
+                    : '自动关闭自由练习模式 · 限时自动结算'}
                 </span>
               )}
             </div>
             <p className="text-xs text-[var(--text-secondary)] mt-1">
-              {activeScenario?.description ?? '完成 A 与 B 两轮试打后，选择拉枪更自然顺手的一组。'}
+              {activeScenario?.description ??
+                (isEn
+                  ? 'Complete Trial A and Trial B, then pick whichever sensitivity feels more natural.'
+                  : '完成 A 与 B 两轮试打后，选择拉枪更自然顺手的一组。')}
             </p>
           </div>
         </div>
+
+        {/* Inline Sniper Scope Mode Toggle (Active Trial A / Trial B View) */}
+        {s.mode === 'sniper' ? (
+          <SniperScopeModeSelector
+            mode={localAdsMode}
+            isEn={isEn}
+            compact
+            onChange={handleSelectAdsMode}
+          />
+        ) : null}
 
         {/* Status Chips A & B */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -765,21 +996,23 @@ function TunerModalInner({
             }`}
           >
             <div className="flex items-center justify-between">
-              <span className="text-sm font-bold text-[var(--text-primary)]">灵敏度 A</span>
+              <span className="text-sm font-bold text-[var(--text-primary)]">
+                {isEn ? 'Candidate A' : '灵敏度 A'}
+              </span>
               {doneA ? (
                 <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--accent-teal)]">
                   <CheckCircle2 className="w-3.5 h-3.5" />
-                  已完成
+                  {isEn ? 'Completed' : '已完成'}
                 </span>
               ) : (
                 <span className="px-2 py-0.5 rounded bg-[var(--accent-red)] text-white text-[10px] font-bold">
-                  就绪 · 待测
+                  {isEn ? 'Ready · Up Next' : '就绪 · 待测'}
                 </span>
               )}
             </div>
             <div className="mt-2 inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
               <EyeOff className="w-3.5 h-3.5" />
-              <span>数值已隐藏（盲测保护）</span>
+              <span>{isEn ? 'Value masked (blind protection)' : '数值已隐藏（盲测保护）'}</span>
             </div>
           </div>
 
@@ -791,21 +1024,23 @@ function TunerModalInner({
             }`}
           >
             <div className="flex items-center justify-between">
-              <span className="text-sm font-bold text-[var(--text-primary)]">灵敏度 B</span>
+              <span className="text-sm font-bold text-[var(--text-primary)]">
+                {isEn ? 'Candidate B' : '灵敏度 B'}
+              </span>
               {!isTrialA ? (
                 <span className="px-2 py-0.5 rounded bg-[var(--accent-red)] text-white text-[10px] font-bold">
-                  就绪 · 待测
+                  {isEn ? 'Ready · Up Next' : '就绪 · 待测'}
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--text-muted)]">
                   <Lock className="w-3.5 h-3.5" />
-                  先完成 A
+                  {isEn ? 'Finish A first' : '先完成 A'}
                 </span>
               )}
             </div>
             <div className="mt-2 inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
               <EyeOff className="w-3.5 h-3.5" />
-              <span>数值已隐藏（盲测保护）</span>
+              <span>{isEn ? 'Value masked (blind protection)' : '数值已隐藏（盲测保护）'}</span>
             </div>
           </div>
         </div>
@@ -818,11 +1053,23 @@ function TunerModalInner({
             className="ms-btn-primary inline-flex items-center gap-2.5 px-8 py-3.5 text-sm"
           >
             <Play className="w-4 h-4 fill-current" />
-            <span>{isTrialA ? '进入靶场测试 灵敏度 A' : '进入靶场测试 灵敏度 B'}</span>
+            <span>
+              {isTrialA
+                ? isEn
+                  ? 'Enter Range · Test Candidate A'
+                  : '进入靶场测试 灵敏度 A'
+                : isEn
+                  ? 'Enter Range · Test Candidate B'
+                  : '进入靶场测试 灵敏度 B'}
+            </span>
           </button>
         </div>
 
-        <BlindConvergenceSparkline history={s.history} totalRounds={s.totalRounds} />
+        <BlindConvergenceSparkline
+          history={s.history}
+          totalRounds={s.totalRounds}
+          isEn={isEn}
+        />
       </div>
     );
   };
@@ -835,17 +1082,23 @@ function TunerModalInner({
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-bold text-[var(--text-primary)] font-mono-num">
-                第 {s.currentRound} / {s.totalRounds} 轮 · 盲选比较
+                {isEn
+                  ? `Round ${s.currentRound} / ${s.totalRounds} · Blind Choice`
+                  : `第 ${s.currentRound} / ${s.totalRounds} 轮 · 盲选比较`}
               </span>
               {s.mode === 'sniper' ? (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[var(--accent-teal)]/45 bg-[var(--accent-teal-soft)] text-[var(--accent-teal)] text-[10px] font-bold">
                   <Lock className="w-2.5 h-2.5" />
-                  全轮次强制锁定冥驹开镜 · 自动关闭自由练习模式
+                  {isEn
+                    ? 'Scoped Operator locked · Freeplay disabled'
+                    : '全轮次强制锁定冥驹开镜 · 自动关闭自由练习模式'}
                 </span>
               ) : null}
             </div>
             <span className="text-[11px] text-[var(--text-muted)]">
-              项目：{activeScenario?.name ?? s.scenarioId}
+              {isEn
+                ? `Drill: ${activeScenario?.name ?? s.scenarioId}`
+                : `项目：${activeScenario?.name ?? s.scenarioId}`}
             </span>
           </div>
           <div className="h-2 rounded-full bg-[var(--bg-subtle)] overflow-hidden">
@@ -858,7 +1111,9 @@ function TunerModalInner({
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs text-[var(--text-secondary)]">
-            凭刚才两轮的拉枪与微调手感，哪一组更容易停在目标上？
+            {isEn
+              ? 'Based on your flick & micro-correction feel across both trials, which felt cleaner to stop on target?'
+              : '凭刚才两轮的拉枪与微调手感，哪一组更容易停在目标上？'}
           </p>
           <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)] cursor-pointer select-none">
             <input
@@ -867,8 +1122,16 @@ function TunerModalInner({
               onChange={(e) => setRevealObjective(e.target.checked)}
               className="w-3.5 h-3.5 accent-[var(--accent-teal)]"
             />
-            {revealObjective ? <Eye className="w-3.5 h-3.5 text-[var(--accent-teal)]" /> : <EyeOff className="w-3.5 h-3.5" />}
-            <span>先看客观数据再选（默认关闭以保持纯盲测）</span>
+            {revealObjective ? (
+              <Eye className="w-3.5 h-3.5 text-[var(--accent-teal)]" />
+            ) : (
+              <EyeOff className="w-3.5 h-3.5" />
+            )}
+            <span>
+              {isEn
+                ? 'Peek objective telemetry first (off by default)'
+                : '先看客观数据再选（默认关闭以保持纯盲测）'}
+            </span>
           </label>
         </div>
 
@@ -887,18 +1150,20 @@ function TunerModalInner({
                       <span className="w-7 h-7 rounded-lg bg-[var(--bg-dark)] text-white flex items-center justify-center text-sm font-mono-num">
                         {side}
                       </span>
-                      灵敏度 {side}
+                      {isEn ? `Candidate ${side}` : `灵敏度 ${side}`}
                     </span>
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[10px] font-semibold text-[var(--text-muted)]">
                       <EyeOff className="w-3 h-3" />
-                      隐藏数值
+                      {isEn ? 'Masked' : '隐藏数值'}
                     </span>
                   </div>
                   <p className="mt-2 text-xs text-[var(--text-muted)]">
-                    已完成 {s.trialDurationSec}s 试打，具体数值在全部轮次结束后统一揭晓。
+                    {isEn
+                      ? `Completed ${s.trialDurationSec}s trial; exact values unlock once all rounds finish.`
+                      : `已完成 ${s.trialDurationSec}s 试打，具体数值在全部轮次结束后统一揭晓。`}
                   </p>
                   {revealObjective && run ? (
-                    <TrialTelemetryPeek run={run} isWinner={isObjWinner} />
+                    <TrialTelemetryPeek run={run} isWinner={isObjWinner} isEn={isEn} />
                   ) : null}
                 </div>
 
@@ -907,14 +1172,18 @@ function TunerModalInner({
                   onClick={() => onSubmitChoice(side)}
                   className="w-full py-3 rounded-xl text-sm font-bold bg-[var(--bg-dark)] text-white hover:bg-[var(--accent-red)] transition cursor-pointer shadow-sm"
                 >
-                  {side} 更顺手
+                  {isEn ? `Prefer ${side}` : `${side} 更顺手`}
                 </button>
               </div>
             );
           })}
         </div>
 
-        <BlindConvergenceSparkline history={s.history} totalRounds={s.totalRounds} />
+        <BlindConvergenceSparkline
+          history={s.history}
+          totalRounds={s.totalRounds}
+          isEn={isEn}
+        />
       </div>
     );
   };
@@ -929,7 +1198,9 @@ function TunerModalInner({
     const oldEdpi = calcEdpi(oldVal, settings.game.dpi);
     const newEdpi = calcEdpi(newVal, settings.game.dpi);
 
-    const scenarioNameMap = new Map(scenarios.map((sc) => [sc.id, sc.name]));
+    const scenarioNameMap = new Map(
+      scenarios.map((sc) => [sc.id, localizeScenarioName(sc.id, sc.name, lang)]),
+    );
 
     return (
       <div className="space-y-4">
@@ -938,7 +1209,11 @@ function TunerModalInner({
           <div className="space-y-1.5">
             <div className="inline-flex items-center gap-1.5 text-[11px] font-bold tracking-[0.14em] uppercase text-[#2DD4BF]">
               <Trophy className="w-4 h-4" />
-              <span>BLIND TUNING COMPLETE · {s.history.length} 轮收敛</span>
+              <span>
+                {isEn
+                  ? `BLIND TUNING COMPLETE · ${s.history.length} ROUNDS`
+                  : `BLIND TUNING COMPLETE · ${s.history.length} 轮收敛`}
+              </span>
             </div>
             <div className="flex items-baseline gap-3">
               <span className="text-4xl font-extrabold font-mono-num tracking-tight">
@@ -959,12 +1234,29 @@ function TunerModalInner({
               </span>
             </div>
             <p className="text-xs text-white/70">
-              推荐{isSniper ? '狙击镜倍率' : `${GAME_PRESETS[activeGame].name} 基础灵敏度`}（原值{' '}
-              <span className="font-mono-num text-white">
-                {oldVal.toFixed(3)}
-                {isSniper ? '×' : ''}
-              </span>
-              ）
+              {isEn ? (
+                <>
+                  Recommended{' '}
+                  {isSniper
+                    ? 'Sniper Scope Multiplier'
+                    : `${GAME_PRESETS[activeGame].shortName} Base Sensitivity`}{' '}
+                  (from{' '}
+                  <span className="font-mono-num text-white">
+                    {oldVal.toFixed(3)}
+                    {isSniper ? '×' : ''}
+                  </span>
+                  )
+                </>
+              ) : (
+                <>
+                  推荐{isSniper ? '狙击镜倍率' : `${GAME_PRESETS[activeGame].name} 基础灵敏度`}（原值{' '}
+                  <span className="font-mono-num text-white">
+                    {oldVal.toFixed(3)}
+                    {isSniper ? '×' : ''}
+                  </span>
+                  ）
+                </>
+              )}
             </p>
           </div>
 
@@ -979,12 +1271,12 @@ function TunerModalInner({
             {applied ? (
               <>
                 <CheckCircle2 className="w-4 h-4" />
-                <span>已应用到设置</span>
+                <span>{isEn ? 'Applied to Settings' : '已应用到设置'}</span>
               </>
             ) : (
               <>
                 <Sparkles className="w-4 h-4" />
-                <span>应用此灵敏度</span>
+                <span>{isEn ? 'Apply Sensitivity' : '应用此灵敏度'}</span>
               </>
             )}
           </button>
@@ -995,18 +1287,20 @@ function TunerModalInner({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)]">
               <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-                灵敏度对比
+                {isEn ? 'Sensitivity' : '灵敏度对比'}
               </div>
               <div className="mt-1 text-sm font-mono-num font-bold text-[var(--text-primary)]">
-                {oldVal.toFixed(3)} → <span className="text-[var(--accent-red)]">{newVal.toFixed(3)}</span>
+                {oldVal.toFixed(3)} →{' '}
+                <span className="text-[var(--accent-red)]">{newVal.toFixed(3)}</span>
               </div>
             </div>
             <div className="p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)]">
               <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-                cm/360° 物理距离
+                {isEn ? 'cm/360° Physical Distance' : 'cm/360° 物理距离'}
               </div>
               <div className="mt-1 text-sm font-mono-num font-bold text-[var(--text-primary)]">
-                {oldCm.toFixed(1)} → <span className="text-[var(--accent-teal)]">{newCm.toFixed(1)} cm</span>
+                {oldCm.toFixed(1)} →{' '}
+                <span className="text-[var(--accent-teal)]">{newCm.toFixed(1)} cm</span>
                 <span className="ml-1.5 text-[11px] font-normal text-[var(--text-muted)]">
                   ({newCm - oldCm >= 0 ? '+' : ''}
                   {(newCm - oldCm).toFixed(1)})
@@ -1015,7 +1309,7 @@ function TunerModalInner({
             </div>
             <div className="p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)]">
               <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-                eDPI（@{settings.game.dpi} DPI）
+                eDPI (@{settings.game.dpi} DPI)
               </div>
               <div className="mt-1 text-sm font-mono-num font-bold text-[var(--text-primary)]">
                 {Math.round(oldEdpi)} → <span>{Math.round(newEdpi)}</span>
@@ -1026,7 +1320,7 @@ function TunerModalInner({
           <div className="grid grid-cols-2 gap-3">
             <div className="p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)]">
               <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-                原狙击镜倍率
+                {isEn ? 'Previous Scope Multiplier' : '原狙击镜倍率'}
               </div>
               <div className="mt-1 text-base font-mono-num font-bold text-[var(--text-secondary)]">
                 {oldVal.toFixed(3)}×
@@ -1034,7 +1328,7 @@ function TunerModalInner({
             </div>
             <div className="p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)]">
               <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-                推荐狙击镜倍率
+                {isEn ? 'Recommended Scope Multiplier' : '推荐狙击镜倍率'}
               </div>
               <div className="mt-1 text-base font-mono-num font-bold text-[var(--accent-teal)]">
                 {newVal.toFixed(3)}×
@@ -1044,7 +1338,7 @@ function TunerModalInner({
         )}
 
         {/* Full SVG Convergence Chart */}
-        <FullConvergenceChart session={s} />
+        <FullConvergenceChart session={s} isEn={isEn} />
 
         {/* Collapsible Round History Table */}
         <div className="rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] overflow-hidden">
@@ -1053,8 +1347,16 @@ function TunerModalInner({
             onClick={() => setShowHistoryTable((v) => !v)}
             className="w-full flex items-center justify-between px-4 py-2.5 bg-[var(--bg-subtle)] text-xs font-bold text-[var(--text-primary)] cursor-pointer hover:brightness-97 transition"
           >
-            <span>展开逐轮盲测明细与客观胜者（共 {s.history.length} 轮）</span>
-            {showHistoryTable ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+            <span>
+              {isEn
+                ? `Round-by-Round Blind Breakdown & Objective Winner (${s.history.length} rounds)`
+                : `展开逐轮盲测明细与客观胜者（共 ${s.history.length} 轮）`}
+            </span>
+            {showHistoryTable ? (
+              <ChevronUp className="w-4 h-4" />
+            ) : (
+              <ChevronDown className="w-4 h-4" />
+            )}
           </button>
 
           {showHistoryTable ? (
@@ -1062,13 +1364,13 @@ function TunerModalInner({
               <table className="w-full text-left border-collapse text-[11px]">
                 <thead>
                   <tr className="border-b border-[var(--border-main)] text-[var(--text-muted)]">
-                    <th className="py-2 px-3">轮次</th>
-                    <th className="py-2 px-3">项目</th>
-                    <th className="py-2 px-3">实际 A</th>
-                    <th className="py-2 px-3">实际 B</th>
-                    <th className="py-2 px-3">你的选择</th>
-                    <th className="py-2 px-3">客观胜者</th>
-                    <th className="py-2 px-3 text-right">收敛中心</th>
+                    <th className="py-2 px-3">{isEn ? 'Round' : '轮次'}</th>
+                    <th className="py-2 px-3">{isEn ? 'Drill' : '项目'}</th>
+                    <th className="py-2 px-3">{isEn ? 'Actual A' : '实际 A'}</th>
+                    <th className="py-2 px-3">{isEn ? 'Actual B' : '实际 B'}</th>
+                    <th className="py-2 px-3">{isEn ? 'Your Pick' : '你的选择'}</th>
+                    <th className="py-2 px-3">{isEn ? 'Objective' : '客观胜者'}</th>
+                    <th className="py-2 px-3 text-right">{isEn ? 'Center' : '收敛中心'}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-main)] font-mono-num">
@@ -1077,13 +1379,17 @@ function TunerModalInner({
                     const suffix = isSniper ? '×' : '';
                     return (
                       <tr key={r.round} className="hover:bg-[var(--bg-panel)]">
-                        <td className="py-2 px-3 font-bold text-[var(--text-primary)]">R{r.round}</td>
+                        <td className="py-2 px-3 font-bold text-[var(--text-primary)]">
+                          R{r.round}
+                        </td>
                         <td className="py-2 px-3 font-sans text-[var(--text-secondary)]">
                           {scenarioNameMap.get(r.scenarioId) ?? r.scenarioId}
                         </td>
                         <td
                           className={`py-2 px-3 ${
-                            r.chosen === 'A' ? 'font-bold text-[var(--accent-red)]' : 'text-[var(--text-secondary)]'
+                            r.chosen === 'A'
+                              ? 'font-bold text-[var(--accent-red)]'
+                              : 'text-[var(--text-secondary)]'
                           }`}
                         >
                           {r.sensA.toFixed(3)}
@@ -1091,16 +1397,22 @@ function TunerModalInner({
                         </td>
                         <td
                           className={`py-2 px-3 ${
-                            r.chosen === 'B' ? 'font-bold text-[var(--accent-red)]' : 'text-[var(--text-secondary)]'
+                            r.chosen === 'B'
+                              ? 'font-bold text-[var(--accent-red)]'
+                              : 'text-[var(--text-secondary)]'
                           }`}
                         >
                           {r.sensB.toFixed(3)}
                           {suffix}
                         </td>
-                        <td className="py-2 px-3 font-bold text-[var(--text-primary)]">选 {r.chosen}</td>
+                        <td className="py-2 px-3 font-bold text-[var(--text-primary)]">
+                          {isEn ? `Pick ${r.chosen}` : `选 ${r.chosen}`}
+                        </td>
                         <td className="py-2 px-3">
                           {obj.winner === 'tie' ? (
-                            <span className="text-[var(--text-muted)]">持平</span>
+                            <span className="text-[var(--text-muted)]">
+                              {isEn ? 'Tie' : '持平'}
+                            </span>
                           ) : (
                             <span
                               className={
@@ -1109,7 +1421,10 @@ function TunerModalInner({
                                   : 'text-[var(--accent-amber)] font-semibold'
                               }
                             >
-                              {obj.winner}（{obj.winner === r.chosen ? '一致' : '分歧'}）
+                              {obj.winner}
+                              {isEn
+                                ? ` (${obj.winner === r.chosen ? 'Match' : 'Split'})`
+                                : `（${obj.winner === r.chosen ? '一致' : '分歧'}）`}
                             </span>
                           )}
                         </td>
@@ -1150,7 +1465,9 @@ function TunerModalInner({
         ) : (
           <span className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
             <Crosshair className="w-3.5 h-3.5 text-[var(--accent-teal)]" />
-            {isEn ? 'Powered by adaptive PSA double-blind binary convergence' : '基于自适应 PSA 区间二分收敛算法'}
+            {isEn
+              ? 'Powered by adaptive PSA double-blind binary convergence'
+              : '基于自适应 PSA 区间二分收敛算法'}
           </span>
         )}
       </div>

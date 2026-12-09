@@ -1,4 +1,5 @@
 import { DEFAULT_SETTINGS } from './defaults';
+import { DEFAULT_PREAIM_ROUTE_ID, isPreaimRouteId } from './preaimMaps';
 import type {
   AppSettings,
   CustomAudioMap,
@@ -118,12 +119,24 @@ export function compactHistoryRuns(
   });
 }
 
+function sanitizeMergedSettings(settings: AppSettings): AppSettings {
+  if (!isPreaimRouteId(settings.training.preaimRouteId)) {
+    settings.training.preaimRouteId = DEFAULT_PREAIM_ROUTE_ID;
+  }
+  const ads = settings.controls.adsMode;
+  if (ads !== 'hold' && ads !== 'toggle' && ads !== 'toggle_cycle') {
+    settings.controls.adsMode = 'hold';
+  }
+  return settings;
+}
+
 export function loadSettings(): AppSettings {
   const saved = readJson<unknown>(KEYS.settings, null);
-  return deepMerge(
+  const merged = deepMerge(
     DEFAULT_SETTINGS as unknown as Record<string, unknown>,
     saved,
   ) as unknown as AppSettings;
+  return sanitizeMergedSettings(merged);
 }
 
 export function saveSettings(settings: AppSettings): StorageWriteResult {
@@ -249,11 +262,14 @@ export function loadScenarioTweaks(): Record<string, QuickTweak> {
     const dur = typeof val.durationSec === 'number' && Number.isFinite(val.durationSec)
       ? Math.max(10, Math.min(300, Math.round(val.durationSec)))
       : 30;
+    const rawSeed = typeof val.seedCode === 'string' ? val.seedCode.trim().slice(0, 36) : '';
     out[id] = {
       sizeMultiplier: size,
       speedMultiplier: speed,
       durationSec: dur,
       forceCounterStrafe: typeof val.forceCounterStrafe === 'boolean' ? val.forceCounterStrafe : undefined,
+      adaptiveSize: typeof val.adaptiveSize === 'boolean' ? val.adaptiveSize : undefined,
+      seedCode: rawSeed || undefined,
     };
   }
   return out;
@@ -393,10 +409,12 @@ export function validateAndParseFullBackup(raw: string): BackupParseResult {
     ? parsed.favorites.filter((x): x is string => typeof x === 'string')
     : [];
 
-  const mergedSettings = deepMerge(
-    DEFAULT_SETTINGS as unknown as Record<string, unknown>,
-    parsed.settings,
-  ) as unknown as AppSettings;
+  const mergedSettings = sanitizeMergedSettings(
+    deepMerge(
+      DEFAULT_SETTINGS as unknown as Record<string, unknown>,
+      parsed.settings,
+    ) as unknown as AppSettings,
+  );
 
   return {
     bundle: {

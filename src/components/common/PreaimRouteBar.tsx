@@ -1,0 +1,489 @@
+import React from 'react';
+import { AlertTriangle, Crosshair, Eye, MapPin, Shield, Swords } from 'lucide-react';
+import {
+  formatPreaimSideLabel,
+  formatPreaimStanceLabel,
+  getPreaimMapById,
+  getPreaimRouteById,
+  getPreaimRoutesForMap,
+  PREAIM_MAPS,
+  type PreaimErrorDecomposition,
+  type PreaimMapId,
+  type PreaimErrorDecomposition as PreaimSplitError,
+  type PreaimRouteId,
+  type PreaimSide,
+} from '../../core/preaimMaps';
+import type { AppLanguage } from '../../core/types';
+
+export interface PreaimRouteBarProps {
+  lang: AppLanguage;
+  routeId: PreaimRouteId;
+  onSelectRoute: (routeId: PreaimRouteId) => void;
+  teachingMode: boolean;
+  onToggleTeachingMode: (nextTeachingMode: boolean) => void;
+  /** 0-based active angle index along the selected route. */
+  currentAngleIndex?: number;
+  /** Optional number of angles cleared so far in this pass. */
+  clearedCount?: number;
+  /** Last measured pre-aim angular offset decomposition at the moment LOS opened. */
+  lastError?: PreaimErrorDecomposition | null;
+  /** True when wide-swinging exposes >= 2 uncleared defender angles simultaneously. */
+  isOverPeek?: boolean;
+  /** Exact count of simultaneously exposed uncleared angles (defaults to 2 when `isOverPeek` is true). */
+  overPeekCount?: number;
+  /** Whether map/route/mode buttons accept pointer clicks (set false while pointer-locked if desired). */
+  interactive?: boolean;
+  /** Condensed HUD presentation during active running phase. */
+  compact?: boolean;
+  className?: string;
+}
+
+function formatSignedDeg(val: number): string {
+  const rounded = Math.round(val * 10) / 10;
+  const normalized = Object.is(rounded, -0) ? 0 : rounded;
+  const prefix = normalized >= 0 ? '+' : '';
+  return `${prefix}${normalized.toFixed(1)}°`;
+}
+
+function getErrorTone( error: PreaimSplitError ): {
+  bg: string;
+  border: string;
+  text: string;
+} {
+  if (error.totalDeg <= 1.8) {
+    return {
+      bg: 'rgba(45, 212, 191, 0.18)',
+      border: 'rgba(45, 212, 191, 0.62)',
+      text: '#99F6E4',
+    };
+  }
+  if (error.totalDeg <= 4.0) {
+    return {
+      bg: 'rgba(245, 158, 11, 0.18)',
+      border: 'rgba(251, 191, 36, 0.58)',
+      text: '#FDE68A',
+    };
+  }
+  return {
+    bg: 'rgba(255, 70, 85, 0.2)',
+    border: 'rgba(255, 70, 85, 0.65)',
+    text: '#FECDD3',
+  };
+}
+
+/**
+ * Compact bilingual tactical HUD bar for the Valorant Multi-Map Greybox Pre-Aim Engine.
+ * Provides Map & Golden Route selection, Teaching vs Exam mode toggle, live angle callout
+ * progress, split Horizontal/Vertical pre-aim error readout, and Over-Peek warning alert.
+ */
+export function PreaimRouteBar({
+  lang,
+  routeId,
+  onSelectRoute,
+  teachingMode,
+  onToggleTeachingMode,
+  currentAngleIndex = 0,
+  clearedCount,
+  lastError = null,
+  isOverPeek = false,
+  overPeekCount = 2,
+  interactive = true,
+  compact = false,
+  className = '',
+}: PreaimRouteBarProps): React.ReactElement {
+  const isEn = lang === 'en-US';
+  const route = getPreaimRouteById(routeId);
+  const activeMap = getPreaimMapById(route.mapId);
+  const activeSide: PreaimSide = route.side;
+  const sideRoutes = getPreaimRoutesForMap(route.mapId, activeSide);
+  const mapRoutes = sideRoutes.length > 0 ? sideRoutes : getPreaimRoutesForMap(route.mapId);
+
+  const totalAngles = route.angles.length;
+  const clampedIdx = Math.max(0, Math.min(totalAngles - 1, currentAngleIndex));
+  const activeAngle = route.angles[clampedIdx] ?? route.angles[0];
+  const isRouteCleared =
+    typeof clearedCount === 'number' && clearedCount >= totalAngles && totalAngles > 0;
+  const displayStepNum = isRouteCleared ? totalAngles : clampedIdx + 1;
+
+  const exposedCount = Math.max(2, Math.round(overPeekCount || 2));
+
+  const handleSelectMap = (mapId: PreaimMapId): void => {
+    if (!interactive || mapId === route.mapId) return;
+    const sameSideRoutes = getPreaimRoutesForMap(mapId, activeSide);
+    const candidateRoutes =
+      sameSideRoutes.length > 0 ? sameSideRoutes : getPreaimRoutesForMap(mapId);
+    if (candidateRoutes.length > 0) {
+      onSelectRoute(candidateRoutes[0].id);
+    }
+  };
+
+  const handleSelectSide = (nextSide: PreaimSide): void => {
+    if (!interactive || nextSide === activeSide) return;
+    const candidateRoutes = getPreaimRoutesForMap(route.mapId, nextSide);
+    if (candidateRoutes.length > 0) {
+      onSelectRoute(candidateRoutes[0].id);
+    }
+  };
+
+  const angleCalloutDisplay = activeAngle
+    ? isEn
+      ? activeAngle.calloutEn
+      : `${activeAngle.calloutZh} ${activeAngle.calloutEn}`
+    : '';
+
+  const stanceLabel = activeAngle ? formatPreaimStanceLabel(activeAngle.stance, lang) : '';
+  const errTone = lastError ? getErrorTone(lastError) : null;
+
+  return (
+    <div
+      className={`flex flex-col items-center gap-1.5 select-none ${
+        interactive ? 'pointer-events-auto' : 'pointer-events-none'
+      } ${className}`}
+    >
+      {/* Flashing Coral Over-Peek Alert Pill */}
+      {isOverPeek && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="inline-flex animate-pulse items-center gap-1.5 rounded-full border px-3.5 py-1 text-xs font-extrabold tracking-wide text-white shadow-lg backdrop-blur-md"
+          style={{
+            backgroundColor: 'rgba(255, 70, 85, 0.28)',
+            borderColor: 'rgba(255, 70, 85, 0.9)',
+            boxShadow: '0 0 20px rgba(255, 70, 85, 0.45)',
+          }}
+        >
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#FFE4E6]" />
+          <span>
+            {isEn
+              ? `OVER-PEEK (${exposedCount} ANGLES)`
+              : `拉身位过大 · 同时暴露 ${exposedCount} 个架点`}
+          </span>
+        </div>
+      )}
+
+      {/* 12-Map Valorant Selector Strip (Pre-Start & Pause) */}
+      {!compact && (
+        <div
+          className="flex max-w-[920px] flex-wrap items-center justify-center gap-1 rounded-xl border border-white/14 bg-[#0A0F15]/84 px-2 py-1 text-[10.5px] text-slate-200 shadow-lg backdrop-blur-md"
+          role="group"
+          aria-label={isEn ? 'Select Valorant map' : '选择无畏契约地图'}
+        >
+          {PREAIM_MAPS.map((m) => {
+            const selected = m.id === activeMap.id;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                disabled={!interactive}
+                onClick={() => handleSelectMap(m.id)}
+                title={isEn ? `${m.nameEn} · ${m.regionEn}` : `${m.nameZh} · ${m.regionZh}`}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-semibold leading-tight transition-colors disabled:cursor-default"
+                style={
+                  selected
+                    ? {
+                        backgroundColor: 'rgba(255, 255, 255, 0.13)',
+                        borderColor: m.accentHex,
+                        color: '#F8FAFC',
+                      }
+                    : {
+                        backgroundColor: 'rgba(255, 255, 255, 0.025)',
+                        borderColor: 'rgba(255, 255, 255, 0.06)',
+                        color: '#94A3B8',
+                      }
+                }
+              >
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{
+                    backgroundColor: selected ? m.accentHex : '#475569',
+                    boxShadow: selected ? `0 0 6px ${m.accentHex}` : 'none',
+                  }}
+                />
+                <span>{isEn ? m.nameEn : m.nameZh}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Main Tactical Side/Route Selector & Live Progress Bar */}
+      <div className="flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-xl border border-white/14 bg-[#0A0F15]/84 px-2.5 py-1.5 text-[11px] text-slate-200 shadow-xl backdrop-blur-md">
+        {/* Attack / Defense Side Filter + Route Switcher */}
+        {!compact && (
+          <>
+            <div
+              className="inline-flex items-center rounded-lg border border-white/12 bg-white/[0.04] p-0.5"
+              role="group"
+              aria-label={isEn ? 'Select tactical side' : '选择攻防阵营'}
+            >
+              <button
+                type="button"
+                disabled={!interactive}
+                onClick={() => handleSelectSide('attack')}
+                title={
+                  isEn
+                    ? 'Attacker site entry & sequential angle clearing'
+                    : '进攻方进点搜点与逐角切线排点'
+                }
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-semibold leading-tight transition-colors disabled:cursor-default"
+                style={
+                  activeSide === 'attack'
+                    ? {
+                        backgroundColor: 'rgba(255, 70, 85, 0.25)',
+                        color: '#FFE4E6',
+                      }
+                    : {
+                        backgroundColor: 'transparent',
+                        color: '#94A3B8',
+                      }
+                }
+              >
+                <Swords className="h-3 w-3" />
+                <span>{formatPreaimSideLabel('attack', lang)}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={!interactive}
+                onClick={() => handleSelectSide('defense')}
+                title={
+                  isEn
+                    ? 'Defender retake clearing & post-plant anti-peek angles'
+                    : '防守方回防反清与残局下包后反架排点'
+                }
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-semibold leading-tight transition-colors disabled:cursor-default"
+                style={
+                  activeSide === 'defense'
+                    ? {
+                        backgroundColor: 'rgba(56, 189, 248, 0.24)',
+                        color: '#E0F2FE',
+                      }
+                    : {
+                        backgroundColor: 'transparent',
+                        color: '#94A3B8',
+                      }
+                }
+              >
+                <Shield className="h-3 w-3" />
+                <span>{formatPreaimSideLabel('defense', lang)}</span>
+              </button>
+            </div>
+
+            <span className="h-4 w-[1px] bg-white/12" />
+
+            {/* Route Switcher for Active Map & Side */}
+            <div
+              className="flex items-center gap-1"
+              role="group"
+              aria-label={isEn ? 'Select tactical pre-aim route' : '选择战术预瞄路线'}
+            >
+              {mapRoutes.map((r) => {
+                const selected = r.id === route.id;
+                const isDef = r.side === 'defense';
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    disabled={!interactive}
+                    onClick={() => interactive && onSelectRoute(r.id)}
+                    title={isEn ? r.summaryEn : r.summaryZh}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-semibold leading-none transition-colors disabled:cursor-default"
+                    style={
+                      selected
+                        ? {
+                            backgroundColor: isDef
+                              ? 'rgba(56, 189, 248, 0.22)'
+                              : 'rgba(0, 185, 170, 0.24)',
+                            borderColor: isDef
+                              ? 'rgba(56, 189, 248, 0.8)'
+                              : 'rgba(45, 212, 191, 0.78)',
+                            color: isDef ? '#E0F2FE' : '#CCFBF1',
+                          }
+                        : {
+                            backgroundColor: 'rgba(255, 255, 255, 0.04)',
+                            borderColor: 'rgba(255, 255, 255, 0.1)',
+                            color: '#CBD5E1',
+                          }
+                    }
+                  >
+                    <span
+                      className="rounded px-1 py-0.5 text-[9px] font-bold tracking-wider uppercase"
+                      style={
+                        isDef
+                          ? {
+                              backgroundColor: 'rgba(56, 189, 248, 0.2)',
+                              color: '#7DD3FC',
+                            }
+                          : {
+                              backgroundColor: 'rgba(255, 70, 85, 0.22)',
+                              color: '#FDA4AF',
+                            }
+                      }
+                    >
+                      {isEn ? (isDef ? 'DEF' : 'ATK') : isDef ? '守' : '攻'}
+                    </span>
+                    <span>{isEn ? r.nameEn : r.nameZh}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <span className="h-4 w-[1px] bg-white/12" />
+          </>
+        )}
+
+        {/* Compact Map/Side/Route Tag during active run */}
+        {compact && (
+          <>
+            <span className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.05] px-2 py-0.5 text-[10.5px] font-semibold text-slate-200">
+              <MapPin className="h-3 w-3 text-teal-300" />
+              <span>
+                {isEn
+                  ? `${activeMap.nameEn} · ${formatPreaimSideLabel(route.side, lang)} · ${route.nameEn}`
+                  : `${activeMap.nameZh} · ${formatPreaimSideLabel(route.side, lang)} · ${route.nameZh}`}
+              </span>
+            </span>
+            <span className="h-3.5 w-[1px] bg-white/12" />
+          </>
+        )}
+
+        {/* Teaching vs Exam Mode Toggle */}
+        <div
+          className="inline-flex items-center rounded-lg border border-white/12 bg-white/[0.04] p-0.5"
+          role="group"
+          aria-label={isEn ? 'Practice mode' : '预瞄训练模式'}
+        >
+          <button
+            type="button"
+            disabled={!interactive}
+            onClick={() => interactive && onToggleTeachingMode(true)}
+            title={
+              isEn
+                ? 'Show cyan X-ray pre-aim ghost marker and sightline guide behind cover'
+                : '显示墙后青色预瞄透视鬼影、站位切角光圈与枪线提示'
+            }
+            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-semibold leading-tight transition-colors disabled:cursor-default"
+            style={
+              teachingMode
+                ? {
+                    backgroundColor: 'rgba(34, 211, 238, 0.24)',
+                    color: '#A5F3FC',
+                  }
+                : {
+                    backgroundColor: 'transparent',
+                    color: '#94A3B8',
+                  }
+            }
+          >
+            <Eye className="h-3 w-3" />
+            <span>{isEn ? 'Teaching' : '教学模式'}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={!interactive}
+            onClick={() => interactive && onToggleTeachingMode(false)}
+            title={
+              isEn
+                ? 'Hide X-ray guides for pure competitive crosshair placement assessment'
+                : '隐藏全部透视辅助，纯凭地图记忆与切角急停完成清点考核'
+            }
+            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-semibold leading-tight transition-colors disabled:cursor-default"
+            style={
+              !teachingMode
+                ? {
+                    backgroundColor: 'rgba(255, 70, 85, 0.26)',
+                    color: '#FFE4E6',
+                  }
+                : {
+                    backgroundColor: 'transparent',
+                    color: '#94A3B8',
+                  }
+            }
+          >
+            <Crosshair className="h-3 w-3" />
+            <span>{isEn ? 'Exam' : '考核模式'}</span>
+          </button>
+        </div>
+
+        <span className="h-4 w-[1px] bg-white/12" />
+
+        {/* Live Sequential Angle Progress */}
+        {activeAngle && (
+          <div className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5">
+            <span className="font-mono-num text-[11px] font-bold text-teal-300">
+              {displayStepNum} / {totalAngles}
+            </span>
+            <span className="text-white/25">·</span>
+            <span className="font-semibold text-white">
+              {isRouteCleared
+                ? isEn
+                  ? 'Route Cleared'
+                  : '全路线已肃清'
+                : angleCalloutDisplay}
+            </span>
+            {!isRouteCleared && (
+              <span
+                className="rounded px-1.5 py-0.5 text-[9.5px] font-bold leading-none"
+                style={
+                  activeAngle.stance === 'head_glitch'
+                    ? {
+                        backgroundColor: 'rgba(255, 70, 85, 0.22)',
+                        color: '#FECDD3',
+                      }
+                    : activeAngle.stance === 'crouch'
+                      ? {
+                          backgroundColor: 'rgba(245, 158, 11, 0.22)',
+                          color: '#FDE68A',
+                        }
+                      : {
+                          backgroundColor: 'rgba(56, 189, 248, 0.18)',
+                          color: '#BAE6FD',
+                        }
+                }
+              >
+                {stanceLabel}
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Split Horizontal / Vertical Last Pre-Aim Error Badge */}
+        {lastError && errTone ? (
+          <div
+            className="font-mono-num inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[10.5px] font-bold"
+            style={{
+              backgroundColor: errTone.bg,
+              borderColor: errTone.border,
+              color: errTone.text,
+            }}
+            title={
+              isEn
+                ? `Total pre-aim offset ${lastError.totalDeg.toFixed(1)}° (H: horizontal yaw, V: vertical head-line)`
+                : `破掩体瞬间总预瞄误差 ${lastError.totalDeg.toFixed(1)}°（H 水平偏角 · V 垂直头线偏角）`
+            }
+          >
+            <span>H: {formatSignedDeg(lastError.horizDeg)}</span>
+            <span className="opacity-45">·</span>
+            <span>V: {formatSignedDeg(lastError.vertDeg)}</span>
+          </div>
+        ) : (
+          !compact && (
+            <div className="font-mono-num inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.03] px-2 py-0.5 text-[10px] text-slate-400">
+              <span>H: —</span>
+              <span className="opacity-40">·</span>
+              <span>V: —</span>
+            </div>
+          )
+        )}
+      </div>
+
+      {/* Teaching Mode Micro-Hint Strip */}
+      {teachingMode && activeAngle && !isRouteCleared && (
+        <div className="max-w-[680px] rounded-full border border-cyan-400/30 bg-[#08121A]/80 px-3 py-0.5 text-center text-[10.5px] font-medium text-cyan-100/90 shadow-md backdrop-blur-xs">
+          {isEn ? activeAngle.tipEn : activeAngle.tipZh}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,5 +1,15 @@
 import * as THREE from 'three';
+import {
+  DEFAULT_PREAIM_ROUTE_ID,
+  getPreaimRouteById,
+  type PreaimMapRoute,
+} from '../core/preaimMaps';
 import type { ArenaLayout, SceneSettings } from '../core/types';
+import {
+  buildPreaimMapScene,
+  type PreaimMapSceneHandle,
+  type PreaimTeachingStateOptions,
+} from './PreaimMapBuilder';
 
 export const FIVE_WINDOW_XS = [-6.4, -3.2, 0, 3.2, 6.4] as const;
 export const HEAD_GLITCH_WALL_Y = 1.40;
@@ -43,6 +53,16 @@ export class SceneBuilder {
   private envMeshes: THREE.Object3D[] = [];
   private staticCoverBoxes: THREE.Box3[] = [];
 
+  // Multi-map tactical pre-aim greybox route handle
+  private preaimMapHandle: PreaimMapSceneHandle | null = null;
+  private activePreaimRoute: PreaimMapRoute = getPreaimRouteById(DEFAULT_PREAIM_ROUTE_ID);
+  private preaimTeachingOptions: PreaimTeachingStateOptions = {
+    teachingMode: true,
+    activeWaypointIdx: 0,
+    nextAngleId: null,
+    clearedAngleIds: [],
+  };
+
   // Iso duel dynamic shield references
   private isoHexMaterials: THREE.MeshBasicMaterial[] = [];
   private isoTrimMaterials: THREE.MeshBasicMaterial[] = [];
@@ -85,6 +105,36 @@ export class SceneBuilder {
     return this.currentLayout;
   }
 
+  public getActivePreaimRoute(): PreaimMapRoute {
+    return this.activePreaimRoute;
+  }
+
+  public configurePreaimRoute(
+    route: PreaimMapRoute,
+    teachingOptions?: PreaimTeachingStateOptions,
+  ): void {
+    this.activePreaimRoute = route;
+    if (teachingOptions) {
+      this.preaimTeachingOptions = { ...teachingOptions };
+    }
+  }
+
+  public setPreaimRoute(
+    route: PreaimMapRoute,
+    sceneSettings: SceneSettings,
+    teachingOptions?: PreaimTeachingStateOptions,
+  ): void {
+    this.configurePreaimRoute(route, teachingOptions);
+    if (this.currentLayout === 'preaim_corridor') {
+      this.setArena('preaim_corridor', sceneSettings);
+    }
+  }
+
+  public updatePreaimTeachingState(options: PreaimTeachingStateOptions): void {
+    this.preaimTeachingOptions = { ...this.preaimTeachingOptions, ...options };
+    this.preaimMapHandle?.updateTeachingState(this.preaimTeachingOptions);
+  }
+
   public setArena(layout: ArenaLayout, sceneSettings: SceneSettings): void {
     this.clearArena();
     this.currentLayout = layout;
@@ -100,7 +150,7 @@ export class SceneBuilder {
         this.buildIsoDuelArena();
         break;
       case 'preaim_corridor':
-        this.buildPreaimCorridorArena(sceneSettings);
+        this.buildPreaimMapRouteArena(sceneSettings);
         break;
       case 'five_windows':
         this.buildFiveWindowsArena(sceneSettings);
@@ -164,6 +214,9 @@ export class SceneBuilder {
       }
       if (this.gridMat) this.gridMat.color.set(sceneSettings.gridColor);
       if (this.crossLineMat) this.crossLineMat.color.set(sceneSettings.crossLineColor);
+      if (this.preaimMapHandle) {
+        this.preaimMapHandle.updateSceneColors(sceneSettings);
+      }
     }
 
     for (const m of this.gridMeshes) {
@@ -249,6 +302,10 @@ export class SceneBuilder {
   }
 
   private clearArena(): void {
+    if (this.preaimMapHandle) {
+      this.preaimMapHandle.dispose();
+      this.preaimMapHandle = null;
+    }
     while (this.arenaGroup.children.length > 0) {
       this.arenaGroup.remove(this.arenaGroup.children[0]);
     }
@@ -762,156 +819,20 @@ export class SceneBuilder {
     this.isoPlayerShieldHeightFactor = this.isoPlayerShieldTarget;
   }
 
-  private buildPreaimCorridorArena(sceneSettings: SceneSettings): void {
-    this.floorMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: sceneSettings.floorColor,
-        roughness: 0.86,
-        metalness: 0.06,
-      }),
+  private buildPreaimMapRouteArena(sceneSettings: SceneSettings): void {
+    const handle = buildPreaimMapScene(
+      this.activePreaimRoute,
+      sceneSettings,
+      this.preaimTeachingOptions,
     );
-    this.wallMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: sceneSettings.wallColor,
-        roughness: 0.88,
-        metalness: 0.05,
-      }),
-    );
-    const pillarMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: sceneSettings.wallColor,
-        roughness: 0.76,
-        metalness: 0.14,
-      }),
-    );
-    const coverMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: sceneSettings.wallColor,
-        roughness: 0.68,
-        metalness: 0.18,
-      }),
-    );
-    this.pillarMat = pillarMat;
-    this.coverMat = coverMat;
-
-    const laneW = 16.4;
-    const laneD = 33;
-    const laneH = 7.4;
-    const centerZ = -10.0;
-
-    // Corridor floor
-    const floor = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(laneW, laneD)), this.floorMat);
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.set(0, 0, centerZ);
-    this.arenaGroup.add(floor);
-    this.envMeshes.push(floor);
-
-    // Side, back, and rear walls
-    const backWall = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(laneW, laneH)), this.wallMat);
-    backWall.position.set(0, laneH * 0.5, -26.5);
-    this.arenaGroup.add(backWall);
-    this.envMeshes.push(backWall);
-
-    const rearWall = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(laneW, laneH)), this.wallMat);
-    rearWall.rotation.y = Math.PI;
-    rearWall.position.set(0, laneH * 0.5, 6.5);
-    this.arenaGroup.add(rearWall);
-    this.envMeshes.push(rearWall);
-
-    this.addBox(0.5, laneH, laneD, this.wallMat, -laneW * 0.5 - 0.25, laneH * 0.5, centerZ, {
-      raycastEnv: true,
-      coverBox: true,
-    });
-    this.addBox(0.5, laneH, laneD, this.wallMat, laneW * 0.5 + 0.25, laneH * 0.5, centerZ, {
-      raycastEnv: true,
-      coverBox: true,
-    });
-
-    // Overhead tactical rafters & glowing ceiling light strips for corridor depth
-    const lightStripMat = this.trackMat(
-      new THREE.MeshBasicMaterial({ color: '#E8F2FC', transparent: true, opacity: 0.72 }),
-    );
-    for (const rz of [-22, -16, -10, -4, 2]) {
-      this.addBox(laneW, 0.45, 0.6, this.pillarMat, 0, laneH - 0.22, rz);
-      this.addBox(0.55, laneH, 0.55, this.pillarMat, -laneW * 0.5 + 0.26, laneH * 0.5, rz);
-      this.addBox(0.55, laneH, 0.55, this.pillarMat, laneW * 0.5 - 0.26, laneH * 0.5, rz);
-      this.addBox(6.8, 0.08, 0.22, lightStripMat, 0, laneH - 0.46, rz);
+    this.preaimMapHandle = handle;
+    this.arenaGroup.add(handle.group);
+    for (let i = 0; i < handle.envMeshes.length; i++) {
+      this.envMeshes.push(handle.envMeshes[i]);
     }
-
-    // Floor & back wall crisp grid
-    const gridTex = createGridTexture(256, 2);
-    if (gridTex) {
-      this.trackTex(gridTex);
-      gridTex.wrapS = THREE.RepeatWrapping;
-      gridTex.wrapT = THREE.RepeatWrapping;
-      gridTex.repeat.set(laneW / 2, laneD / 2);
-
-      this.gridMat = this.trackMat(
-        new THREE.MeshBasicMaterial({
-          color: sceneSettings.gridColor,
-          alphaMap: gridTex,
-          transparent: true,
-          opacity: 0.42,
-          depthWrite: false,
-        }),
-      );
-      const floorGrid = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(laneW, laneD)), this.gridMat);
-      floorGrid.rotation.x = -Math.PI / 2;
-      floorGrid.position.set(0, 0.005, centerZ);
-      this.arenaGroup.add(floorGrid);
-      this.gridMeshes.push(floorGrid);
+    for (let i = 0; i < handle.coverBoxes.length; i++) {
+      this.staticCoverBoxes.push(handle.coverBoxes[i]);
     }
-
-    // Center corridor cross line + headshot horizon reference line along side & back walls
-    this.crossLineMat = this.trackMat(
-      new THREE.MeshBasicMaterial({
-        color: sceneSettings.crossLineColor,
-        transparent: true,
-        opacity: 0.48,
-        depthWrite: false,
-      }),
-    );
-    const centerLine = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(0.05, laneD)), this.crossLineMat);
-    centerLine.rotation.x = -Math.PI / 2;
-    centerLine.position.set(0, 0.01, centerZ);
-    this.arenaGroup.add(centerLine);
-    this.crossLineMeshes.push(centerLine);
-
-    const backHorizon = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(laneW, 0.036)), this.crossLineMat);
-    backHorizon.position.set(0, 1.58, -26.46);
-    this.arenaGroup.add(backHorizon);
-    this.crossLineMeshes.push(backHorizon);
-
-    // Subtle yellow/amber tactical stripe material for radianite-style crates
-    const crateTrimMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#2B9C8F',
-        roughness: 0.5,
-        metalness: 0.25,
-      }),
-    );
-    const edgeMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#DCE4EC',
-        roughness: 0.42,
-        metalness: 0.22,
-      }),
-    );
-
-    const addCrate = (x: number, z: number, w: number, h: number, d: number): void => {
-      this.addBox(w, h, d, coverMat, x, h * 0.5, z, { raycastEnv: true, coverBox: true });
-      this.addBox(w + 0.06, 0.1, d + 0.06, pillarMat, x, h + 0.05, z);
-      this.addBox(w + 0.03, 0.14, d + 0.03, crateTrimMat, x, 1.58, z);
-      this.addBox(0.05, h, d + 0.03, edgeMat, x - w * 0.5 + 0.01, h * 0.5, z);
-      this.addBox(0.05, h, d + 0.03, edgeMat, x + w * 0.5 - 0.01, h * 0.5, z);
-    };
-
-    // Player-side cover box at z = -2.6 (step left/right with A/D to peek cleanly around it)
-    addCrate(0, -2.6, 3.0, 2.6, 0.85);
-
-    // 2 staggered tactical back crates forming clear Valorant site-clearing angles
-    addCrate(-3.8, -11.8, 2.1, 2.35, 1.5);
-    addCrate(3.6, -15.8, 2.1, 2.35, 1.5);
   }
 
   private buildFiveWindowsArena(sceneSettings: SceneSettings): void {

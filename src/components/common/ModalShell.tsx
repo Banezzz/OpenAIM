@@ -1,10 +1,12 @@
 import React, { useEffect } from 'react';
 import { X } from 'lucide-react';
+import type { AppLanguage } from '../../core/types';
 
 export interface ModalShellProps {
   open: boolean;
   onClose: () => void;
   title: string;
+  lang?: AppLanguage;
   eyebrow?: string;
   subtitle?: string;
   maxWidthClass?: string; // e.g. 'max-w-5xl'
@@ -20,6 +22,7 @@ export function ModalShell({
   open,
   onClose,
   title,
+  lang,
   eyebrow,
   subtitle,
   maxWidthClass = 'max-w-4xl',
@@ -46,6 +49,11 @@ export function ModalShell({
   }, [open, onClose]);
 
   if (!open) return null;
+
+  const isEn =
+    lang !== undefined
+      ? lang === 'en-US'
+      : typeof document !== 'undefined' && document.documentElement.lang === 'en-US';
 
   return (
     <div
@@ -127,7 +135,7 @@ export function ModalShell({
             <button
               type="button"
               onClick={onClose}
-              aria-label="关闭弹窗"
+              aria-label={isEn ? 'Close dialog' : '关闭弹窗'}
               className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border transition-colors"
               style={
                 darkHeader

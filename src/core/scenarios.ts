@@ -358,12 +358,12 @@ const CORE_BUILTIN_SCENARIOS: ScenarioConfig[] = [
     targetRadius: 1.0,
     targetHp: 100,
     headshotOnly: true,
-    distanceMin: 17,
-    distanceMax: 17,
-    spawnWidth: 12.0,
+    distanceMin: 16.5,
+    distanceMax: 18.5,
+    spawnWidth: 16.4,
     spawnHeight: 0,
     spawnCenterY: 0,
-    minSpacing: 2.0,
+    minSpacing: 1.85,
     movement: 'static',
     speedMin: 0,
     speedMax: 0,
@@ -653,8 +653,9 @@ const CORE_BUILTIN_SCENARIOS: ScenarioConfig[] = [
   {
     id: 'preaim-peek',
     name: '预瞄挑战',
-    subtitle: '清点预瞄误差实时评估',
-    description: '使用 A/D 横移拉出掩体走廊，逐一清理预设实战点位的敌人，实时统计出掩体瞬间的准星预瞄角度误差（°）。',
+    subtitle: '12 张无畏契约地图 · 30 条攻防实战路线',
+    description:
+      '支持全部 12 张无畏契约地图共 30 条进攻清点与防守回防灰盒路线（含二楼高台、下沉包点、3D 斜坡与 1.40m 头皮位），实时分解水平/垂直预瞄偏角并检测大拉过曝（Over-Peek）。',
     icon: 'preaim',
     tags: ['架枪', '急停', '定位'],
     builtIn: true,
@@ -845,10 +846,10 @@ const CORE_BUILTIN_SCENARIOS: ScenarioConfig[] = [
     headshotOnly: false,
     distanceMin: 20,
     distanceMax: 20,
-    spawnWidth: 3.4,
+    spawnWidth: 4.4,
     spawnHeight: 0.24,
     spawnCenterY: 1.58,
-    minSpacing: 0.48,
+    minSpacing: 0.52,
     movement: 'static',
     speedMin: 0,
     speedMax: 0,
@@ -1021,4 +1022,23 @@ export function createBlankCustomScenario(seed?: Partial<ScenarioConfig>): Scena
     ...seed,
     // Always ensure custom flag
   };
+}
+
+/**
+ * Computes a deterministic gameplay-only sync fingerprint for `ScenarioConfig`,
+ * intentionally omitting localized display metadata (`name`, `subtitle`, `description`,
+ * `icon`, `tags`, `isNew`) so switching `zh-CN` <-> `en-US` never triggers `engine.setScenario`
+ * or aborts an active/paused drill or blind sensitivity trial.
+ */
+export function getScenarioGameplaySyncKey(scenario: ScenarioConfig): string {
+  const {
+    name: _name,
+    subtitle: _subtitle,
+    description: _description,
+    icon: _icon,
+    tags: _tags,
+    isNew: _isNew,
+    ...gameplayConfig
+  } = scenario;
+  return JSON.stringify(gameplayConfig);
 }

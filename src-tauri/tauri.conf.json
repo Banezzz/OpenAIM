@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "OpenAim",
-  "version": "4.1.0",
+  "version": "5.0.0",
   "identifier": "org.openaim.trainer",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -42,6 +42,6 @@
     ],
     "category": "Game",
     "shortDescription": "Open-source 3D FPS aim trainer & sensitivity tuner",
-    "longDescription": "Local-first 3D WebGL FPS aim trainer featuring 68 scenarios, 22 tiered playlists, 6-agent flash dodge, PSA blind sensitivity tuner, 2D trajectory replay, and 6-pillar rank card."
+    "longDescription": "Local-first 3D WebGL FPS aim trainer v5.0 featuring 12 Valorant tactical pre-aim greybox maps (30 Attack/Defense routes), 68 scenarios, 22 tiered playlists, DSP gunshot & 1-5K Ace kill chords, sniper scope hold/toggle modes, deterministic seeded daily challenges, 3D post-run scatter cloud, and 6-pillar rank card."
   }
 }

@@ -1,12 +1,16 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ArrowRight,
+  Check,
+  Copy,
   Home,
   Maximize2,
   Minimize2,
   Play,
   RotateCcw,
   Settings,
+  SkipForward,
+  Target,
   X,
 } from 'lucide-react';
 import { GAME_PRESETS, WEAPON_SPECS } from '../../core/defaults';
@@ -14,6 +18,18 @@ import type { HudStore } from '../../core/hudStore';
 import { formatTag, tr } from '../../core/i18n';
 import { formatDurationClock, formatKeyCode } from '../../core/keyLabels';
 import {
+  buildSeedChallengeUrl,
+  getDailyChallengeSeed,
+  normalizeSeedCode,
+} from '../../core/prng';
+import type { PreaimRouteId } from '../../core/preaimMaps';
+import {
+  normalizePrimaryScopeMode,
+  type PrimaryScopeInputMode,
+  type ScopeInputMode,
+} from '../../core/sniperScope';
+import {
+  calcCmPer360,
   calcSphereAngularDiameterDeg,
   computeActualFov,
   formatSens,
@@ -24,12 +40,14 @@ import type {
   ActivePlaylistRun,
   AppLanguage,
   AppSettings,
+  AudioSettings,
   ComprehensiveSessionState,
   QuickTweak,
   ScenarioConfig,
   TunerSessionState,
 } from '../../core/types';
 import { CrosshairOverlay } from '../common/CrosshairOverlay';
+import { PreaimRouteBar } from '../common/PreaimRouteBar';
 
 const SPHERE_SIZE_PRESETS = [0.7, 1.0, 1.25, 1.5] as const;
 
@@ -57,6 +75,14 @@ export interface ViewportHudProps {
   settings: AppSettings;
   quickTweak: QuickTweak;
   onUpdateQuickTweak?: (patch: Partial<QuickTweak>) => void;
+  onUpdateSens?: (sens: number) => void;
+  onUpdateAudio?: (patch: Partial<Pick<AudioSettings, 'master' | 'gunshot' | 'hitKill'>>) => void;
+  onNextQuickDrill?: () => void;
+  nextQuickDrillLabel?: string | null;
+  onToggle3dScatter?: () => void;
+  onSelectPreaimRoute?: (routeId: PreaimRouteId) => void;
+  onTogglePreaimTeaching?: (teachingMode: boolean) => void;
+  onChangeAdsMode?: (mode: ScopeInputMode) => void;
   isFullscreen: boolean;
   comprehensive: ComprehensiveSessionState;
   activePlaylist: ActivePlaylistRun | null;
@@ -79,6 +105,14 @@ export function ViewportHud({
   settings,
   quickTweak,
   onUpdateQuickTweak,
+  onUpdateSens,
+  onUpdateAudio,
+  onNextQuickDrill,
+  nextQuickDrillLabel,
+  onToggle3dScatter,
+  onSelectPreaimRoute,
+  onTogglePreaimTeaching,
+  onChangeAdsMode,
   isFullscreen,
   comprehensive,
   activePlaylist,
@@ -145,6 +179,32 @@ export function ViewportHud({
     return () => window.clearTimeout(timer);
   }, [settings.training.metronomeEnabled, hud.phase, hud.metronomeBeatSeq]);
 
+  // Subtle Valorant-style kill-streak pop animation whenever multi-kill streak advances
+  const [streakPulse, setStreakPulse] = useState<boolean>(false);
+  useEffect(() => {
+    if (hud.phase !== 'running' || hud.streak < 2) {
+      setStreakPulse(false);
+      return;
+    }
+    setStreakPulse(true);
+    const timer = window.setTimeout(() => setStreakPulse(false), 185);
+    return () => window.clearTimeout(timer);
+  }, [hud.phase, hud.streak]);
+
+  const [copiedHudSeed, setCopiedHudSeed] = useState<boolean>(false);
+  const dailySeed = getDailyChallengeSeed();
+  const activeSeed = normalizeSeedCode(quickTweak.seedCode);
+  const isDailySeedActive = activeSeed.length > 0 && activeSeed === dailySeed;
+  const isAdaptiveSizeActive = Boolean(quickTweak.adaptiveSize);
+  const activeSens = getActiveSens(settings.game);
+  const activeYaw = getYawForGame(settings.game.activeGame, settings.game.customYaw);
+  const pauseCm360 = calcCmPer360(activeSens, settings.game.dpi, activeYaw);
+
+  const nudgePauseSens = (delta: number): void => {
+    const next = Number(clamp(activeSens + delta, 0.005, 50).toFixed(3));
+    onUpdateSens?.(next);
+  };
+
   const crosshairScale = settings.crosshair.scaleWithResolution
     ? clamp(containerH / 1080, 0.65, 1.8)
     : 1;
@@ -152,6 +212,14 @@ export function ViewportHud({
   const effectiveWeaponId = scenario.forcedWeapon ?? settings.game.weapon;
   const weaponSpec = WEAPON_SPECS[effectiveWeaponId];
   const isSniper = Boolean(weaponSpec?.isSniper);
+  const isSniperDrill = Boolean(
+    scenario.requireScope ||
+      scenario.forcedWeapon === 'operator' ||
+      scenario.forcedWeapon === 'marshal',
+  );
+  const primaryScopeMode: PrimaryScopeInputMode = normalizePrimaryScopeMode(
+    settings.controls.adsMode,
+  );
   const crosshairProfile =
     hud.isScoped && !isSniper ? settings.crosshair.ads : settings.crosshair.primary;
 
@@ -183,20 +251,45 @@ export function ViewportHud({
   const handleContinueSession = onContinueSession ?? onStartSingle;
 
   const nextSessionLabel = isComprehensivePending
-    ? `继续下一项 (${comprehensiveNextNum}/${comprehensive.scenarioIds.length})`
+    ? pick(
+        lang,
+        `继续下一项 (${comprehensiveNextNum}/${comprehensive.scenarioIds.length})`,
+        `Next Drill (${comprehensiveNextNum}/${comprehensive.scenarioIds.length})`,
+      )
     : isPlaylistPending
-      ? `继续下一项 (${playlistNextNum}/${activePlaylist.expandedQueue.length})`
+      ? pick(
+          lang,
+          `继续下一项 (${playlistNextNum}/${activePlaylist.expandedQueue.length})`,
+          `Next Step (${playlistNextNum}/${activePlaylist.expandedQueue.length})`,
+        )
       : null;
 
+  const tunerWhichLabel = tunerSession?.stage === 'trial_b' ? 'B' : 'A';
   const sessionBannerText = isTunerTrial
-    ? `盲测第 ${tunerSession.currentRound}/${tunerSession.totalRounds} 轮 · 灵敏度 ${tunerSession.stage === 'trial_b' ? 'B' : 'A'}（已隐藏数值）`
+    ? pick(
+        lang,
+        `盲测第 ${tunerSession.currentRound}/${tunerSession.totalRounds} 轮 · 灵敏度 ${tunerWhichLabel}（已隐藏数值）`,
+        `Blind Round ${tunerSession.currentRound}/${tunerSession.totalRounds} · Sensitivity ${tunerWhichLabel} (Value Hidden)`,
+      )
     : isComprehensiveActive
       ? isComprehensivePending
-        ? `综合测试 · 待继续 ${comprehensiveNextNum}/${comprehensive.scenarioIds.length}`
-        : `综合测试 · ${comprehensive.currentIndex + 1}/${comprehensive.scenarioIds.length} ${scenario.name}`
+        ? pick(
+            lang,
+            `综合测试 · 待继续 ${comprehensiveNextNum}/${comprehensive.scenarioIds.length}`,
+            `Benchmark · Up Next ${comprehensiveNextNum}/${comprehensive.scenarioIds.length}`,
+          )
+        : pick(
+            lang,
+            `综合测试 · ${comprehensive.currentIndex + 1}/${comprehensive.scenarioIds.length} ${scenario.name}`,
+            `Benchmark · ${comprehensive.currentIndex + 1}/${comprehensive.scenarioIds.length} ${scenario.name}`,
+          )
       : isPlaylistActive
         ? isPlaylistPending
-          ? `${activePlaylist.playlist.name} · 待继续 ${playlistNextNum}/${activePlaylist.expandedQueue.length}`
+          ? pick(
+              lang,
+              `${activePlaylist.playlist.name} · 待继续 ${playlistNextNum}/${activePlaylist.expandedQueue.length}`,
+              `${activePlaylist.playlist.name} · Up Next ${playlistNextNum}/${activePlaylist.expandedQueue.length}`,
+            )
           : `${activePlaylist.playlist.name} · ${activePlaylist.currentIndex + 1}/${activePlaylist.expandedQueue.length} ${activePlaylist.expandedQueue[activePlaylist.currentIndex]?.label ?? scenario.name}`
         : null;
 
@@ -239,6 +332,14 @@ export function ViewportHud({
   const showCounterStrafeBar =
     (scenario.allowPlayerMove || Boolean(quickTweak.forceCounterStrafe)) &&
     hud.phase === 'running';
+  const isPreaimCorridor = scenario.arena === 'preaim_corridor';
+  const preaimState = hud.preaimState;
+  const activePreaimRouteId = preaimState?.routeId ?? settings.training.preaimRouteId;
+  const activePreaimTeaching =
+    preaimState?.teachingMode ?? Boolean(settings.training.preaimTeachingMode);
+  const showRunningPreaimBar =
+    isPreaimCorridor && (hud.phase === 'running' || hud.phase === 'countdown');
+
   const showDecisionCue =
     hud.phase === 'running' &&
     Boolean(scenario.decisionMode) &&
@@ -279,10 +380,10 @@ export function ViewportHud({
           ? `${rawWarningLabel} ▶`
           : `▲ ${rawWarningLabel}`
     : warningDir === 'left'
-      ? '◀ 左侧闪光 · 快背身!'
+      ? pick(lang, '◀ 左侧闪光 · 快背身!', '◀ Flash Left · Turn Away!')
       : warningDir === 'right'
-        ? '右侧闪光 · 快背身! ▶'
-        : '▲ 高闪预警 · 快背身!';
+        ? pick(lang, '右侧闪光 · 快背身! ▶', 'Flash Right · Turn Away! ▶')
+        : pick(lang, '▲ 高闪预警 · 快背身!', '▲ High Flash · Turn Away!');
   const blindAlpha = clamp(hud.flashState.blindAlpha, 0, 1);
   const blindCurtainColor = settings.flash.darkFlash
     ? '#090C10'
@@ -290,7 +391,12 @@ export function ViewportHud({
   const flashFeedback = hud.flashState.feedbackText;
   const flashFeedbackSuccess =
     flashFeedback !== null &&
-    (flashFeedback.includes('✓') || flashFeedback.includes('成功') || flashFeedback.includes('背闪'));
+    (flashFeedback.includes('✓') ||
+      flashFeedback.includes('成功') ||
+      flashFeedback.includes('背闪') ||
+      flashFeedback.includes('免盲') ||
+      flashFeedback.toLowerCase().includes('dodged') ||
+      flashFeedback.toLowerCase().includes('blocked'));
 
   const preStartQuickBar =
     !isTunerTrial && !isComprehensivePending && !isPlaylistPending ? (
@@ -406,6 +512,149 @@ export function ViewportHud({
             <span className="text-[9.5px] font-medium text-teal-200/75">{pick(lang, '原生', 'Built-in')}</span>
           )}
         </button>
+
+        {scenario.scoringMode !== 'schulte' && (
+          <button
+            type="button"
+            disabled={!onUpdateQuickTweak}
+            onClick={() => onUpdateQuickTweak?.({ adaptiveSize: !isAdaptiveSizeActive })}
+            title={tr(lang, 'right.adaptiveSizeSub')}
+            className="inline-flex h-[30px] cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[11px] font-semibold shadow-lg backdrop-blur-md transition-colors disabled:cursor-default"
+            style={
+              isAdaptiveSizeActive
+                ? {
+                    backgroundColor: 'rgba(0, 185, 170, 0.22)',
+                    borderColor: 'rgba(45, 212, 191, 0.72)',
+                    color: '#CCFBF1',
+                  }
+                : {
+                    backgroundColor: 'rgba(11, 17, 24, 0.74)',
+                    borderColor: 'rgba(255, 255, 255, 0.16)',
+                    color: '#CBD5E1',
+                  }
+            }
+          >
+            <span
+              className="h-1.5 w-1.5 rounded-full"
+              style={{
+                backgroundColor: isAdaptiveSizeActive ? '#2DD4BF' : '#64748B',
+                boxShadow: isAdaptiveSizeActive ? '0 0 6px rgba(45, 212, 191, 0.85)' : 'none',
+              }}
+            />
+            <span>{pick(lang, '自适应大小', 'Adaptive Size')}</span>
+          </button>
+        )}
+
+        {isSniperDrill && (
+          <div
+            role="group"
+            aria-label={pick(lang, '狙击开镜方式', 'Sniper scope mode')}
+            className="inline-flex h-[30px] items-center gap-0.5 rounded-full border border-white/16 bg-[#0B1118]/78 p-0.5 text-[11px] shadow-lg backdrop-blur-md"
+          >
+            <button
+              type="button"
+              disabled={!onChangeAdsMode}
+              onClick={() => onChangeAdsMode?.('hold')}
+              title={pick(
+                lang,
+                '按住右键开镜，松开右键立即关镜归位',
+                'Hold RMB to scope; release RMB to unscope immediately',
+              )}
+              className="inline-flex h-[24px] cursor-pointer items-center gap-1 rounded-full px-2.5 text-[10.5px] font-semibold transition-colors disabled:cursor-default"
+              style={
+                primaryScopeMode === 'hold'
+                  ? {
+                      backgroundColor: 'rgba(0, 185, 170, 0.28)',
+                      color: '#CCFBF1',
+                    }
+                  : {
+                      backgroundColor: 'transparent',
+                      color: '#94A3B8',
+                    }
+              }
+            >
+              <span>{pick(lang, '长按开镜', 'Hold Scope')}</span>
+            </button>
+            <button
+              type="button"
+              disabled={!onChangeAdsMode}
+              onClick={() => onChangeAdsMode?.('toggle')}
+              title={pick(
+                lang,
+                '单击右键开镜，再次单击右键立即关镜（不卡二段镜）',
+                'Click RMB once to open scope; click RMB again to close immediately',
+              )}
+              className="inline-flex h-[24px] cursor-pointer items-center gap-1 rounded-full px-2.5 text-[10.5px] font-semibold transition-colors disabled:cursor-default"
+              style={
+                primaryScopeMode === 'toggle'
+                  ? {
+                      backgroundColor: 'rgba(0, 185, 170, 0.28)',
+                      color: '#CCFBF1',
+                    }
+                  : {
+                      backgroundColor: 'transparent',
+                      color: '#94A3B8',
+                    }
+              }
+            >
+              <span>{pick(lang, '单击开/关镜', 'Click Toggle')}</span>
+            </button>
+          </div>
+        )}
+
+        <div className="inline-flex h-[30px] items-center gap-1 rounded-full border border-white/16 bg-[#0B1118]/74 px-2.5 text-[11px] shadow-lg backdrop-blur-md">
+          <button
+            type="button"
+            disabled={!onUpdateQuickTweak}
+            onClick={() =>
+              onUpdateQuickTweak?.({
+                seedCode: activeSeed ? undefined : dailySeed,
+              })
+            }
+            title={
+              activeSeed
+                ? pick(lang, '点击关闭同种子挑战并恢复随机序列', 'Click to clear seed and return to random spawns')
+                : pick(lang, `一键开启今日全球同种子挑战 (${dailySeed})`, `Enable today's deterministic daily challenge (${dailySeed})`)
+            }
+            className="inline-flex cursor-pointer items-center gap-1.5 font-semibold transition-colors disabled:cursor-default"
+            style={{ color: activeSeed ? '#FDA4AF' : '#CBD5E1' }}
+          >
+            <span
+              className="h-1.5 w-1.5 rounded-full"
+              style={{
+                backgroundColor: activeSeed ? '#FF4655' : '#64748B',
+                boxShadow: activeSeed ? '0 0 6px rgba(255, 70, 85, 0.85)' : 'none',
+              }}
+            />
+            <span className="font-mono-num">
+              {activeSeed
+                ? isDailySeedActive
+                  ? tr(lang, 'hud.dailySeed')
+                  : tr(lang, 'hud.seedActive', { code: activeSeed })
+                : tr(lang, 'hud.dailySeed')}
+            </span>
+          </button>
+          {activeSeed && (
+            <>
+              <span className="mx-0.5 h-3 w-[1px] bg-white/14" />
+              <button
+                type="button"
+                onClick={() => {
+                  const url = buildSeedChallengeUrl(activeSeed, scenario.id);
+                  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+                    void navigator.clipboard.writeText(url).catch(() => {});
+                  }
+                  setCopiedHudSeed(true);
+                  window.setTimeout(() => setCopiedHudSeed(false), 1500);
+                }}
+                title={tr(lang, 'right.copySeed')}
+                className="inline-flex cursor-pointer items-center gap-0.5 rounded px-1 py-0.5 text-[10px] font-semibold text-teal-200 hover:bg-white/10"
+              >
+                {copiedHudSeed ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+              </button>
+            </>
+          )}
+        </div>
       </div>
     ) : null;
 
@@ -552,7 +801,11 @@ export function ViewportHud({
             {showMetronomePulse && (
               <div
                 className="flex items-center gap-1.5 rounded-lg border border-teal-400/25 bg-[#0A0F15]/70 px-2.5 py-1.5 backdrop-blur-xs"
-                title={`节拍器已开启 · ${metronomeBpm} BPM`}
+                title={pick(
+                  lang,
+                  `节拍器已开启 · ${metronomeBpm} BPM`,
+                  `Metronome active · ${metronomeBpm} BPM`,
+                )}
               >
                 <span
                   className="h-2 w-2 rounded-full"
@@ -592,7 +845,11 @@ export function ViewportHud({
                 className="flex items-center gap-1.5 text-[9.5px] font-bold tracking-wider"
                 title={
                   isRawInputFallback
-                    ? '浏览器未授予 unadjustedMovement 原始鼠标输入，当前回退至系统指针通道'
+                    ? pick(
+                        lang,
+                        '浏览器未授予 unadjustedMovement 原始鼠标输入，当前回退至系统指针通道',
+                        'Browser did not grant unadjustedMovement raw input; falling back to standard pointer input',
+                      )
                     : undefined
                 }
               >
@@ -609,7 +866,7 @@ export function ViewportHud({
                   }}
                 >
                   {isRawInputFallback
-                    ? 'BROWSER (原始输入未生效)'
+                    ? pick(lang, 'BROWSER (原始输入未生效)', 'BROWSER (Raw Input Inactive)')
                     : hud.rawInputActive
                       ? 'RAW INPUT'
                       : 'BROWSER'}
@@ -618,17 +875,35 @@ export function ViewportHud({
               {isBelowTargetHz && (
                 <span
                   className="rounded border border-amber-400/40 bg-amber-500/18 px-1.5 py-0.5 text-[9.5px] font-semibold leading-none text-amber-200"
-                  title={`当前帧率低于目标刷新率 ${monitorHz}Hz 的 72%，可在设置中调低渲染倍率`}
+                  title={pick(
+                    lang,
+                    `当前帧率低于目标刷新率 ${monitorHz}Hz 的 72%，可在设置中调低渲染倍率`,
+                    `Frame rate is below 72% of target ${monitorHz}Hz; consider lowering render scale in Settings`,
+                  )}
                 >
-                  低于 {monitorHz}Hz · 可降渲染倍率
+                  {pick(
+                    lang,
+                    `低于 ${monitorHz}Hz · 可降渲染倍率`,
+                    `Below ${monitorHz}Hz · Lower Render Scale`,
+                  )}
                 </span>
               )}
             </div>
           )}
+
+          {hud.seedCode && (hud.phase === 'running' || hud.phase === 'countdown') && (
+            <div className="font-mono-num inline-flex items-center gap-1.5 rounded-md border border-rose-400/35 bg-[#0A0F15]/75 px-2.5 py-1 text-[10px] font-bold tracking-wider text-rose-200 backdrop-blur-xs">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#FF4655]" />
+              <span>{tr(lang, 'hud.seedActive', { code: hud.seedCode })}</span>
+            </div>
+          )}
         </div>
 
-        {/* Top-center: Active session banner, Pointer Lock recovery & Decisionshot cue */}
-        {(sessionBannerText || showPointerLockRecovery || showDecisionCue) && (
+        {/* Top-center: Active session banner, Pre-Aim tactical route bar, Pointer Lock recovery & Decisionshot cue */}
+        {(sessionBannerText ||
+          showRunningPreaimBar ||
+          showPointerLockRecovery ||
+          showDecisionCue) && (
           <div className="pointer-events-none flex min-w-0 flex-col items-center gap-1.5">
             {sessionBannerText && (
               <div className="pointer-events-auto flex max-w-[420px] items-center gap-2 rounded-full border border-white/15 bg-[#0B1118]/85 px-3.5 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur-md">
@@ -640,13 +915,30 @@ export function ViewportHud({
                 <button
                   type="button"
                   onClick={onCancelSession}
-                  aria-label="退出当前流程"
-                  title="退出当前流程"
+                  aria-label={isEn ? 'Exit active session' : '退出当前流程'}
+                  title={isEn ? 'Exit active session' : '退出当前流程'}
                   className="ml-0.5 flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full bg-white/10 text-slate-200 transition-colors hover:bg-white/20 hover:text-white"
                 >
                   <X className="h-3 w-3" />
                 </button>
               </div>
+            )}
+
+            {showRunningPreaimBar && (
+              <PreaimRouteBar
+                lang={lang}
+                routeId={activePreaimRouteId}
+                onSelectRoute={(nextId) => onSelectPreaimRoute?.(nextId)}
+                teachingMode={activePreaimTeaching}
+                onToggleTeachingMode={(nextMode) => onTogglePreaimTeaching?.(nextMode)}
+                currentAngleIndex={preaimState?.currentAngleIndex ?? 0}
+                clearedCount={preaimState?.clearedCount}
+                lastError={preaimState?.lastError ?? null}
+                isOverPeek={Boolean(preaimState?.isOverPeek)}
+                overPeekCount={preaimState?.overPeekCount ?? 2}
+                interactive={false}
+                compact
+              />
             )}
 
             {showPointerLockRecovery && (
@@ -674,8 +966,16 @@ export function ViewportHud({
                 />
                 <span className="whitespace-nowrap">
                   {isPointerLockError
-                    ? '鼠标锁定被浏览器拦截 · 点击靶场画面重试'
-                    : '点击靶场画面锁定鼠标开始瞄准'}
+                    ? pick(
+                        lang,
+                        '鼠标锁定被浏览器拦截 · 点击靶场画面重试',
+                        'Pointer lock blocked by browser · Click viewport to retry',
+                      )
+                    : pick(
+                        lang,
+                        '点击靶场画面锁定鼠标开始瞄准',
+                        'Click the range viewport to lock mouse and start aiming',
+                      )}
                 </span>
               </div>
             )}
@@ -696,7 +996,7 @@ export function ViewportHud({
                     boxShadow: `0 0 10px ${hud.decisionCueHex}`,
                   }}
                 />
-                <span>击破同色目标</span>
+                <span>{pick(lang, '击破同色目标', 'Shoot Matching Color')}</span>
               </div>
             )}
           </div>
@@ -753,30 +1053,44 @@ export function ViewportHud({
                 </>
               )}
             </div>
-            {showPbGhostBadge && hud.pbTargetScore !== null && (
-              <div className="mt-1.5 flex justify-end">
-                <span
-                  className="font-mono-num inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold leading-none"
-                  style={
-                    isPbAhead
-                      ? {
-                          backgroundColor: 'rgba(45, 212, 191, 0.16)',
-                          borderColor: 'rgba(45, 212, 191, 0.45)',
-                          color: '#5EEAD4',
-                        }
-                      : {
-                          backgroundColor: 'rgba(245, 158, 11, 0.16)',
-                          borderColor: 'rgba(251, 191, 36, 0.45)',
-                          color: '#FCD34D',
-                        }
-                  }
-                  title={`对比历史最佳 ${Math.round(hud.pbTargetScore)} 分的实时进度差`}
-                >
-                  PB {isPbAhead ? '+' : ''}
-                  {pbDeltaNormalized}
-                </span>
+            {(showPbGhostBadge && hud.pbTargetScore !== null) || hud.adaptiveScalePct != null ? (
+              <div className="mt-1.5 flex flex-wrap items-center justify-end gap-1.5">
+                {hud.adaptiveScalePct != null && (
+                  <span
+                    className="font-mono-num inline-flex items-center rounded-full border border-teal-400/40 bg-teal-500/16 px-2 py-0.5 text-[10px] font-bold leading-none text-teal-200"
+                    title={tr(lang, 'right.adaptiveSizeSub')}
+                  >
+                    {tr(lang, 'hud.adaptiveTag', { pct: hud.adaptiveScalePct })}
+                  </span>
+                )}
+                {showPbGhostBadge && hud.pbTargetScore !== null && (
+                  <span
+                    className="font-mono-num inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold leading-none"
+                    style={
+                      isPbAhead
+                        ? {
+                            backgroundColor: 'rgba(45, 212, 191, 0.16)',
+                            borderColor: 'rgba(45, 212, 191, 0.45)',
+                            color: '#5EEAD4',
+                          }
+                        : {
+                            backgroundColor: 'rgba(245, 158, 11, 0.16)',
+                            borderColor: 'rgba(251, 191, 36, 0.45)',
+                            color: '#FCD34D',
+                          }
+                    }
+                    title={pick(
+                      lang,
+                      `对比历史最佳 ${Math.round(hud.pbTargetScore)} 分的实时进度差`,
+                      `Live pace delta against Personal Best (${Math.round(hud.pbTargetScore)} pts)`,
+                    )}
+                  >
+                    PB {isPbAhead ? '+' : ''}
+                    {pbDeltaNormalized}
+                  </span>
+                )}
               </div>
-            )}
+            ) : null}
           </div>
 
           <button
@@ -801,8 +1115,8 @@ export function ViewportHud({
         </div>
       </div>
 
-      {/* Pre-Aim error toast */}
-      {hud.preaimLastErrorDeg != null && hud.phase === 'running' && (
+      {/* Pre-Aim error toast (for custom non-corridor drills with measurePreaim enabled) */}
+      {!isPreaimCorridor && hud.preaimLastErrorDeg != null && hud.phase === 'running' && (
         <div className="pointer-events-none absolute left-1/2 top-[60%] z-30 -translate-x-1/2">
           <div
             className="font-mono-num rounded-full border bg-[#0A0F15]/82 px-3 py-1 text-[11px] font-bold backdrop-blur-xs"
@@ -821,7 +1135,7 @@ export function ViewportHud({
                     : '#FDA4AF',
             }}
           >
-            预瞄误差 {hud.preaimLastErrorDeg.toFixed(1)}°
+            {isEn ? 'Pre-Aim Error' : '预瞄误差'} {hud.preaimLastErrorDeg.toFixed(1)}°
           </div>
         </div>
       )}
@@ -833,7 +1147,7 @@ export function ViewportHud({
             className="animate-pulse rounded-full border border-[#FF4655]/75 bg-[#0A0F15]/78 px-3 py-1.5 text-xs font-bold tracking-wide text-[#FFE4E6] backdrop-blur-sm"
             style={{ boxShadow: '0 0 18px rgba(255, 70, 85, 0.38)' }}
           >
-            ◀ 左侧目标
+            {pick(lang, '◀ 左侧目标', '◀ Target Left')}
           </div>
         </div>
       )}
@@ -843,7 +1157,7 @@ export function ViewportHud({
             className="animate-pulse rounded-full border border-[#FF4655]/75 bg-[#0A0F15]/78 px-3 py-1.5 text-xs font-bold tracking-wide text-[#FFE4E6] backdrop-blur-sm"
             style={{ boxShadow: '0 0 18px rgba(255, 70, 85, 0.38)' }}
           >
-            右侧目标 ▶
+            {pick(lang, '右侧目标 ▶', 'Target Right ▶')}
           </div>
         </div>
       )}
@@ -856,7 +1170,7 @@ export function ViewportHud({
             className="animate-pulse whitespace-nowrap rounded-full border border-teal-400/75 bg-[#0A0F15]/82 px-3.5 py-1.5 text-xs font-bold tracking-wide text-teal-100 backdrop-blur-sm"
             style={{ boxShadow: '0 0 18px rgba(45, 212, 191, 0.35)' }}
           >
-            ⟲ 目标在身后 (180°)
+            {pick(lang, '⟲ 目标在身后 (180°)', '⟲ Target Behind (180°)')}
           </div>
         </div>
       )}
@@ -866,16 +1180,120 @@ export function ViewportHud({
         <div className="pointer-events-none absolute left-1/2 top-[64%] z-30 -translate-x-1/2">
           {hud.detectionWaiting ? (
             <div className="whitespace-nowrap rounded-full border border-white/10 bg-[#0A0F15]/58 px-3.5 py-1 text-[11.5px] font-medium tracking-wide text-slate-300/90 backdrop-blur-xs">
-              保持专注 · 目标亮起瞬间点击任意左键（勿抢跑）
+              {pick(
+                lang,
+                '保持专注 · 目标亮起瞬间点击任意左键（勿抢跑）',
+                'Stay focused · Left-click the instant the orb lights up (no false starts)',
+              )}
             </div>
           ) : (
             <div
               className="rounded-full border border-teal-300/85 bg-teal-500/30 px-4 py-1 text-sm font-extrabold tracking-[0.12em] text-teal-50 shadow-lg backdrop-blur-sm"
               style={{ boxShadow: '0 0 20px rgba(45, 212, 191, 0.5)' }}
             >
-              点！
+              {pick(lang, '点！', 'CLICK!')}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Minimal zero-clutter Counter-Strafe speed-settlement bar (~34px below crosshair) + Early-Fire hint */}
+      {isCounterStrafeEnabled && hud.phase === 'running' && (
+        <div
+          className="pointer-events-none absolute left-1/2 top-1/2 z-[28] flex -translate-x-1/2 flex-col items-center"
+          style={{ marginTop: '34px' }}
+        >
+          <div className="relative flex h-[4px] w-[78px] items-center justify-center overflow-hidden rounded-full border border-white/16 bg-[#0A0F15]/74">
+            {/* Settled center deadzone reference band */}
+            <div className="absolute inset-y-0 left-1/2 w-4 -translate-x-1/2 bg-teal-400/20" />
+            <div
+              className="h-full rounded-full transition-[width,background-color] duration-75"
+              style={{
+                width: `${
+                  hud.counterStrafeClean && hud.moveErrorNorm <= 0.05
+                    ? 22
+                    : Math.round(clamp(22 + hud.moveErrorNorm * 78, 22, 100))
+                }%`,
+                backgroundColor:
+                  hud.counterStrafeClean && hud.moveErrorNorm <= 0.05
+                    ? '#2DD4BF'
+                    : hud.moveErrorNorm <= 0.45
+                      ? '#F59E0B'
+                      : '#FF4655',
+                boxShadow:
+                  hud.counterStrafeClean && hud.moveErrorNorm <= 0.05
+                    ? '0 0 8px rgba(45, 212, 191, 0.85)'
+                    : 'none',
+              }}
+            />
+          </div>
+
+          {hud.earlyFireByMs != null && hud.earlyFireByMs > 0 && (
+            <div
+              key={hud.earlyFireSeq ?? hud.earlyFireByMs}
+              className="font-mono-num mt-1.5 whitespace-nowrap rounded-full border border-amber-400/55 bg-[#0A0F15]/84 px-2.5 py-0.5 text-[10px] font-bold tracking-wide text-amber-200 shadow-md backdrop-blur-xs"
+            >
+              {tr(lang, 'hud.earlyFireHint', { ms: hud.earlyFireByMs })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Valorant-style 1K..5K ACE bottom-center kill-streak badge pulse */}
+      {hud.phase === 'running' && hud.streak >= 2 && (
+        <div
+          className="pointer-events-none absolute left-1/2 z-30 -translate-x-1/2"
+          style={{ bottom: showCounterStrafeBar ? '92px' : '40px' }}
+        >
+          <div
+            className="inline-flex items-center gap-2 rounded-full border px-3 py-1 backdrop-blur-sm transition-transform duration-150"
+            style={{
+              transform: streakPulse ? 'scale(1.09)' : 'scale(1)',
+              backgroundColor:
+                hud.streak >= 5 ? 'rgba(10, 15, 21, 0.88)' : 'rgba(10, 15, 21, 0.78)',
+              borderColor:
+                hud.streak >= 5
+                  ? 'rgba(251, 191, 36, 0.78)'
+                  : 'rgba(45, 212, 191, 0.58)',
+              boxShadow:
+                hud.streak >= 5
+                  ? '0 0 20px rgba(251, 191, 36, 0.36)'
+                  : streakPulse
+                    ? '0 0 14px rgba(45, 212, 191, 0.32)'
+                    : 'none',
+            }}
+          >
+            <div className="flex items-center gap-1">
+              {[1, 2, 3, 4, 5].map((pip) => {
+                const lit = hud.streak >= pip;
+                const isAce = hud.streak >= 5;
+                return (
+                  <span
+                    key={pip}
+                    className="h-1.5 w-1.5 rotate-45 transition-colors"
+                    style={{
+                      backgroundColor: lit
+                        ? isAce
+                          ? '#FBBF24'
+                          : '#2DD4BF'
+                        : 'rgba(255, 255, 255, 0.16)',
+                      boxShadow: lit
+                        ? isAce
+                          ? '0 0 6px rgba(251, 191, 36, 0.85)'
+                          : '0 0 5px rgba(45, 212, 191, 0.8)'
+                        : 'none',
+                    }}
+                  />
+                );
+              })}
+            </div>
+            <span
+              className="font-mono-num text-[11px] font-extrabold tracking-[0.14em]"
+              style={{ color: hud.streak >= 5 ? '#FDE68A' : '#CCFBF1' }}
+            >
+              {hud.streak >= 5 ? `${hud.streak}K ACE` : `${hud.streak}K`}
+            </span>
+          </div>
         </div>
       )}
 
@@ -889,7 +1307,9 @@ export function ViewportHud({
                   color: hud.counterStrafeClean ? '#2DD4BF' : '#FB7185',
                 }}
               >
-                {hud.counterStrafeClean ? '● 急停稳定' : '● 跑打偏移'}
+                {hud.counterStrafeClean
+                  ? pick(lang, '● 急停稳定', '● Settled')
+                  : pick(lang, '● 跑打偏移', '● Moving Spread')}
               </span>
               <span className="font-mono-num text-slate-300">
                 {hud.playerSpeed.toFixed(1)} m/s
@@ -912,8 +1332,31 @@ export function ViewportHud({
         </div>
       )}
 
-      {/* Countdown overlay */}
-      {hud.phase === 'countdown' && (
+      {/* Click-to-start glowing cyan center anchor sphere HUD prompt */}
+      {hud.phase === 'countdown' && hud.clickToStartWaiting && (
+        <div className="pointer-events-none absolute left-1/2 top-[61%] z-30 -translate-x-1/2">
+          <div
+            className="inline-flex flex-wrap items-center justify-center gap-2 rounded-full border border-teal-300/65 bg-[#0A0F15]/84 px-4 py-1.5 text-xs font-bold tracking-wide text-teal-100 shadow-xl backdrop-blur-md"
+            style={{ boxShadow: '0 0 22px rgba(0, 245, 212, 0.28)' }}
+          >
+            <span
+              className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[#00F5D4]"
+              style={{ boxShadow: '0 0 8px #00F5D4' }}
+            />
+            <span>{tr(lang, 'hud.clickToStartPrompt')}</span>
+            <span className="h-3 w-[1px] bg-white/18" />
+            <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-slate-300">
+              <kbd className="font-mono-num rounded border border-white/25 bg-white/10 px-1.5 py-0.5 text-[9.5px] font-bold text-teal-100">
+                SPACE
+              </kbd>
+              <span>{tr(lang, 'hud.clickToStartSkip')}</span>
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Classic numeric countdown overlay */}
+      {hud.phase === 'countdown' && !hud.clickToStartWaiting && (
         <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center bg-black/20">
           <div className="relative flex h-28 w-28 items-center justify-center rounded-full border-2 border-[#00B9AA]/70 bg-[#0A0F15]/70 shadow-2xl backdrop-blur-xs">
             <div className="absolute inset-1.5 rounded-full border border-[#FF4655]/55" />
@@ -922,28 +1365,89 @@ export function ViewportHud({
             </span>
           </div>
           <div className="mt-3 text-xs font-semibold tracking-[0.18em] text-slate-200">
-            {scenario.name} · 准备瞄准
+            {scenario.name} · {pick(lang, '准备瞄准', 'GET READY')}
+          </div>
+        </div>
+      )}
+
+      {/* Unobstructed 3D Post-Run Hit/Miss Scatter Cloud Inspection Bar */}
+      {hud.phase === 'idle' && hud.scatterCloudVisible && (
+        <div className="pointer-events-auto absolute bottom-6 left-1/2 z-30 flex max-w-[94%] -translate-x-1/2 flex-wrap items-center justify-center gap-2.5 rounded-2xl border border-teal-400/45 bg-[#0A0F15]/88 px-4 py-2.5 text-xs text-white shadow-2xl backdrop-blur-md">
+          <div className="flex items-center gap-1.5 font-bold text-teal-200">
+            <Target className="h-3.5 w-3.5" />
+            <span>{tr(lang, 'hud.scatterModeTitle')}</span>
+          </div>
+          <span className="h-3.5 w-[1px] bg-white/15" />
+          <div className="font-mono-num flex items-center gap-2.5 text-[11px]">
+            <span className="inline-flex items-center gap-1 text-teal-200">
+              <span className="h-2 w-2 rounded-full bg-[#2DD4BF]" />
+              {pick(lang, '命中', 'Hit')} <strong>{hud.scatterHitCount ?? 0}</strong>
+            </span>
+            <span className="inline-flex items-center gap-1 text-rose-200">
+              <span className="h-2 w-2 rounded-full bg-[#FF4655]" />
+              {pick(lang, '脱靶', 'Miss')} <strong>{hud.scatterMissCount ?? 0}</strong>
+            </span>
+          </div>
+          <span className="h-3.5 w-[1px] bg-white/15" />
+          <div className="flex items-center gap-2">
+            {onToggle3dScatter && (
+              <button
+                type="button"
+                onClick={onToggle3dScatter}
+                className="cursor-pointer rounded-lg border border-white/18 bg-white/8 px-3 py-1.5 text-[11px] font-semibold text-slate-100 transition hover:bg-white/16"
+              >
+                {tr(lang, 'hud.hide3dScatter')}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onStartSingle}
+              className="ms-btn-primary-darkring inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[11px]"
+            >
+              <Play className="h-3 w-3 fill-current" />
+              <span>{pick(lang, '再来一局', 'Play Again')}</span>
+            </button>
           </div>
         </div>
       )}
 
       {/* Idle tactical start overlay matching mslab.gg */}
-      {hud.phase === 'idle' && (
-        <div className="pointer-events-none absolute inset-0 z-[25] flex flex-col items-center justify-center bg-gradient-to-b from-[#0A0F15]/25 via-[#0A0F15]/48 to-[#0A0F15]/35 px-6 text-center">
-          <div className="flex max-w-xl flex-col items-center">
+      {hud.phase === 'idle' && !hud.scatterCloudVisible && (
+        <div
+          className={`pointer-events-none absolute inset-0 z-[25] flex flex-col items-center justify-center bg-gradient-to-b from-[#0A0F15]/25 via-[#0A0F15]/48 to-[#0A0F15]/35 px-6 text-center ${
+            isPreaimCorridor ? 'pt-20 pb-4' : ''
+          }`}
+        >
+          <div
+            className={`flex flex-col items-center ${
+              isPreaimCorridor ? 'max-w-4xl' : 'max-w-xl'
+            }`}
+          >
             {isTunerTrial ? (
               <>
                 <span
                   className="text-[11px] font-bold tracking-[0.16em]"
                   style={{ color: '#2DD4BF' }}
                 >
-                  灵敏度盲测 · 第 {tunerSession.currentRound}/{tunerSession.totalRounds} 轮
+                  {pick(
+                    lang,
+                    `灵敏度盲测 · 第 ${tunerSession.currentRound}/${tunerSession.totalRounds} 轮`,
+                    `BLIND SENSITIVITY TUNER · ROUND ${tunerSession.currentRound}/${tunerSession.totalRounds}`,
+                  )}
                 </span>
                 <h1 className="mt-2 text-3xl font-extrabold tracking-tight text-white sm:text-[34px]">
-                  测试 灵敏度 {tunerSession.stage === 'trial_b' ? 'B' : 'A'}
+                  {pick(
+                    lang,
+                    `测试 灵敏度 ${tunerWhichLabel}`,
+                    `Trial Sensitivity ${tunerWhichLabel}`,
+                  )}
                 </h1>
                 <p className="mt-2.5 max-w-md text-xs leading-relaxed text-slate-300 sm:text-[13px]">
-                  当前档位数值已隐藏。请专注完成本轮「{scenario.name}」，对比两档手感后做出选择。
+                  {pick(
+                    lang,
+                    `当前档位数值已隐藏。请专注完成本轮「${scenario.name}」，对比两档手感后做出选择。`,
+                    `Exact sensitivity value is hidden. Focus on "${scenario.name}" and compare the feel of Trial A vs Trial B.`,
+                  )}
                 </p>
                 <div className="pointer-events-auto mt-6 flex flex-wrap items-center justify-center gap-3">
                   <button
@@ -953,7 +1457,11 @@ export function ViewportHud({
                   >
                     <Play className="h-4 w-4 fill-current" />
                     <span>
-                      开始测试 灵敏度 {tunerSession.stage === 'trial_b' ? 'B' : 'A'}
+                      {pick(
+                        lang,
+                        `开始测试 灵敏度 ${tunerWhichLabel}`,
+                        `Start Trial Sensitivity ${tunerWhichLabel}`,
+                      )}
                     </span>
                   </button>
                 </div>
@@ -962,7 +1470,7 @@ export function ViewportHud({
                   onClick={onCancelSession}
                   className="pointer-events-auto mt-4 cursor-pointer text-xs font-medium text-slate-400 transition-colors hover:text-white"
                 >
-                  退出盲测流程
+                  {pick(lang, '退出盲测流程', 'Exit Blind Tuner')}
                 </button>
               </>
             ) : isComprehensiveActive ? (
@@ -972,25 +1480,62 @@ export function ViewportHud({
                   style={{ color: 'var(--accent-red)' }}
                 >
                   {isComprehensivePending
-                    ? `综合测试 · 已完成 ${comprehensive.currentIndex + 1}/${comprehensive.scenarioIds.length} 项`
-                    : `综合测试 · 第 ${comprehensive.currentIndex + 1}/${comprehensive.scenarioIds.length} 项`}
+                    ? pick(
+                        lang,
+                        `综合测试 · 已完成 ${comprehensive.currentIndex + 1}/${comprehensive.scenarioIds.length} 项`,
+                        `BENCHMARK · COMPLETED ${comprehensive.currentIndex + 1}/${comprehensive.scenarioIds.length}`,
+                      )
+                    : pick(
+                        lang,
+                        `综合测试 · 第 ${comprehensive.currentIndex + 1}/${comprehensive.scenarioIds.length} 项`,
+                        `BENCHMARK · DRILL ${comprehensive.currentIndex + 1}/${comprehensive.scenarioIds.length}`,
+                      )}
                 </span>
                 <h1 className="mt-2 text-3xl font-extrabold tracking-tight text-white sm:text-[34px]">
                   {isComprehensivePending
-                    ? `准备进入第 ${comprehensiveNextNum} 项`
+                    ? pick(
+                        lang,
+                        `准备进入第 ${comprehensiveNextNum} 项`,
+                        `Ready for Drill ${comprehensiveNextNum}`,
+                      )
                     : comprehensive.currentIndex === 0
-                      ? '开始鼠标掌控测试'
+                      ? pick(lang, '开始鼠标掌控测试', 'Start Mouse Control Benchmark')
                       : scenario.name}
                 </h1>
                 <p className="mt-2.5 max-w-md text-xs leading-relaxed text-slate-300 sm:text-[13px]">
                   {isComprehensivePending
-                    ? `上一项「${scenario.name}」已完成，点击下方按钮加载并开始下一项测试。`
+                    ? pick(
+                        lang,
+                        `上一项「${scenario.name}」已完成，点击下方按钮加载并开始下一项测试。`,
+                        `Completed "${scenario.name}". Click below to load and begin the next benchmark drill.`,
+                      )
                     : comprehensive.currentIndex === 0
-                      ? '依次完成四目标、人物跟枪、三目标、单球连击和反应单球。系统将综合分析点击精度、持续追踪、连续定位与视觉反应，完成后给出灵敏度建议。'
+                      ? pick(
+                          lang,
+                          '依次完成四目标、人物跟枪、三目标、单球连击和反应单球。系统将综合分析点击精度、持续追踪、连续定位与视觉反应，完成后给出灵敏度建议。',
+                          'Complete Four Targets, Bot Tracking, Three Targets, Single Chain, and Reaction Orb in sequence for a full biomechanics & sensitivity diagnosis.',
+                        )
                       : scenario.description}
                 </p>
+                {isPreaimCorridor && (
+                  <PreaimRouteBar
+                    lang={lang}
+                    routeId={activePreaimRouteId}
+                    onSelectRoute={(nextId) => onSelectPreaimRoute?.(nextId)}
+                    teachingMode={activePreaimTeaching}
+                    onToggleTeachingMode={(nextMode) => onTogglePreaimTeaching?.(nextMode)}
+                    currentAngleIndex={preaimState?.currentAngleIndex ?? 0}
+                    clearedCount={preaimState?.clearedCount}
+                    lastError={preaimState?.lastError ?? null}
+                    isOverPeek={false}
+                    interactive={Boolean(onSelectPreaimRoute || onTogglePreaimTeaching)}
+                    compact={false}
+                    className="mt-2.5"
+                  />
+                )}
+
                 {preStartQuickBar}
-                <div className="pointer-events-auto mt-5 flex flex-wrap items-center justify-center gap-3">
+                <div className="pointer-events-auto mt-4 flex flex-wrap items-center justify-center gap-3">
                   <button
                     type="button"
                     onClick={isComprehensivePending ? handleContinueSession : onStartSingle}
@@ -999,8 +1544,16 @@ export function ViewportHud({
                     <Play className="h-4 w-4 fill-current" />
                     <span>
                       {isComprehensivePending
-                        ? `继续下一项 (${comprehensiveNextNum}/${comprehensive.scenarioIds.length})`
-                        : `开始第 ${comprehensive.currentIndex + 1} 项`}
+                        ? pick(
+                            lang,
+                            `继续下一项 (${comprehensiveNextNum}/${comprehensive.scenarioIds.length})`,
+                            `Next Drill (${comprehensiveNextNum}/${comprehensive.scenarioIds.length})`,
+                          )
+                        : pick(
+                            lang,
+                            `开始第 ${comprehensive.currentIndex + 1} 项`,
+                            `Start Drill ${comprehensive.currentIndex + 1}`,
+                          )}
                     </span>
                   </button>
                 </div>
@@ -1009,7 +1562,7 @@ export function ViewportHud({
                   onClick={onCancelSession}
                   className="pointer-events-auto mt-4 cursor-pointer text-xs font-medium text-slate-400 transition-colors hover:text-white"
                 >
-                  退出综合测试
+                  {pick(lang, '退出综合测试', 'Exit Benchmark')}
                 </button>
               </>
             ) : isPlaylistActive ? (
@@ -1019,23 +1572,52 @@ export function ViewportHud({
                   style={{ color: 'var(--accent-red)' }}
                 >
                   {isPlaylistPending
-                    ? `训练清单 · ${activePlaylist.playlist.name} (${playlistNextNum}/${activePlaylist.expandedQueue.length})`
-                    : `训练清单 · ${activePlaylist.playlist.name} (${activePlaylist.currentIndex + 1}/${activePlaylist.expandedQueue.length})`}
+                    ? pick(
+                        lang,
+                        `训练清单 · ${activePlaylist.playlist.name} (${playlistNextNum}/${activePlaylist.expandedQueue.length})`,
+                        `PLAYLIST · ${activePlaylist.playlist.name} (${playlistNextNum}/${activePlaylist.expandedQueue.length})`,
+                      )
+                    : pick(
+                        lang,
+                        `训练清单 · ${activePlaylist.playlist.name} (${activePlaylist.currentIndex + 1}/${activePlaylist.expandedQueue.length})`,
+                        `PLAYLIST · ${activePlaylist.playlist.name} (${activePlaylist.currentIndex + 1}/${activePlaylist.expandedQueue.length})`,
+                      )}
                 </span>
                 <h1 className="mt-2 text-3xl font-extrabold tracking-tight text-white sm:text-[34px]">
                   {isPlaylistPending
                     ? activePlaylist.expandedQueue[activePlaylist.currentIndex + 1]?.label ??
-                      `准备进入第 ${playlistNextNum} 项`
+                      pick(lang, `准备进入第 ${playlistNextNum} 项`, `Ready for Step ${playlistNextNum}`)
                     : activePlaylist.expandedQueue[activePlaylist.currentIndex]?.label ??
                       scenario.name}
                 </h1>
                 <p className="mt-2.5 max-w-md text-xs leading-relaxed text-slate-300 sm:text-[13px]">
                   {isPlaylistPending
-                    ? `上一项「${activePlaylist.expandedQueue[activePlaylist.currentIndex]?.label ?? scenario.name}」已完成，点击下方按钮继续下一项训练。`
+                    ? pick(
+                        lang,
+                        `上一项「${activePlaylist.expandedQueue[activePlaylist.currentIndex]?.label ?? scenario.name}」已完成，点击下方按钮继续下一项训练。`,
+                        `Completed "${activePlaylist.expandedQueue[activePlaylist.currentIndex]?.label ?? scenario.name}". Click below to start the next playlist step.`,
+                      )
                     : scenario.description}
                 </p>
+                {isPreaimCorridor && (
+                  <PreaimRouteBar
+                    lang={lang}
+                    routeId={activePreaimRouteId}
+                    onSelectRoute={(nextId) => onSelectPreaimRoute?.(nextId)}
+                    teachingMode={activePreaimTeaching}
+                    onToggleTeachingMode={(nextMode) => onTogglePreaimTeaching?.(nextMode)}
+                    currentAngleIndex={preaimState?.currentAngleIndex ?? 0}
+                    clearedCount={preaimState?.clearedCount}
+                    lastError={preaimState?.lastError ?? null}
+                    isOverPeek={false}
+                    interactive={Boolean(onSelectPreaimRoute || onTogglePreaimTeaching)}
+                    compact={false}
+                    className="mt-2.5"
+                  />
+                )}
+
                 {preStartQuickBar}
-                <div className="pointer-events-auto mt-5 flex flex-wrap items-center justify-center gap-3">
+                <div className="pointer-events-auto mt-4 flex flex-wrap items-center justify-center gap-3">
                   <button
                     type="button"
                     onClick={isPlaylistPending ? handleContinueSession : onStartSingle}
@@ -1044,8 +1626,16 @@ export function ViewportHud({
                     <Play className="h-4 w-4 fill-current" />
                     <span>
                       {isPlaylistPending
-                        ? `继续下一项 (${playlistNextNum}/${activePlaylist.expandedQueue.length})`
-                        : `开始第 ${activePlaylist.currentIndex + 1} 项`}
+                        ? pick(
+                            lang,
+                            `继续下一项 (${playlistNextNum}/${activePlaylist.expandedQueue.length})`,
+                            `Next Step (${playlistNextNum}/${activePlaylist.expandedQueue.length})`,
+                          )
+                        : pick(
+                            lang,
+                            `开始第 ${activePlaylist.currentIndex + 1} 项`,
+                            `Start Step ${activePlaylist.currentIndex + 1}`,
+                          )}
                     </span>
                   </button>
                 </div>
@@ -1054,7 +1644,7 @@ export function ViewportHud({
                   onClick={onCancelSession}
                   className="pointer-events-auto mt-4 cursor-pointer text-xs font-medium text-slate-400 transition-colors hover:text-white"
                 >
-                  退出训练清单
+                  {pick(lang, '退出训练清单', 'Exit Playlist')}
                 </button>
               </>
             ) : (
@@ -1084,12 +1674,39 @@ export function ViewportHud({
                   )}
                 </div>
 
-                <h1 className="mt-2 text-3xl font-extrabold tracking-tight text-white sm:text-[36px]">
+                <h1
+                  className={`mt-1.5 font-extrabold tracking-tight text-white ${
+                    isPreaimCorridor
+                      ? 'text-2xl sm:text-[30px]'
+                      : 'mt-2 text-3xl sm:text-[36px]'
+                  }`}
+                >
                   {scenario.name}
                 </h1>
-                <p className="mt-2.5 max-w-md text-xs leading-relaxed text-slate-300 sm:text-[13px]">
+                <p
+                  className={`max-w-lg text-xs leading-relaxed text-slate-300 sm:text-[13px] ${
+                    isPreaimCorridor ? 'mt-1.5' : 'mt-2.5 max-w-md'
+                  }`}
+                >
                   {scenario.description}
                 </p>
+
+                {isPreaimCorridor && (
+                  <PreaimRouteBar
+                    lang={lang}
+                    routeId={activePreaimRouteId}
+                    onSelectRoute={(nextId) => onSelectPreaimRoute?.(nextId)}
+                    teachingMode={activePreaimTeaching}
+                    onToggleTeachingMode={(nextMode) => onTogglePreaimTeaching?.(nextMode)}
+                    currentAngleIndex={preaimState?.currentAngleIndex ?? 0}
+                    clearedCount={preaimState?.clearedCount}
+                    lastError={preaimState?.lastError ?? null}
+                    isOverPeek={false}
+                    interactive={Boolean(onSelectPreaimRoute || onTogglePreaimTeaching)}
+                    compact={false}
+                    className="mt-2.5"
+                  />
+                )}
 
                 {preStartQuickBar}
 
@@ -1110,6 +1727,18 @@ export function ViewportHud({
                   >
                     <span>{tr(lang, 'hud.startComp')}</span>
                   </button>
+                  {(hud.scatterPointCount ?? 0) > 0 && onToggle3dScatter && (
+                    <button
+                      type="button"
+                      onClick={onToggle3dScatter}
+                      className="flex h-11 cursor-pointer items-center gap-1.5 rounded-[10px] border border-teal-400/50 bg-teal-500/16 px-4 text-xs font-semibold text-teal-100 backdrop-blur-xs transition-colors hover:bg-teal-500/26"
+                    >
+                      <Target className="h-3.5 w-3.5" />
+                      <span>
+                        {tr(lang, 'hud.inspect3dScatter')} ({hud.scatterPointCount})
+                      </span>
+                    </button>
+                  )}
                 </div>
 
                 {/* Teal tuner quick link */}
@@ -1168,26 +1797,218 @@ export function ViewportHud({
         </div>
       )}
 
-      {/* Pause overlay */}
+      {/* Pause overlay with Zero-Interruption Quick Controls */}
       {hud.phase === 'paused' && (
-        <div className="pointer-events-auto absolute inset-0 z-40 flex items-center justify-center bg-[#090D12]/65 p-4 backdrop-blur-[5px]">
+        <div className="pointer-events-auto absolute inset-0 z-40 flex flex-col items-center justify-center gap-3 overflow-y-auto bg-[#090D12]/68 p-4 backdrop-blur-[5px]">
+          {isPreaimCorridor && !isTunerTrial && (
+            <PreaimRouteBar
+              lang={lang}
+              routeId={activePreaimRouteId}
+              onSelectRoute={(nextId) => onSelectPreaimRoute?.(nextId)}
+              teachingMode={activePreaimTeaching}
+              onToggleTeachingMode={(nextMode) => onTogglePreaimTeaching?.(nextMode)}
+              currentAngleIndex={preaimState?.currentAngleIndex ?? 0}
+              clearedCount={preaimState?.clearedCount}
+              lastError={preaimState?.lastError ?? null}
+              isOverPeek={Boolean(preaimState?.isOverPeek)}
+              overPeekCount={preaimState?.overPeekCount ?? 2}
+              interactive={Boolean(onSelectPreaimRoute || onTogglePreaimTeaching)}
+              compact={false}
+            />
+          )}
           <div
-            className="w-full max-w-xs overflow-hidden rounded-2xl border border-white/14 bg-[#121922]/92 shadow-2xl"
+            className="w-full max-w-[368px] overflow-hidden rounded-2xl border border-white/14 bg-[#121922]/94 shadow-2xl"
             style={{ borderTop: '3px solid var(--accent-red)' }}
           >
-            <div className="border-b border-white/10 px-6 py-4 text-center">
+            <div className="border-b border-white/10 px-5 py-3.5 text-center">
               <div
                 className="text-[10px] font-bold uppercase tracking-[0.18em]"
                 style={{ color: 'var(--accent-red)' }}
               >
                 PAUSED
               </div>
-              <h2 className="mt-1 text-lg font-bold text-white">{tr(lang, 'hud.paused')}</h2>
+              <h2 className="mt-0.5 text-lg font-bold text-white">{tr(lang, 'hud.paused')}</h2>
               <p className="mt-0.5 text-xs text-slate-400">
                 {scenario.name} · {pick(lang, '剩余', 'Left')} {formatDurationClock(hud.timeRemainingSec)}
               </p>
             </div>
-            <div className="flex flex-col gap-2.5 p-5">
+
+            {/* Inline Quick Controls (Sens stepper, Sniper Scope Mode, Target Size, Gun & Hit Volumes) */}
+            {!isTunerTrial &&
+              (onUpdateSens ||
+                onUpdateQuickTweak ||
+                onUpdateAudio ||
+                (isSniperDrill && onChangeAdsMode)) && (
+              <div className="flex flex-col gap-2.5 border-b border-white/10 bg-black/20 px-4 py-3 text-xs">
+                {isSniperDrill && onChangeAdsMode && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-300">
+                      {pick(lang, '右键开镜方式', 'RMB Scope Mode')}
+                    </span>
+                    <div
+                      role="group"
+                      aria-label={pick(lang, '狙击开镜方式', 'Sniper scope mode')}
+                      className="inline-flex items-center gap-0.5 rounded-lg border border-white/14 bg-white/6 p-0.5 text-[10.5px]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onChangeAdsMode('hold')}
+                        className="cursor-pointer rounded-md px-2 py-0.5 font-semibold transition-colors"
+                        style={
+                          primaryScopeMode === 'hold'
+                            ? {
+                                backgroundColor: 'rgba(0, 185, 170, 0.28)',
+                                color: '#CCFBF1',
+                              }
+                            : {
+                                backgroundColor: 'transparent',
+                                color: '#94A3B8',
+                              }
+                        }
+                      >
+                        {pick(lang, '长按开镜', 'Hold Scope')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onChangeAdsMode('toggle')}
+                        className="cursor-pointer rounded-md px-2 py-0.5 font-semibold transition-colors"
+                        style={
+                          primaryScopeMode === 'toggle'
+                            ? {
+                                backgroundColor: 'rgba(0, 185, 170, 0.28)',
+                                color: '#CCFBF1',
+                              }
+                            : {
+                                backgroundColor: 'transparent',
+                                color: '#94A3B8',
+                              }
+                        }
+                      >
+                        {pick(lang, '单击开/关镜', 'Click Toggle')}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {onUpdateSens && (
+                  <div className="flex flex-col gap-1">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-semibold text-slate-300">
+                        {tr(lang, 'sidebar.sensLabel')} ({GAME_PRESETS[settings.game.activeGame].shortName})
+                      </span>
+                      <span className="font-mono-num text-[10px] text-slate-400">
+                        {pauseCm360.toFixed(1)} cm/360°
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-5 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => nudgePauseSens(-0.01)}
+                        className="font-mono-num cursor-pointer rounded-md border border-white/14 bg-white/6 py-1 text-[10.5px] font-semibold text-slate-200 transition hover:bg-white/14"
+                      >
+                        -0.01
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => nudgePauseSens(-0.005)}
+                        className="font-mono-num cursor-pointer rounded-md border border-white/14 bg-white/6 py-1 text-[10.5px] font-semibold text-slate-200 transition hover:bg-white/14"
+                      >
+                        -.005
+                      </button>
+                      <div className="font-mono-num truncate rounded-md border border-rose-400/50 bg-rose-500/18 py-1 text-center text-[11px] font-bold text-rose-100">
+                        {formatSens(activeSens, settings.game.activeGame)}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => nudgePauseSens(0.005)}
+                        className="font-mono-num cursor-pointer rounded-md border border-white/14 bg-white/6 py-1 text-[10.5px] font-semibold text-slate-200 transition hover:bg-white/14"
+                      >
+                        +.005
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => nudgePauseSens(0.01)}
+                        className="font-mono-num cursor-pointer rounded-md border border-white/14 bg-white/6 py-1 text-[10.5px] font-semibold text-slate-200 transition hover:bg-white/14"
+                      >
+                        +0.01
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {onUpdateQuickTweak && (
+                  <label className="flex flex-col gap-1">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-semibold text-slate-300">
+                        {tr(lang, 'right.targetSize')}
+                      </span>
+                      <span className="font-mono-num font-bold text-teal-200">
+                        {quickTweak.sizeMultiplier.toFixed(2)}×
+                        {scenario.targetShape === 'sphere'
+                          ? ` (${sphereAngDeg.toFixed(2)}°)`
+                          : ''}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.4}
+                      max={2.2}
+                      step={0.05}
+                      value={quickTweak.sizeMultiplier}
+                      onChange={(e) =>
+                        onUpdateQuickTweak({ sizeMultiplier: Number(e.target.value) })
+                      }
+                      className="ms-slider"
+                    />
+                  </label>
+                )}
+
+                {onUpdateAudio && (
+                  <div className="grid grid-cols-2 gap-2.5 pt-0.5">
+                    <label className="flex flex-col gap-1">
+                      <div className="flex items-center justify-between text-[10.5px]">
+                        <span className="text-slate-300">{tr(lang, 'hud.pauseGunVol')}</span>
+                        <span className="font-mono-num font-semibold text-slate-200">
+                          {Math.round(settings.audio.gunshot * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.02}
+                        value={settings.audio.gunshot}
+                        onChange={(e) =>
+                          onUpdateAudio({ gunshot: Number(e.target.value) })
+                        }
+                        className="ms-slider"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <div className="flex items-center justify-between text-[10.5px]">
+                        <span className="text-slate-300">{tr(lang, 'hud.pauseHitVol')}</span>
+                        <span className="font-mono-num font-semibold text-teal-200">
+                          {Math.round(settings.audio.hitKill * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.02}
+                        value={settings.audio.hitKill}
+                        onChange={(e) =>
+                          onUpdateAudio({ hitKill: Number(e.target.value) })
+                        }
+                        className="ms-slider"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="flex flex-col gap-2 p-4">
               <button
                 type="button"
                 onClick={onResume}
@@ -1196,32 +2017,60 @@ export function ViewportHud({
                 <Play className="h-3.5 w-3.5 fill-current" />
                 <span>{tr(lang, 'hud.resume')}</span>
               </button>
-              <button
-                type="button"
-                onClick={onRestart}
-                className="flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-white/14 bg-white/6 text-xs font-semibold text-slate-100 transition-colors hover:bg-white/12"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>
-                  {tr(lang, 'hud.restart')} ({restartKey})
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                className="flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-teal-400/35 bg-teal-500/12 text-xs font-semibold text-teal-200 transition-colors hover:bg-teal-500/20"
-              >
-                <Settings className="h-3.5 w-3.5" />
-                <span>{tr(lang, 'hud.openSettings')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={onStopToIdle}
-                className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg text-xs font-medium text-slate-400 transition-colors hover:bg-white/6 hover:text-white"
-              >
-                <Home className="h-3.5 w-3.5" />
-                <span>{tr(lang, 'hud.backHome')}</span>
-              </button>
+
+              {!isTunerTrial && onNextQuickDrill && nextQuickDrillLabel ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={onRestart}
+                    className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/14 bg-white/6 px-2 text-xs font-semibold text-slate-100 transition-colors hover:bg-white/12"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">
+                      {tr(lang, 'hud.restart')} ({restartKey})
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onNextQuickDrill}
+                    title={nextQuickDrillLabel}
+                    className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-teal-400/40 bg-teal-500/14 px-2 text-xs font-semibold text-teal-100 transition-colors hover:bg-teal-500/24"
+                  >
+                    <SkipForward className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{nextQuickDrillLabel}</span>
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onRestart}
+                  className="flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-white/14 bg-white/6 text-xs font-semibold text-slate-100 transition-colors hover:bg-white/12"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>
+                    {tr(lang, 'hud.restart')} ({restartKey})
+                  </span>
+                </button>
+              )}
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/12 bg-white/5 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/12"
+                >
+                  <Settings className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{tr(lang, 'hud.openSettings')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onStopToIdle}
+                  className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/4 text-xs font-medium text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
+                >
+                  <Home className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{tr(lang, 'hud.backHome')}</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -1274,6 +2123,18 @@ export function ViewportHud({
                   {pick(lang, '再来一局', 'Play Again')} ({restartKey})
                 </span>
               </button>
+              {(hud.scatterPointCount ?? 0) > 0 && onToggle3dScatter && (
+                <button
+                  type="button"
+                  onClick={onToggle3dScatter}
+                  className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-teal-400/40 bg-teal-500/14 text-xs font-semibold text-teal-100 transition-colors hover:bg-teal-500/24"
+                >
+                  <Target className="h-3.5 w-3.5" />
+                  <span>
+                    {tr(lang, 'hud.inspect3dScatter')} ({hud.scatterPointCount})
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onStopToIdle}

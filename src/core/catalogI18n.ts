@@ -130,10 +130,10 @@ const SCENARIO_EN: Record<string, ScenarioLocaleCopy> = {
       'A bot peeks out from behind corner cover (tight jiggle or wide swing) after a random 0.5–1.8s delay to train crosshair offset and first-shot speed.',
   },
   'preaim-peek': {
-    name: 'Pre-Aim Corridor Peek',
-    subtitle: 'Live pre-aim angular error measurement',
+    name: 'Tactical Map Pre-Aim',
+    subtitle: '12 Valorant maps · 30 Attack & Defense routes',
     description:
-      'Slice the corridor using A/D peeks to clear defenders at common tactical angles while measuring your exact pre-aim error (°) on exposure.',
+      'Slice through all 12 official Valorant greybox maps across 30 Attack entry & Defense retake routes (Heaven rafters, sunken pits, 3D ramps, and 1.40m head-glitches) with split H°/V° pre-aim error and Over-Peek warning.',
   },
   'quick-scope': {
     name: 'Quick-Scope Sniper',

@@ -350,6 +350,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   training: {
     defaultDurationSec: 30,
     countdownSec: 2,
+    clickToStart: true,
     showTracers: true,
     showHitFeedback: true,
     showKillParticles: true,
@@ -360,6 +361,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
     trackingAudioFeedback: true,
     showPbGhost: true,
     tacticalRecoilMode: false,
+    preaimRouteId: 'ascent-a-main',
+    preaimTeachingMode: true,
   },
   scene: {
     floorColor: '#18222B',

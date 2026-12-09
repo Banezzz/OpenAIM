@@ -1,3 +1,6 @@
+import type { PreaimErrorDecomposition, PreaimRouteId } from './preaimMaps';
+import type { ScopeInputMode } from './sniperScope';
+
 export type GameId = 'valorant' | 'cs2' | 'apex' | 'delta' | 'ow2' | 'custom';
 
 export type WeaponId =
@@ -144,7 +147,7 @@ export interface Keybinds {
 export interface ControlSettings {
   invertX: boolean;
   invertY: boolean;
-  adsMode: 'toggle' | 'hold';
+  adsMode: ScopeInputMode;
   crouchMode: 'hold' | 'toggle';
   walkMode: 'hold' | 'toggle';
   keybinds: Keybinds;
@@ -153,6 +156,7 @@ export interface ControlSettings {
 export interface TrainingSettings {
   defaultDurationSec: number;
   countdownSec: number;
+  clickToStart: boolean;
   showTracers: boolean;
   showHitFeedback: boolean;
   showKillParticles: boolean;
@@ -163,6 +167,8 @@ export interface TrainingSettings {
   trackingAudioFeedback: boolean;
   showPbGhost: boolean;
   tacticalRecoilMode: boolean;
+  preaimRouteId: PreaimRouteId;
+  preaimTeachingMode: boolean;
 }
 
 export interface SceneSettings {
@@ -209,7 +215,16 @@ export interface DisplaySettings {
   missDecal: DecalConfig;
 }
 
-export type HitSoundPreset = 'crisp' | 'valorant' | 'glass' | 'bubble' | 'wood';
+export type HitSoundPreset =
+  | 'crisp'
+  | 'bell'
+  | 'valorant'
+  | 'soft'
+  | 'pop'
+  | 'woodblock'
+  | 'glass'
+  | 'bubble'
+  | 'wood';
 
 export type GunSoundStyle = 'classic' | 'reaver' | 'prime' | 'gaia' | 'chaos' | 'cs2';
 
@@ -367,6 +382,8 @@ export interface QuickTweak {
   speedMultiplier: number; // 0.5 - 2.0
   durationSec: number;
   forceCounterStrafe?: boolean;
+  adaptiveSize?: boolean;
+  seedCode?: string;
 }
 
 export interface MissOffset {
@@ -446,6 +463,8 @@ export interface RunTelemetry {
   metricsVersion?: number;
   diagnosis: SensitivityDiagnosis;
   peripheralTag?: string;
+  seedCode?: string;
+  adaptiveScalePct?: number;
 }
 
 export type PointerLockStatus =
@@ -462,6 +481,19 @@ export interface EngineRunOverrides {
   requireScope?: boolean;
   disableFreeplay?: boolean;
   pbTargetScore?: number | null;
+}
+
+export interface LivePreaimHudState {
+  routeId: PreaimRouteId;
+  teachingMode: boolean;
+  currentAngleIndex: number;
+  clearedCount: number;
+  totalAngles: number;
+  repsCompleted: number;
+  activeWaypointIndex: number;
+  lastError: PreaimErrorDecomposition | null;
+  isOverPeek: boolean;
+  overPeekCount: number;
 }
 
 export interface LiveHudSnapshot {
@@ -509,11 +541,21 @@ export interface LiveHudSnapshot {
   };
   schulteNext?: number;
   preaimLastErrorDeg?: number | null;
+  preaimState?: LivePreaimHudState | null;
   offscreenDir?: 'left' | 'right' | 'behind' | null;
   decisionCueHex?: string | null;
   detectionWaiting?: boolean;
   moveErrorNorm: number; // 0..1 for dynamic crosshair
   fireErrorNorm: number; // 0..1 for dynamic crosshair
+  seedCode?: string | null;
+  clickToStartWaiting?: boolean;
+  earlyFireByMs?: number | null;
+  earlyFireSeq?: number;
+  adaptiveScalePct?: number | null;
+  scatterPointCount?: number;
+  scatterHitCount?: number;
+  scatterMissCount?: number;
+  scatterCloudVisible?: boolean;
 }
 
 export interface PlaylistItem {
