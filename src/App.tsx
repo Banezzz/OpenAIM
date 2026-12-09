@@ -15,6 +15,7 @@ import {
   decodeScenarioShareCode,
   exportFullBackup,
   exportRunsToCsv,
+  getScenarioGameplaySyncKey,
   getTunerTrialOverrides,
   hasScenarioShareHash,
   loadCustomAudio,
@@ -410,7 +411,7 @@ export default function App(): React.ReactElement {
   const syncedTweakJsonRef = useRef<string>('');
 
   const syncEngineScenarioNow = useCallback((scen: ScenarioConfig, tw: QuickTweak) => {
-    syncedScenarioJsonRef.current = JSON.stringify(scen);
+    syncedScenarioJsonRef.current = getScenarioGameplaySyncKey(scen);
     syncedTweakJsonRef.current = JSON.stringify(tw);
     engineRef.current?.setScenario(scen, tw);
   }, []);
@@ -494,7 +495,7 @@ export default function App(): React.ReactElement {
   useEffect(() => {
     const host = canvasHostRef.current;
     if (!host) return;
-    syncedScenarioJsonRef.current = JSON.stringify(activeScenarioRef.current);
+    syncedScenarioJsonRef.current = getScenarioGameplaySyncKey(activeScenarioRef.current);
     syncedTweakJsonRef.current = JSON.stringify(quickTweakRef.current);
     const engine = new AimEngine(
       host,
@@ -523,17 +524,26 @@ export default function App(): React.ReactElement {
     engineRef.current?.updateSettings(settings);
   }, [settings]);
 
-  // Sync scenario changes ONLY when scenario object changed (not quickTweak sliders!)
+  // Sync scenario changes ONLY when gameplay config changed (ignores pure localized display strings!)
   useEffect(() => {
-    const nextJson = JSON.stringify(activeScenario);
-    if (syncedScenarioJsonRef.current === nextJson) return;
-    syncedScenarioJsonRef.current = nextJson;
+    const nextKey = getScenarioGameplaySyncKey(activeScenario);
+    if (syncedScenarioJsonRef.current === nextKey) {
+      engineRef.current?.syncScenarioMetadata(activeScenario);
+      return;
+    }
+    syncedScenarioJsonRef.current = nextKey;
     syncedTweakJsonRef.current = JSON.stringify(quickTweakRef.current);
     engineRef.current?.setScenario(activeScenario, quickTweakRef.current);
-    const inTimedSession =
-      (comprehensiveRef.current.active && !comprehensiveRef.current.completed) ||
-      Boolean(playlistRef.current && !playlistRef.current.completed);
-    applyStandardOverrides(activeScenario.id, inTimedSession);
+    const activeTuner = tunerRef.current;
+    if (activeTuner && (activeTuner.stage === 'trial_a' || activeTuner.stage === 'trial_b')) {
+      const which = activeTuner.stage === 'trial_b' ? 'B' : 'A';
+      engineRef.current?.setRunOverrides(getTunerTrialOverrides(activeTuner, which));
+    } else {
+      const inTimedSession =
+        (comprehensiveRef.current.active && !comprehensiveRef.current.completed) ||
+        Boolean(playlistRef.current && !playlistRef.current.completed);
+      applyStandardOverrides(activeScenario.id, inTimedSession);
+    }
   }, [activeScenario, applyStandardOverrides]);
 
   // Non-destructive live quickTweak sync (never resets an active/paused run!)

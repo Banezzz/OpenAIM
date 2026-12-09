@@ -1023,3 +1023,22 @@ export function createBlankCustomScenario(seed?: Partial<ScenarioConfig>): Scena
     // Always ensure custom flag
   };
 }
+
+/**
+ * Computes a deterministic gameplay-only sync fingerprint for `ScenarioConfig`,
+ * intentionally omitting localized display metadata (`name`, `subtitle`, `description`,
+ * `icon`, `tags`, `isNew`) so switching `zh-CN` <-> `en-US` never triggers `engine.setScenario`
+ * or aborts an active/paused drill or blind sensitivity trial.
+ */
+export function getScenarioGameplaySyncKey(scenario: ScenarioConfig): string {
+  const {
+    name: _name,
+    subtitle: _subtitle,
+    description: _description,
+    icon: _icon,
+    tags: _tags,
+    isNew: _isNew,
+    ...gameplayConfig
+  } = scenario;
+  return JSON.stringify(gameplayConfig);
+}
