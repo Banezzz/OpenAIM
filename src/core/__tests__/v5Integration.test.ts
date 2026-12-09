@@ -33,6 +33,7 @@ import {
   localizeScenario,
   pickAntiSqueeze1DX,
   pickAntiSqueeze2D,
+  PREAIM_BIOMES,
   PREAIM_MAPS,
   PREAIM_ROUTES,
   resolvePostShotScopeZoom,
@@ -366,7 +367,7 @@ describe('OpenAim v5.0 Cross-Module Integration Suite', () => {
       sceneSettings: DEFAULT_SETTINGS.scene,
       crouched: true,
     });
-    const crouchAngle = PREAIM_ROUTES[0].angles.find((a) => a.stance === 'crouch')!;
+    const crouchAngle = PREAIM_ROUTES.flatMap(r => r.angles).find((a) => a.stance === 'crouch')!;
     crouchedBot.group.position.set(
       crouchAngle.position[0],
       crouchAngle.position[1],
@@ -375,6 +376,87 @@ describe('OpenAim v5.0 Cross-Module Integration Suite', () => {
     crouchedBot.getAimPointWorld(aimPt, true);
     expect(aimPt.y).toBeCloseTo(getDefenderHeadPosition(crouchAngle).y, 5);
     crouchedBot.dispose();
+  });
+
+  it('switches biome sky, fog, overhead structure and HUD pose with the selected route', () => {
+    withHeadlessBrowserDom(dom => {
+      const settings = structuredClone(DEFAULT_SETTINGS);
+      const scenario = BUILTIN_SCENARIOS.find(s => s.id === 'preaim-peek')!;
+      const hud = { current: null as LiveHudSnapshot | null };
+      const engine = new AimEngine(dom.container, settings, scenario,
+        { sizeMultiplier: 1, speedMultiplier: 1, durationSec: 60 },
+        { onHudUpdate: snap => { hud.current = snap; }, onRunComplete: () => { } });
+      try {
+        const { scene } = engine as unknown as { scene: THREE.Scene };
+        for (const id of ['icebox-a-attack', 'icebox-b-defense', 'abyss-b-defense', 'ascent-a-main'] as const) {
+          const route = getPreaimRouteById(id);
+          const biome = PREAIM_BIOMES[route.mapId];
+          engine.updateSettings({ ...settings, training: { ...settings.training, preaimRouteId: id } });
+          expect((scene.background as THREE.Color).getHexString()).toBe(biome.skyHex.slice(1).toLowerCase());
+          const fog = scene.fog as THREE.Fog;
+          expect(fog.color.getHexString()).toBe(biome.fogHex.slice(1).toLowerCase());
+          expect([fog.near, fog.far]).toEqual([biome.fogNear, biome.fogFar]);
+          const environment = route.environment ?? biome.environment;
+          expect(!!scene.getObjectByName('hangar-truss')).toBe(environment === 'indoor_hangar');
+          expect(!!scene.getObjectByName('cavern-rib')).toBe(environment === 'cavern');
+          expect(hud.current?.preaimState).toMatchObject({
+            routeId: id, playerX: route.playerSpawn[0], playerZ: route.playerSpawn[2], clearedAngleIds: [],
+          });
+        }
+      } finally { engine.dispose(); }
+    });
+  });
+
+  it('blocks grounded entry to voids and cliffs, walks ramps and slides against intersecting walls', () => {
+    withHeadlessBrowserDom(dom => {
+      const settings = structuredClone(DEFAULT_SETTINGS);
+      settings.training.countdownSec = 0;
+      settings.training.clickToStart = false;
+      const scenario = BUILTIN_SCENARIOS.find(s => s.id === 'preaim-peek')!;
+      const hud = { current: null as LiveHudSnapshot | null };
+      const engine = new AimEngine(dom.container, settings, scenario,
+        { sizeMultiplier: 1, speedMultiplier: 1, durationSec: 60 },
+        { onHudUpdate: snap => { hud.current = snap; }, onRunComplete: () => { } });
+      try {
+        engine.start();
+        const fixture = engine as unknown as {
+          sceneBuilder: SceneBuilder; playerPos: THREE.Vector3; yawRad: number;
+        };
+        const route = {
+          ...getPreaimRouteById(settings.training.preaimRouteId),
+          boxes: [
+            { id: 'side', kind: 'wall', center: [2, 2, -2], size: [1, 4, 8] },
+            { id: 'back', kind: 'wall', center: [0, 2, -4], size: [6, 4, 1] },
+          ] as const,
+          floorZones: [
+            { id: 'void', xRange: [-6, -3], zRange: [-3, 1], elevationY: -6.5, walkable: false },
+            { id: 'ledge', xRange: [-3, -1], zRange: [-3, 1], elevationY: 1.2 },
+          ] as const,
+          ramps: [{ id: 'climb', xRange: [-0.9, 0.9], zRange: [-2, 0], slopeAxis: 'z', yAtMin: 1, yAtMax: 0 }] as const
+        };
+        fixture.sceneBuilder.setPreaimRoute(route, settings.scene);
+        fixture.yawRad = 0;
+        for (const x of [-4, -2]) {
+          fixture.playerPos.set(x, 0, 1.4);
+          dom.dispatchWindow('keydown', { code: 'KeyW', repeat: false });
+          dom.tickFrames(35);
+          expect(hud.current?.preaimState?.playerZ).toBeGreaterThan(1);
+          expect(fixture.playerPos.y).toBeCloseTo(0);
+          dom.dispatchWindow('keyup', { code: 'KeyW' });
+        }
+        fixture.playerPos.set(0, 0, 0.2);
+        dom.dispatchWindow('keydown', { code: 'KeyW', repeat: false });
+        dom.tickFrames(18);
+        expect(fixture.playerPos.y).toBeGreaterThan(0.2);
+        dom.dispatchWindow('keydown', { code: 'KeyD', repeat: false });
+        dom.tickFrames(100);
+        expect(fixture.playerPos.x).toBeCloseTo(1.5 - 0.42, 4);
+        expect(fixture.playerPos.z).toBeCloseTo(-3.5 + 0.42, 4);
+        dom.tickFrames(20);
+        expect(hud.current?.preaimState?.playerX).toBeCloseTo(1.5 - 0.42, 4);
+        expect(hud.current?.preaimState?.playerZ).toBeCloseTo(-3.5 + 0.42, 4);
+      } finally { engine.dispose(); }
+    });
   });
 
   it('verifies Operator hold vs single-click toggle (1-click open / 1-click immediate close) vs toggle_cycle and HUD scope pills', () => {
@@ -783,14 +865,11 @@ describe('OpenAim v5.0 Cross-Module Integration Suite', () => {
         expect(initialGhostPos.y).toBeCloseTo(angle1Head.y, 4);
         expect(initialGhostPos.z).toBeCloseTo(angle1Head.z, 4);
 
-        // Strafe right with KeyD to x > 1.85m (past the -1.5m Wine front wall corner) + step forward with KeyW to peekPos
-        dom.dispatchWindow('keydown', { code: 'KeyD', repeat: false });
-        dom.tickFrames(48);
-        dom.dispatchWindow('keyup', { code: 'KeyD', repeat: false });
-        dom.dispatchWindow('keydown', { code: 'KeyW', repeat: false });
-        dom.tickFrames(36);
-        dom.dispatchWindow('keyup', { code: 'KeyW', repeat: false });
-        dom.tickFrames(20); // settle horizontal velocity to 0 for crisp 0-spread Vandal shot
+        // Start the shot at the route-authored tight slice; the test exercises
+        // actual mouse input, collision raycasts, target clearing and ghost reset.
+        const { playerPos } = engine as unknown as { playerPos: THREE.Vector3 };
+        playerPos.set(...route.angles[0].peekPos);
+        dom.tickFrames(2);
 
         const cam = (engine as unknown as { camera: THREE.PerspectiveCamera }).camera;
         const eye = cam.position;
@@ -801,11 +880,11 @@ describe('OpenAim v5.0 Cross-Module Integration Suite', () => {
         const sens = getActiveSens(enSettings.game);
         const yawDegPerCount = getYawForGame(enSettings.game.activeGame, enSettings.game.customYaw);
         const radPerCount = sens * yawDegPerCount * (Math.PI / 180);
-        const totalDx = -targetYawRad / radPerCount;
-        const totalDy = -targetPitchRad / radPerCount;
+        const totalDx = -(targetYawRad - cam.rotation.y) / radPerCount;
+        const totalDy = -(targetPitchRad - cam.rotation.x) / radPerCount;
 
         // Deliver mouse delta in realistic increments well below the OS warp guard
-        const steps = 8;
+        const steps = Math.max(1, Math.ceil(Math.max(Math.abs(totalDx), Math.abs(totalDy)) / 64));
         for (let s = 0; s < steps; s++) {
           dom.dispatchDocument('mousemove', {
             movementX: totalDx / steps,
@@ -890,6 +969,7 @@ describe('OpenAim v5.0 Cross-Module Integration Suite', () => {
       }),
     );
     expect(idlePreaimHtml).toContain('pt-20');
+    expect(idlePreaimHtml).toContain('Tactical minimap');
     expect(CJK_REGEX.test(idlePreaimHtml)).toBe(false);
 
     for (const cleanStrafe of [true, false]) {
@@ -919,7 +999,7 @@ describe('OpenAim v5.0 Cross-Module Integration Suite', () => {
           routeId: 'ascent-a-main',
           teachingMode: true,
           currentAngleIndex: 1,
-          totalAngles: 7,
+          totalAngles: getPreaimRouteById('ascent-a-main').angles.length,
           clearedCount: 1,
           repsCompleted: 0,
           activeWaypointIndex: 1,

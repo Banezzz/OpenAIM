@@ -22,7 +22,7 @@ import {
   getDailyChallengeSeed,
   normalizeSeedCode,
 } from '../../core/prng';
-import type { PreaimRouteId } from '../../core/preaimMaps';
+import { getPreaimRouteById, type PreaimRouteId } from '../../core/preaimMaps';
 import {
   normalizePrimaryScopeMode,
   type PrimaryScopeInputMode,
@@ -47,6 +47,7 @@ import type {
   TunerSessionState,
 } from '../../core/types';
 import { CrosshairOverlay } from '../common/CrosshairOverlay';
+import { PreaimMinimap } from '../common/PreaimMinimap';
 import { PreaimRouteBar } from '../common/PreaimRouteBar';
 
 const SPHERE_SIZE_PRESETS = [0.7, 1.0, 1.25, 1.5] as const;
@@ -772,7 +773,7 @@ export function ViewportHud({
       )}
 
       {/* Top HUD bar */}
-      <div className="absolute inset-x-4 top-4 z-30 flex items-start justify-between gap-3">
+      <div className={`absolute inset-x-4 top-4 flex items-start justify-between gap-3 ${isPreaimCorridor && hud.phase === 'paused' ? 'z-[41]' : 'z-30'}`}>
         {/* Top-left: TIME REMAINING + metronome pulse + FPS / RAW INPUT */}
         <div className="flex flex-col items-start gap-2">
           <div className="flex items-start gap-2">
@@ -1112,6 +1113,10 @@ export function ViewportHud({
               </>
             )}
           </button>
+          {isPreaimCorridor && hud.phase !== 'finished' && (
+            <PreaimMinimap route={getPreaimRouteById(activePreaimRouteId)} lang={lang}
+              teachingMode={activePreaimTeaching} state={preaimState} actualHfovDeg={hud.actualHfovDeg} />
+          )}
         </div>
       </div>
 
@@ -1415,7 +1420,7 @@ export function ViewportHud({
       {hud.phase === 'idle' && !hud.scatterCloudVisible && (
         <div
           className={`pointer-events-none absolute inset-0 z-[25] flex flex-col items-center justify-center bg-gradient-to-b from-[#0A0F15]/25 via-[#0A0F15]/48 to-[#0A0F15]/35 px-6 text-center ${
-            isPreaimCorridor ? 'pt-20 pb-4' : ''
+            isPreaimCorridor ? 'pt-20 pb-4 pr-[172px] xl:pr-[200px]' : ''
           }`}
         >
           <div
@@ -1799,7 +1804,7 @@ export function ViewportHud({
 
       {/* Pause overlay with Zero-Interruption Quick Controls */}
       {hud.phase === 'paused' && (
-        <div className="pointer-events-auto absolute inset-0 z-40 flex flex-col items-center justify-center gap-3 overflow-y-auto bg-[#090D12]/68 p-4 backdrop-blur-[5px]">
+        <div className={`pointer-events-auto absolute inset-0 z-40 flex flex-col items-center justify-center gap-3 overflow-y-auto bg-[#090D12]/68 p-4 backdrop-blur-[5px] ${isPreaimCorridor ? 'pr-[172px] xl:pr-[200px]' : ''}`}>
           {isPreaimCorridor && !isTunerTrial && (
             <PreaimRouteBar
               lang={lang}
