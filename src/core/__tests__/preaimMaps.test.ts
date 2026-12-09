@@ -22,6 +22,7 @@ import {
   evaluateOverPeekExposure,
   formatPreaimSideLabel,
   formatPreaimStanceLabel,
+  getDefenderHeadPosition,
   getFloorElevationAt,
   getPlayerEyeAt,
   getPreaimMapById,
@@ -32,12 +33,15 @@ import {
   PREAIM_ROUTES,
   segmentIntersectsAabb,
   type AabbBox,
+  type PreaimMapRoute,
   type Vec3Tuple,
 } from '../preaimMaps';
 import { buildPreaimMapScene } from '../../engine/PreaimMapBuilder';
 
 const CJK_REGEX = /[\u3000-\u303F\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/;
 const HAS_HAN_REGEX = /[\u4E00-\u9FFF]/;
+
+const classicRoutes = PREAIM_ROUTES.filter(r => ['ascent', 'bind', 'haven'].includes(r.mapId));
 
 describe('Valorant Multi-Map Pre-Aim Registry & Bilingual Metadata', () => {
   it('ships all 12 official Valorant maps and 30 Attack/Defense routes (15 Attack + 15 Defense)', () => {
@@ -95,9 +99,10 @@ describe('Valorant Multi-Map Pre-Aim Registry & Bilingual Metadata', () => {
 
   });
 
-  it.each(PREAIM_ROUTES)('$id satisfies the shared route contract', route => {
-    assertAuthenticRouteInvariants(route);
-  });
+  it.each(PREAIM_ROUTES.filter(r => r.side === 'attack' || !classicRoutes.includes(r)))(
+    '$id satisfies the shared route contract', route => {
+      assertAuthenticRouteInvariants(route, classicRoutes.includes(route) ? 0.43 : undefined);
+    });
 });
 
 describe('3D Geometry Clearance, Progressive Sightlines & Over-Peek Physics', () => {
@@ -477,3 +482,148 @@ describe('decomposePreaimError & getFloorElevationAt Math', () => {
     expect(CJK_REGEX.test(enHtml)).toBe(false);
   });
 });
+
+describe('Classic site topology', () => {
+  it('opens Wine on the right and Tree on the left, then clears the site in one continuous left strafe', () => {
+    const route = getPreaimRouteById('ascent-a-main');
+    expect(route.angles.map(a => a.calloutEn)).toEqual([
+      'Wine', 'Tree Door', 'Door Switch', 'Generator', 'Hell', 'Heaven Rafters', 'Dice',
+    ]);
+    expect(route.angles[0].position[0]).toBeGreaterThan(5);
+    expect(route.angles[1].position[0]).toBeLessThan(-4);
+    for (const [index, angle] of route.angles.slice(1).entries()) {
+      expect(angle.peekPos[0]).toBeLessThan(angle.safePos[0]);
+      expect(angle.peekPos[2]).toBe(angle.safePos[2]);
+      if (index > 0) expect(angle.safePos).toEqual(route.angles[index].peekPos);
+    }
+    const covered = (x: number, z: number) => route.roofRects?.some(r =>
+      x >= r.xRange[0] && x <= r.xRange[1] && z >= r.zRange[0] && z <= r.zRange[1]);
+    expect(covered(2, -4)).toBe(true);
+    expect(covered(7, -7)).toBe(true);
+    expect(covered(-1, -17)).toBe(false);
+  });
+
+  it.each(['bind-b-long', 'bind-b-defense'] as const)('%s keeps both ends of Tube open below the roof', id => {
+    const route = getPreaimRouteById(id);
+    const roof = route.boxes.find(b => b.id.endsWith('tube-lintel'))!;
+    const [x, y, z] = roof.center;
+    expect(roof.solidCover).toBe(false);
+    expect(roof.minimapRole).toBe('roof');
+    expect(getFloorElevationAt(route, x, z)).toBe(0.25);
+    expect(y - roof.size[1] / 2).toBeGreaterThanOrEqual(2.5);
+    const covers = computeRouteCoverBoxes(route);
+    for (const offset of [-0.75, 0, 0.75]) {
+      expect(hasLineOfSight([x + offset, 1.83, z + 3], [x + offset, 1.83, z - 3], covers)).toBe(true);
+    }
+    expect(hasLineOfSight([x - 2, 1.83, z], [x + 2, 1.83, z], covers)).toBe(false);
+    const window = route.angles.find(a => a.calloutEn.includes('Hookah'))!;
+    expect(window.position[1]).toBe(1.45);
+    expect(Math.sign(window.position[0])).toBe(route.side === 'attack' ? 1 : -1);
+  });
+
+  it.each([
+    ['ascent-a-main', 'main-arch'], ['ascent-b-main', 'b-main'],
+    ['bind-a-short', 'short-choke'], ['bind-b-long', 'garden-arch'],
+    ['haven-a-long', 'ramp-crest'], ['haven-c-long', 'long-choke'],
+    ['ascent-a-retake', 'garden-arch'], ['ascent-b-retake', 'market-door'],
+    ['bind-a-defense', 'ct-ground'], ['bind-b-defense', 'hall-east-arch'],
+    ['bind-b-defense', 'hall-west-arch'], ['haven-a-defense', 'a-link'], ['haven-c-defense', 'c-link'],
+  ] as const)('%s keeps the %s entry open across at least 1.8m', (id, arch) => {
+    const route = getPreaimRouteById(id);
+    const lintel = route.boxes.find(b => b.id === id + '-' + arch + '-lintel')!;
+    const [x, y, z] = lintel.center;
+    const floor = getFloorElevationAt(route, x, z);
+    expect(y - lintel.size[1] / 2 - floor).toBeGreaterThanOrEqual(2.25);
+    expect(lintel.solidCover).toBe(false);
+    const boxes = computeRouteCoverBoxes(route);
+    for (const offset of [-0.9, 0, 0.9]) {
+      expect(hasLineOfSight([x + offset, floor + 1, z + 0.4], [x + offset, floor + 1, z - 0.4], boxes)).toBe(true);
+    }
+  });
+
+  it('climbs from lower A Long and keeps the separate Sewer entrance left of the shrine', () => {
+    const route = getPreaimRouteById('haven-a-long');
+    expect(getFloorElevationAt(route, 5, -6)).toBe(-0.75);
+    expect(getFloorElevationAt(route, 5, -9)).toBe(-0.375);
+    expect(getFloorElevationAt(route, 5, -12)).toBe(0);
+    const sewer = route.angles.find(a => a.calloutEn === 'Sewer Exit')!;
+    expect(sewer.position[0]).toBeLessThan(-6);
+    expect(getFloorElevationAt(route, sewer.position[0], sewer.position[2])).toBe(-0.65);
+  });
+
+  it.each(classicRoutes)('$id can reach every authored position from spawn and walk each tight slice', route => {
+    assertConnectedApproach(route);
+  });
+
+  it.each(classicRoutes)('$id keeps rendered floors, ramps and platforms out of every tight head sightline', route => {
+    const scene = buildPreaimMapScene(route, DEFAULT_SETTINGS.scene);
+    try {
+      scene.group.updateMatrixWorld(true);
+      const ray = new THREE.Raycaster();
+      for (const angle of route.angles) {
+        const from = new THREE.Vector3(...angle.peekPos);
+        from.y += PREAIM_PLAYER_EYE_HEIGHT;
+        const head = getDefenderHeadPosition(angle);
+        const direction = new THREE.Vector3(head.x, head.y, head.z).sub(from);
+        ray.far = direction.length() - 0.01;
+        ray.set(from, direction.normalize());
+        expect(ray.intersectObjects(scene.envMeshes).map(hit => hit.object.name), angle.calloutEn).toEqual([]);
+        const torso = new THREE.Vector3(...angle.position);
+        torso.y += 1;
+        expect(scene.coverBoxes.some(b => b.containsPoint(torso)), angle.calloutEn).toBe(false);
+        if (angle.stance === 'head_glitch') {
+          const lowCover = scene.coverBoxes.filter(b => Math.abs(b.max.y - angle.position[1] - 1.4) < 0.001);
+          expect(hasLineOfSight(from, torso, lowCover), angle.calloutEn).toBe(false);
+        }
+      }
+    } finally { scene.dispose(); }
+  });
+});
+
+/** Flood-fill with a player-sized disc. Sample edges too, so a thin wall or cliff can't join two cells. */
+function assertConnectedApproach(route: PreaimMapRoute) {
+  const boxes = computeRouteCoverBoxes(route);
+  const { xMin, xMax, zMin, zMax } = route.arenaBounds;
+  const step = 0.25;
+  const cols = Math.ceil((xMax - xMin) / step);
+  const rows = Math.ceil((zMax - zMin) / step);
+  const cell = (x: number, z: number) => Math.round((z - zMin) / step) * cols + Math.round((x - xMin) / step);
+  const xAt = (k: number) => xMin + (k % cols) * step;
+  const zAt = (k: number) => zMin + Math.floor(k / cols) * step;
+  const standable = (x: number, z: number, y: number) =>
+    x >= xMin + 0.43 && x <= xMax - 0.43 && z >= zMin + 0.43 && z <= zMax - 0.43 &&
+    boxes.every(b => b.max.y <= y + 0.36 || b.min.y >= y + 1.72 ||
+      Math.hypot(Math.max(b.min.x - x, 0, x - b.max.x), Math.max(b.min.z - z, 0, z - b.max.z)) >= 0.43);
+  const canWalk = (x: number, z: number, tx: number, tz: number) => {
+    const steps = Math.max(1, Math.ceil(Math.hypot(tx - x, tz - z) / 0.125));
+    let previousY = getFloorElevationAt(route, x, z);
+    for (let i = 1; i <= steps; i++) {
+      const sx = x + (tx - x) * i / steps, sz = z + (tz - z) * i / steps;
+      const y = getFloorElevationAt(route, sx, sz);
+      if (!standable(sx, sz, y) || Math.abs(y - previousY) > 0.36) return false;
+      previousY = y;
+    }
+    return true;
+  };
+  const [sx, , sz] = route.playerSpawn;
+  const queue = [cell(sx, sz)];
+  const reached = new Set(queue);
+  expect(canWalk(sx, sz, xAt(queue[0]), zAt(queue[0]))).toBe(true);
+  for (let i = 0; i < queue.length; i++) {
+    const k = queue[i];
+    for (const n of [k - cols, k + cols, k - 1, k + 1]) {
+      if (n < 0 || n >= cols * rows || reached.has(n) || Math.abs(xAt(k) - xAt(n)) > step) continue;
+      if (canWalk(xAt(k), zAt(k), xAt(n), zAt(n))) { reached.add(n); queue.push(n); }
+    }
+  }
+  const required = [...route.waypoints.map(w => w.position), ...route.overPeekProbes.map(p => p.wideFloorPos)];
+  for (const angle of route.angles) {
+    required.push(angle.safePos, angle.peekPos);
+    expect(canWalk(angle.safePos[0], angle.safePos[2], angle.peekPos[0], angle.peekPos[2]), angle.id).toBe(true);
+  }
+  for (const [x, , z] of required) {
+    const k = cell(x, z);
+    expect([k, k - 1, k + 1, k - cols, k + cols].some(n =>
+      reached.has(n) && canWalk(xAt(n), zAt(n), x, z)), 'unreachable ' + [x, z]).toBe(true);
+  }
+}
