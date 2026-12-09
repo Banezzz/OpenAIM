@@ -9,14 +9,15 @@ import {
   type FlashAgentSpec,
 } from '../core/flashMath';
 import {
-  computeRouteCoverBoxes,
   decomposePreaimError,
   evaluateOverPeekExposure,
   getDefenderHeadPosition,
   getFloorElevationAt,
   getPreaimRouteById,
+  getPreaimFloorSurface,
+  PREAIM_BIOMES,
+  PREAIM_PLAYER_RADIUS,
   hasLineOfSight,
-  type AabbBox,
   type PreaimDefenderAngle,
   type PreaimErrorDecomposition,
   type PreaimMapRoute,
@@ -200,7 +201,7 @@ const CROUCH_EYE_Y = 1.08;
 const MAX_PITCH_RAD = 86 * DEG_TO_RAD;
 const COUNTER_STRAFE_THRESHOLD = 0.75; // m/s horizontal
 const HUD_EMIT_INTERVAL_MS = 33; // ~30 Hz steady-state updates
-const PLAYER_RADIUS = 0.42;
+const PLAYER_RADIUS = PREAIM_PLAYER_RADIUS;
 const PREAIM_BADGE_DURATION_SEC = 1.6;
 const TRACKING_AUDIO_INTERVAL_SEC = 0.14;
 const POINTER_RAW_SUPPRESS_MS = 120;
@@ -412,7 +413,6 @@ export class AimEngine {
   private preaimOverPeekFlagged = false;
   private preaimOverPeekCount = 0;
   private preaimOverPeekSoundPlayed = false;
-  private preaimRouteCoverBoxes: AabbBox[] = [];
   private readonly tmpLivingPreaimAngles: PreaimDefenderAngle[] = [];
   private hitMarker: LiveHudSnapshot['hitMarker'] = { kind: 'none', seq: 0 };
 
@@ -641,7 +641,6 @@ export class AimEngine {
     this.settings = structuredClone(settings);
     this.audio.updateSettings(this.settings.audio);
     this.sceneBuilder.updateColors(this.settings.scene);
-    this.updateSkyColor();
 
     if (this.fallbackEl && this.settings.display.language !== prevLanguage) {
       this.fallbackEl.textContent =
@@ -655,8 +654,7 @@ export class AimEngine {
       const nextTeaching = Boolean(this.settings.training.preaimTeachingMode);
       const nextLanguage = this.settings.display.language;
       if (nextRouteId !== prevPreaimRouteId) {
-        const nextRoute = this.getActivePreaimRoute();
-        this.preaimRouteCoverBoxes = computeRouteCoverBoxes(nextRoute);
+        const nextRoute = getPreaimRouteById(nextRouteId);
         this.preaimClearedAngleIds.clear();
         this.preaimActiveWaypointIdx = 0;
         this.preaimLastSplitError = null;
@@ -673,18 +671,12 @@ export class AimEngine {
         this.resetPlayerTransform(forIdle);
         this.spawnPreaimRouteTargets(forIdle);
         this.applyCameraTransform(forIdle ? this.idleTimeSec : 0);
-      } else if (nextLanguage !== prevLanguage) {
-        // Non-destructively rebuild 3D greybox placards in the new language while preserving run state
-        const activeRoute = this.getActivePreaimRoute();
-        this.sceneBuilder.setPreaimRoute(
-          activeRoute,
-          this.settings.scene,
-          this.buildPreaimTeachingOptions(activeRoute),
-        );
-      } else if (nextTeaching !== prevPreaimTeaching) {
+      } else if (nextLanguage !== prevLanguage || nextTeaching !== prevPreaimTeaching) {
         this.syncPreaimTeachingState();
       }
     }
+
+    this.updateSkyColor();
 
     for (const t of this.targets) {
       t.handle.updateSceneStyle(this.settings.scene);
@@ -1435,7 +1427,7 @@ export class AimEngine {
   }
 
   private getActivePreaimRoute(): PreaimMapRoute {
-    return getPreaimRouteById(this.settings.training.preaimRouteId);
+    return this.sceneBuilder.getActivePreaimRoute();
   }
 
   private buildPreaimTeachingOptions(route: PreaimMapRoute = this.getActivePreaimRoute()): {
@@ -1485,13 +1477,10 @@ export class AimEngine {
 
   private applyArenaAndSky(): void {
     if (this.isPreaimCorridorMode()) {
-      const route = this.getActivePreaimRoute();
-      this.preaimRouteCoverBoxes = computeRouteCoverBoxes(route);
+      const route = getPreaimRouteById(this.settings.training.preaimRouteId);
       this.preaimClearedAngleIds.clear();
       this.preaimActiveWaypointIdx = 0;
       this.sceneBuilder.configurePreaimRoute(route, this.buildPreaimTeachingOptions(route));
-    } else {
-      this.preaimRouteCoverBoxes = [];
     }
     this.sceneBuilder.setArena(this.scenario.arena, this.settings.scene);
     this.updateIsoShieldForIdle();
@@ -1503,8 +1492,9 @@ export class AimEngine {
     const skyColor = new THREE.Color(skyHex);
     this.scene.background = skyColor;
     // Subtle distance fog adds spatial depth without reducing target contrast
-    const fogFar = this.scenario.arena === 'iso_duel' ? 62 : 76;
-    this.scene.fog = new THREE.Fog(skyColor, 26, fogFar);
+    const biome = this.isPreaimCorridorMode() ? PREAIM_BIOMES[this.sceneBuilder.getActivePreaimRoute().mapId] : null;
+    this.scene.fog = new THREE.Fog(biome?.fogHex ?? skyColor, biome?.fogNear ?? 26,
+      biome?.fogFar ?? (this.scenario.arena === 'iso_duel' ? 62 : 76));
   }
 
   private updateIsoShieldForIdle(): void {
@@ -2725,6 +2715,7 @@ export class AimEngine {
       }
     }
 
+    const previousX = this.playerPos.x, previousZ = this.playerPos.z;
     this.playerPos.x += this.playerVel.x * dt;
     this.playerPos.z += this.playerVel.z * dt;
 
@@ -2768,65 +2759,79 @@ export class AimEngine {
 
     // Circle vs AABB collision clamp against solid cover boxes (movement collision uses forShooting = false)
     const curFloorRefY = preaimRoute
-      ? getFloorElevationAt(preaimRoute, this.playerPos.x, this.playerPos.z)
+      ? getFloorElevationAt(preaimRoute, previousX, previousZ)
       : 0;
     const stepUpHeight = 0.36;
     const playerHeadClearance = 1.72;
     const boxes = this.sceneBuilder.getCoverBoxes(false);
-    for (const box of boxes) {
-      if (
-        preaimRoute &&
-        (box.max.y <= curFloorRefY + stepUpHeight ||
-          box.min.y >= curFloorRefY + playerHeadClearance)
-      ) {
-        continue;
-      }
-      const closestX = clamp(this.playerPos.x, box.min.x, box.max.x);
-      const closestZ = clamp(this.playerPos.z, box.min.z, box.max.z);
-      const dx = this.playerPos.x - closestX;
-      const dz = this.playerPos.z - closestZ;
-      const distSq = dx * dx + dz * dz;
-      if (distSq < PLAYER_RADIUS * PLAYER_RADIUS) {
-        if (distSq > 1e-6) {
-          const dist = Math.sqrt(distSq);
-          const push = PLAYER_RADIUS - dist;
-          const nx = dx / dist;
-          const nz = dz / dist;
-          this.playerPos.x += nx * push;
-          this.playerPos.z += nz * push;
-          const vn = this.playerVel.x * nx + this.playerVel.z * nz;
-          if (vn < 0) {
-            this.playerVel.x -= vn * nx;
-            this.playerVel.z -= vn * nz;
-          }
-        } else {
-          // Player center somehow landed inside AABB; push out along nearest horizontal face
-          const dLeft = Math.abs(this.playerPos.x - box.min.x);
-          const dRight = Math.abs(box.max.x - this.playerPos.x);
-          const dFront = Math.abs(this.playerPos.z - box.min.z);
-          const dBack = Math.abs(box.max.z - this.playerPos.z);
-          const minFace = Math.min(dLeft, dRight, dFront, dBack);
-          if (minFace === dLeft) {
-            this.playerPos.x = box.min.x - PLAYER_RADIUS;
-            this.playerVel.x = Math.min(0, this.playerVel.x);
-          } else if (minFace === dRight) {
-            this.playerPos.x = box.max.x + PLAYER_RADIUS;
-            this.playerVel.x = Math.max(0, this.playerVel.x);
-          } else if (minFace === dFront) {
-            this.playerPos.z = box.min.z - PLAYER_RADIUS;
-            this.playerVel.z = Math.min(0, this.playerVel.z);
+    for (let pass = 0; pass < (preaimRoute ? 3 : 1); pass++) {
+      for (const box of boxes) {
+        if (
+          preaimRoute &&
+          (box.max.y <= curFloorRefY + stepUpHeight ||
+            box.min.y >= curFloorRefY + playerHeadClearance)
+        ) {
+          continue;
+        }
+        const closestX = clamp(this.playerPos.x, box.min.x, box.max.x);
+        const closestZ = clamp(this.playerPos.z, box.min.z, box.max.z);
+        const dx = this.playerPos.x - closestX;
+        const dz = this.playerPos.z - closestZ;
+        const distSq = dx * dx + dz * dz;
+        if (distSq < PLAYER_RADIUS * PLAYER_RADIUS) {
+          if (distSq > 1e-6) {
+            const dist = Math.sqrt(distSq);
+            const push = PLAYER_RADIUS - dist;
+            const nx = dx / dist;
+            const nz = dz / dist;
+            this.playerPos.x += nx * push;
+            this.playerPos.z += nz * push;
+            const vn = this.playerVel.x * nx + this.playerVel.z * nz;
+            if (vn < 0) {
+              this.playerVel.x -= vn * nx;
+              this.playerVel.z -= vn * nz;
+            }
           } else {
-            this.playerPos.z = box.max.z + PLAYER_RADIUS;
-            this.playerVel.z = Math.max(0, this.playerVel.z);
+            // Player center somehow landed inside AABB; push out along nearest horizontal face
+            const dLeft = Math.abs(this.playerPos.x - box.min.x);
+            const dRight = Math.abs(box.max.x - this.playerPos.x);
+            const dFront = Math.abs(this.playerPos.z - box.min.z);
+            const dBack = Math.abs(box.max.z - this.playerPos.z);
+            const minFace = Math.min(dLeft, dRight, dFront, dBack);
+            if (minFace === dLeft) {
+              this.playerPos.x = box.min.x - PLAYER_RADIUS;
+              this.playerVel.x = Math.min(0, this.playerVel.x);
+            } else if (minFace === dRight) {
+              this.playerPos.x = box.max.x + PLAYER_RADIUS;
+              this.playerVel.x = Math.max(0, this.playerVel.x);
+            } else if (minFace === dFront) {
+              this.playerPos.z = box.min.z - PLAYER_RADIUS;
+              this.playerVel.z = Math.min(0, this.playerVel.z);
+            } else {
+              this.playerPos.z = box.max.z + PLAYER_RADIUS;
+              this.playerVel.z = Math.max(0, this.playerVel.z);
+            }
           }
         }
       }
     }
 
     // Continuous floor elevation across 3D ramps/platforms/pits + gravity & jump integration
-    const targetFloorY = preaimRoute
+    let targetFloorY = preaimRoute
       ? getFloorElevationAt(preaimRoute, this.playerPos.x, this.playerPos.z)
       : 0;
+    if (preaimRoute && this.playerGrounded) {
+      const nextSurface = getPreaimFloorSurface(preaimRoute, this.playerPos.x, this.playerPos.z);
+      const forbidden = nextSurface && 'walkable' in nextSurface && nextSurface.walkable === false;
+      const continuousRamp = nextSurface && 'slopeAxis' in nextSurface &&
+        nextSurface === getPreaimFloorSurface(preaimRoute, previousX, previousZ);
+      if (forbidden || (targetFloorY - curFloorRefY > 0.38 && !continuousRamp)) {
+        this.playerPos.x = previousX;
+        this.playerPos.z = previousZ;
+        this.playerVel.x = this.playerVel.z = 0;
+        targetFloorY = curFloorRefY;
+      }
+    }
     if (!this.playerGrounded || this.playerVel.y > 0) {
       this.playerVel.y -= 16.8 * dt;
       this.playerPos.y += this.playerVel.y * dt;
@@ -3877,7 +3882,6 @@ export class AimEngine {
   private spawnPreaimRouteTargets(forIdlePreview: boolean): void {
     this.clearTargets();
     const route = this.getActivePreaimRoute();
-    this.preaimRouteCoverBoxes = computeRouteCoverBoxes(route);
     this.preaimClearedAngleIds.clear();
     this.preaimActiveWaypointIdx = 0;
     this.preaimOverPeekHoldSec = 0;
@@ -3901,6 +3905,7 @@ export class AimEngine {
         maxHp,
         sceneSettings: this.settings.scene,
         crouched: isCrouch,
+        tacticalArmor: true,
       });
 
       const [ax, ay, az] = angle.position;
@@ -3912,7 +3917,7 @@ export class AimEngine {
 
       const initialGroupScale = handle.group.scale.x || 1;
       const headPos = getDefenderHeadPosition(angle);
-      const occluded = !hasLineOfSight(eye, headPos, this.preaimRouteCoverBoxes);
+      const occluded = !hasLineOfSight(eye, headPos, this.sceneBuilder.getCoverBoxes(true));
 
       this.targets.push({
         id,
@@ -4015,7 +4020,7 @@ export class AimEngine {
     const exposure = evaluateOverPeekExposure(
       eye,
       this.tmpLivingPreaimAngles,
-      this.preaimRouteCoverBoxes,
+      this.sceneBuilder.getCoverBoxes(true),
     );
     if (exposure.isOverPeek) {
       this.preaimOverPeekHoldSec += dt;
@@ -5293,7 +5298,7 @@ export class AimEngine {
 
       // Multi-probe cover occlusion detection (pause-safe pure reaction time + preaim angular error)
       const nowOccluded = t.preaimAngle
-        ? !hasLineOfSight(eye, getDefenderHeadPosition(t.preaimAngle), this.preaimRouteCoverBoxes)
+        ? !hasLineOfSight(eye, getDefenderHeadPosition(t.preaimAngle), this.sceneBuilder.getCoverBoxes(true))
         : this.isTargetOccludedFromEye(eye, t.handle, Boolean(t.crouched));
       if (t.visibleAtMs === null && !nowOccluded) {
         t.visibleAtMs = runNow;
@@ -5925,6 +5930,10 @@ export class AimEngine {
     const preaimState = preaimRoute
       ? {
           routeId: preaimRoute.id,
+        playerX: this.playerPos.x,
+        playerZ: this.playerPos.z,
+        playerYawRad: this.camera.rotation.y,
+        clearedAngleIds: Array.from(this.preaimClearedAngleIds),
           teachingMode: Boolean(this.settings.training.preaimTeachingMode),
           currentAngleIndex:
             nextUnclearIdx >= 0 ? nextUnclearIdx : Math.max(0, preaimRoute.angles.length - 1),

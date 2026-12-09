@@ -15,6 +15,7 @@ export interface CreateTargetOptions {
   radius: number; // sphere radius, bot scale factor, or tile scale factor
   maxHp: number;
   sceneSettings: SceneSettings;
+  tacticalArmor?: boolean;
   gridNumber?: number; // 0..15 for grid_number
   crouched?: boolean; // lowers bot head center from 1.56m to 1.08m with grounded boots
 }
@@ -311,11 +312,11 @@ function createBotTarget(opts: CreateTargetOptions): TargetHandle {
   );
   const visorMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#111820',
+      color: opts.tacticalArmor ? '#14B8A6' : '#111820',
       roughness: 0.18,
       metalness: 0.62,
       emissive: '#22D3EE',
-      emissiveIntensity: 0.28,
+      emissiveIntensity: opts.tacticalArmor ? 0.65 : 0.28,
     }),
   );
   const accentMat = trackMat(
@@ -347,7 +348,7 @@ function createBotTarget(opts: CreateTargetOptions): TargetHandle {
   let baseArmorEmissiveIntensity = DARK_ARMOR_EMISSIVE_INTENSITY;
 
   const applyArmorPalette = (wallColorHex: string): void => {
-    const bright = isBrightWall(wallColorHex);
+    const bright = opts.tacticalArmor || isBrightWall(wallColorHex);
     const armorHex = bright ? BRIGHT_ARMOR_HEX : DARK_ARMOR_HEX;
     const subHex = bright ? BRIGHT_SUB_ARMOR_HEX : DARK_SUB_ARMOR_HEX;
     const gunHex = bright ? BRIGHT_GUN_HEX : DARK_GUN_HEX;
