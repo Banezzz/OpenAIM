@@ -1,3 +1,7 @@
+import { Box3, Ray, Raycaster, Vector3 } from 'three';
+import { buildPreaimMapScene } from '../../engine/PreaimMapBuilder';
+import { DEFAULT_SETTINGS } from '../defaults';
+import { assertAuthenticRouteInvariants } from './preaimInvariants';
 import { describe, expect, it } from 'vitest';
 import {
   computeRouteCoverBoxes,
@@ -8,6 +12,8 @@ import {
   getPlayerEyeAt,
   hasLineOfSight,
   MAP_META_PACK_2,
+  SPLIT_A_ATTACK_ROUTE, SPLIT_B_DEFENSE_ROUTE, ICEBOX_A_ATTACK_ROUTE,
+  ICEBOX_B_DEFENSE_ROUTE, BREEZE_A_ATTACK_ROUTE, BREEZE_B_DEFENSE_ROUTE,
   PREAIM_BOT_CROUCH_HEAD_OFFSET,
   PREAIM_BOT_STANDING_HEAD_OFFSET,
   PREAIM_PLAYER_EYE_HEIGHT,
@@ -73,14 +79,15 @@ function pointInsideExpandedBox(
   );
 }
 
-function horizDistToBox(x: number, z: number, box: AabbBox): number {
+function horizDistToBox(x: number, y: number, z: number, box: AabbBox): number {
+  if (box.max.y <= y + 0.36 || box.min.y >= y + 1.72) return Infinity;
   const cx = Math.max(box.min.x, Math.min(box.max.x, x));
   const cz = Math.max(box.min.z, Math.min(box.max.z, z));
   return Math.hypot(x - cx, z - cz);
 }
 
 describe('Pre-Aim Tactical Sandbox Shard 2 (Split, Icebox, Breeze)', () => {
-  it('ships 3 official maps x (1 Attack + 1 Defense) = 6 routes and 36 sequential angles', () => {
+  it('ships 3 official maps x (1 Attack + 1 Defense) with 6 or 7 sequential angles per route', () => {
     expect(MAP_META_PACK_2).toHaveLength(3);
     expect(MAP_META_PACK_2.map((m) => m.id)).toEqual(['split', 'icebox', 'breeze']);
     expect(ROUTES_PACK_2).toHaveLength(6);
@@ -101,8 +108,9 @@ describe('Pre-Aim Tactical Sandbox Shard 2 (Split, Icebox, Breeze)', () => {
     }
 
     for (const route of ROUTES_PACK_2) {
-      expect(route.angles).toHaveLength(6);
-      expect(route.angles.map((a) => a.order)).toEqual([1, 2, 3, 4, 5, 6]);
+      expect(route.angles.length).toBeGreaterThanOrEqual(6);
+      expect(route.angles.length).toBeLessThanOrEqual(7);
+      expect(route.angles.map(a => a.order)).toEqual(route.angles.map((_, i) => i + 1));
       expect(route.waypoints.length).toBeGreaterThanOrEqual(3);
       expect(route.waypoints.length).toBeLessThanOrEqual(5);
       expect(route.floorZones.length).toBeGreaterThanOrEqual(1);
@@ -207,9 +215,9 @@ describe('Pre-Aim Tactical Sandbox Shard 2 (Split, Icebox, Breeze)', () => {
       expect(sy).toBeCloseTo(getFloorElevationAt(route, sx, sz), 4);
       for (const box of coverBoxes) {
         expect(
-          horizDistToBox(sx, sz, box),
+          horizDistToBox(sx, sy, sz, box),
           `playerSpawn too close to solid cover on ${route.id}`,
-        ).toBeGreaterThan(0.42);
+        ).toBeGreaterThanOrEqual(0.43);
       }
 
       // Waypoint elevation & clearance
@@ -222,9 +230,9 @@ describe('Pre-Aim Tactical Sandbox Shard 2 (Split, Icebox, Breeze)', () => {
         expect(wp.peekVector[1]).toBe(0);
         for (const box of coverBoxes) {
           expect(
-            horizDistToBox(wx, wz, box),
+            horizDistToBox(wx, wy, wz, box),
             `waypoint ${wp.id} collides with solid cover`,
-          ).toBeGreaterThan(0.35);
+          ).toBeGreaterThanOrEqual(0.43);
         }
       });
 
@@ -249,18 +257,20 @@ describe('Pre-Aim Tactical Sandbox Shard 2 (Split, Icebox, Breeze)', () => {
         );
 
         for (const box of coverBoxes) {
+          const torso = { ...head, y: angle.position[1] + 1 };
+          expect(pointInsideExpandedBox(torso, box, 0), angle.id + ' torso').toBe(false);
           expect(
             pointInsideExpandedBox(head, box, 0.13),
             `Target head ${angle.id} embedded inside solid coverBox on ${route.id}`,
           ).toBe(false);
           expect(
-            horizDistToBox(angle.safePos[0], angle.safePos[2], box),
+            horizDistToBox(...angle.safePos, box),
             `safePos of ${angle.id} collides with solid cover`,
-          ).toBeGreaterThan(0.35);
+          ).toBeGreaterThanOrEqual(0.43);
           expect(
-            horizDistToBox(angle.peekPos[0], angle.peekPos[2], box),
+            horizDistToBox(...angle.peekPos, box),
             `peekPos of ${angle.id} collides with solid cover`,
-          ).toBeGreaterThan(0.35);
+          ).toBeGreaterThanOrEqual(0.43);
         }
       }
 
@@ -271,15 +281,15 @@ describe('Pre-Aim Tactical Sandbox Shard 2 (Split, Icebox, Breeze)', () => {
         expect(py).toBeCloseTo(getFloorElevationAt(route, px, pz), 4);
         for (const box of coverBoxes) {
           expect(
-            horizDistToBox(px, pz, box),
+            horizDistToBox(px, py, pz, box),
             `wideFloorPos of ${probe.id} collides with solid cover`,
-          ).toBeGreaterThan(0.35);
+          ).toBeGreaterThanOrEqual(0.43);
         }
       }
     }
   });
 
-  it('proves safePos occlusion, peekPos unobstructed LOS, head-glitch torso occlusion & tight-slice isolation for all 36 angles', () => {
+  it('proves safePos occlusion, peekPos unobstructed LOS, head-glitch torso occlusion & tight-slice isolation for every angle', () => {
     for (const route of ROUTES_PACK_2) {
       const coverBoxes = computeRouteCoverBoxes(route);
       let prevWaypointIdx = 0;
@@ -402,5 +412,145 @@ describe('Pre-Aim Tactical Sandbox Shard 2 (Split, Icebox, Breeze)', () => {
         expect(resolved.isOverPeek).toBe(false);
       }
     }
+  });
+});
+
+describe('Pack 2 route geometry in the playable scene', () => {
+  it.each(ROUTES_PACK_2)('$id meets the shared scene and sightline contract', route => {
+    assertAuthenticRouteInvariants(route, 0.43);
+    const cover = computeRouteCoverBoxes(route);
+    for (const [i, angle] of route.angles.entries()) {
+      const [x, , z] = angle.safePos;
+      const safe = getPlayerEyeAt(route, x, z);
+      expect(evaluateOverPeekExposure(safe, route.angles.slice(i), cover).count, angle.id).toBe(0);
+    }
+  });
+
+  it.each(ROUTES_PACK_2)('$id has continuous clearance between consecutive markers', route => {
+    const [x, y, z] = route.playerSpawn;
+    const path = [[x, y, z] as const, ...route.angles.flatMap(a => [a.safePos, a.peekPos])];
+    const cover = computeRouteCoverBoxes(route);
+    // Sweep the cross-section normal to travel at every sample. Expanding only
+    // the vertical interval includes every box that can contact the player.
+    const obstacles = cover.map(b => new Box3(
+      new Vector3(b.min.x, b.min.y - 1.72, b.min.z),
+      new Vector3(b.max.x, b.max.y - 0.36, b.max.z),
+    ));
+    const hit = new Vector3();
+    const origin = new Vector3();
+    for (let i = 1; i < path.length; i++) {
+      const [start, end] = [path[i - 1], path[i]];
+      const steps = Math.max(1, Math.ceil(Math.hypot(end[0] - start[0], end[2] - start[2]) / 0.05));
+      const normal = new Vector3(start[2] - end[2], 0, end[0] - start[0]).normalize();
+      const crossSection = [new Ray(origin, normal), new Ray(origin, normal.clone().negate())];
+      let width = Infinity;
+      let lastY = start[1];
+      let clearance = Infinity;
+      for (let step = 1; step <= steps; step++) {
+        const t = step / steps;
+        const px = start[0] + (end[0] - start[0]) * t;
+        const pz = start[2] + (end[2] - start[2]) * t;
+        const py = getFloorElevationAt(route, px, pz);
+        expect(Math.abs(py - lastY), route.id + ' elevation along segment ' + i).toBeLessThan(0.04);
+        for (const box of cover) clearance = Math.min(clearance, horizDistToBox(px, py, pz, box));
+        if (normal.lengthSq() > 0) {
+          origin.set(px, py, pz);
+          const [left, right] = crossSection.map(ray => {
+            let nearest = Infinity;
+            for (const box of obstacles) {
+              if (ray.intersectBox(box, hit)) nearest = Math.min(nearest, hit.distanceTo(origin));
+            }
+            return nearest;
+          });
+          width = Math.min(width, left + right);
+        }
+        lastY = py;
+      }
+      expect(width, route.id + ' corridor width along segment ' + i).toBeGreaterThanOrEqual(1.8);
+      expect(clearance, route.id + ' clearance along segment ' + i).toBeGreaterThanOrEqual(0.43);
+    }
+  });
+
+  it.each(ROUTES_PACK_2)('$id renders every tight peek clear of terrain and cover', route => {
+    const scene = buildPreaimMapScene(route, DEFAULT_SETTINGS.scene);
+    try {
+      scene.group.updateMatrixWorld(true);
+      for (const angle of route.angles) {
+        const eye = new Vector3(...angle.peekPos);
+        eye.y += PREAIM_PLAYER_EYE_HEIGHT;
+        const head = getDefenderHeadPosition(angle);
+        const direction = new Vector3(head.x, head.y, head.z).sub(eye);
+        const distance = direction.length();
+        const ray = new Raycaster(eye, direction.normalize(), 0, distance);
+        const hits = ray.intersectObjects(scene.envMeshes, false);
+        expect(hits.map(hit => hit.object.name), angle.id).toEqual([]);
+      }
+    } finally {
+      scene.dispose();
+    }
+  });
+
+  it.each(ROUTES_PACK_2)('$id uses a 1.40m barrier at each head-glitch', route => {
+    const lowCover = computeRouteCoverBoxes({ ...route, boxes: route.boxes.filter(b =>
+      b.kind === 'head_glitch' && Math.abs(b.size[1] - 1.4) < 1e-8) });
+    for (const angle of route.angles.filter(a => a.stance === 'head_glitch')) {
+      const [x, , z] = angle.peekPos;
+      const eye = getPlayerEyeAt(route, x, z);
+      const torso = { x: angle.position[0], y: angle.position[1] + 1, z: angle.position[2] };
+      expect(hasLineOfSight(eye, torso, lowCover), angle.id).toBe(false);
+    }
+  });
+
+  it('places the Split balconies and Screens on the left, and both site pockets on the right', () => {
+    const a = SPLIT_A_ATTACK_ROUTE;
+    expect(a.ramps.find(r => r.id === 'a-ramp')!.xRange[1]).toBeLessThan(0);
+    expect(a.boxes.find(b => b.id === 'heaven-rafters')!.center[0]).toBeLessThan(0);
+    expect(a.angles.find(t => t.nameEn === 'Screens')!.position[0]).toBeLessThan(0);
+    expect(a.angles.find(t => t.nameEn === 'A Elbow')!.position[0]).toBeGreaterThan(0);
+    const b = SPLIT_B_DEFENSE_ROUTE;
+    expect(b.angles.find(t => t.nameEn === 'Back Site Pocket')!.position[0]).toBeGreaterThan(0);
+    expect(b.angles.find(t => t.nameEn === 'B Garage')!.position[0]).toBeLessThan(0);
+    expect(b.boxes.find(box => box.id === 'b-pillar')!.size).toEqual([1.5, 4.8, 1.5]);
+  });
+
+  it('distinguishes the open-span A hangar from the outdoor B container yard', () => {
+    const a = ICEBOX_A_ATTACK_ROUTE;
+    expect(a.environment).toBe('indoor_hangar');
+    expect(a.arenaBounds.ceilingY).toBe(7.6);
+    expect(a.floorZones.find(z => z.id === 'belt-walkway')!.xRange[0]).toBeGreaterThan(0);
+    expect(a.boxes.find(b => b.id === 'zipline-i-beam')!.solidCover).toBe(false);
+    const b = ICEBOX_B_DEFENSE_ROUTE;
+    expect(b.environment).toBe('open_sky');
+    const yellow = b.boxes.find(box => box.id === 'yellow-container')!;
+    expect(yellow.center[0]).toBeGreaterThan(0);
+    expect(yellow).toMatchObject({ visualArchetype: 'container_wall', accentHex: '#EAB308' });
+    expect(b.boxes.find(box => box.id === 'kitchen-balcony')!.center[0]).toBeLessThan(0);
+  });
+
+  it('shows both three-tier pyramids side by side from the cave arch', () => {
+    const a = BREEZE_A_ATTACK_ROUTE;
+    const bases = ['left-pyramid', 'right-pyramid'].map(id => {
+      const tiers = a.boxes.filter(b => b.id.startsWith(id) && b.visualArchetype === 'stepped_monument');
+      expect(tiers).toHaveLength(3);
+      const otherCover = computeRouteCoverBoxes({ ...a, boxes: a.boxes.filter(b => !tiers.includes(b)) });
+      const eye = getPlayerEyeAt(a, 3.1, -7.3);
+      expect(hasLineOfSight(eye, tiers[2].center, otherCover)).toBe(true);
+      return tiers[0].center;
+    });
+    expect(bases[0][0]).toBeLessThan(0);
+    expect(bases[1][0]).toBeGreaterThan(0);
+    expect(Math.abs(bases[0][2] - bases[1][2])).toBeLessThan(2);
+    expect(a.floorZones.find(f => f.id === 'water-basin')).toMatchObject({
+      elevationY: -0.15, surfaceHex: '#155E75',
+    });
+  });
+
+  it('orders B Tunnel, Elbow and the high B Main window by depth from CT', () => {
+    const b = BREEZE_B_DEFENSE_ROUTE;
+    const depth = (name: string) => b.playerSpawn[2] - b.angles.find(a => a.nameEn === name)!.position[2];
+    expect(depth('B Tunnel')).toBeLessThan(depth('B Elbow'));
+    expect(depth('B Elbow')).toBeLessThan(depth('B Main Window'));
+    expect(b.angles.find(a => a.nameEn === 'B Main Window')!.position[1]).toBe(1.1);
+    expect(b.boxes.find(box => box.id === 'ruined-pillar-east-west')!.size[0]).toBe(3);
   });
 });
