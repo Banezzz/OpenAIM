@@ -414,30 +414,68 @@ describe('analytics & data integrity', () => {
     expect(csv).toContain('four-target');
   });
 
-  it('has unique built-in scenario IDs (>= 66), crisp single-sphere angular sizes, and valid playlist references', () => {
+  it('has unique built-in scenario IDs (>= 66), distinct multi-tier mslab/AimLab angular sphere sizes, and valid playlist references', () => {
     const ids = new Set(BUILTIN_SCENARIOS.map((s) => s.id));
     expect(BUILTIN_SCENARIOS.length).toBeGreaterThanOrEqual(66);
     expect(ids.size).toBe(BUILTIN_SCENARIOS.length);
 
-    // Ensure single-sphere precision drills stay realistically small (< 1.25 deg angular diameter)
-    for (const id of [
-      'single-chain',
-      'reaction-single',
-      'reaction-single-micro',
-      'center-return',
-      'two-target',
-      'six-target',
-      'three-target-micro',
-      'al-microshot',
-      'al-spidershot',
-      'al-reflexshot',
-      'al-linetrace',
-    ]) {
+    const angDegOf = (id: string): number => {
       const scen = BUILTIN_SCENARIOS.find((s) => s.id === id);
       expect(scen, `missing ${id}`).toBeDefined();
       const dAvg = (scen!.distanceMin + scen!.distanceMax) / 2;
-      const angDeg = (2 * Math.atan(scen!.targetRadius / dAvg) * 180) / Math.PI;
-      expect(angDeg, `${id} too large: ${angDeg.toFixed(2)}°`).toBeLessThan(1.25);
+      return (2 * Math.atan(scen!.targetRadius / dAvg) * 180) / Math.PI;
+    };
+
+    // Tier XL: Speed / Grid / Stimulus spheres (mslab 1.50x & AimLab Gridshot/Detection/Decisionshot: >= 2.5 deg)
+    for (const id of ['al-gridshot', 'four-target', 'al-detection', 'anchor-flick', 'al-decisionshot']) {
+      const deg = angDegOf(id);
+      expect(deg, `${id} should be large (>= 2.5°), got ${deg.toFixed(2)}°`).toBeGreaterThanOrEqual(2.5);
+    }
+    expect(angDegOf('al-gridshot')).toBeGreaterThan(angDegOf('four-target'));
+    expect(angDegOf('four-target')).toBeGreaterThan(3.2);
+
+    // Tier L: Smooth 3D tracking & switchtracking orbs (mslab 0.75x ≈ half of four-target: 1.55 - 2.15 deg)
+    for (const id of ['al-switchtrack', 'air-orb-track', 'omni-track', 'drop-track', 'al-motionshot']) {
+      const deg = angDegOf(id);
+      expect(deg, `${id} tracking/motion orb out of L range: ${deg.toFixed(2)}°`).toBeGreaterThanOrEqual(1.55);
+      expect(deg, `${id} tracking/motion orb out of L range: ${deg.toFixed(2)}°`).toBeLessThanOrEqual(2.15);
+    }
+
+    // Tier M: Medium-small return/arc spheres (mslab 0.41x & AimLab Spidershot/Reflexshot/Popcorn: 1.10 - 1.50 deg)
+    for (const id of ['al-reflexshot', 'al-spidershot', 'al-popcorn', 'center-return']) {
+      const deg = angDegOf(id);
+      expect(deg, `${id} out of M range: ${deg.toFixed(2)}°`).toBeGreaterThanOrEqual(1.1);
+      expect(deg, `${id} out of M range: ${deg.toFixed(2)}°`).toBeLessThanOrEqual(1.5);
+    }
+
+    // Tier S: Standard 0.34x precision flicking & 6Shot (0.74 - 1.08 deg)
+    for (const id of [
+      'three-target',
+      'single-chain',
+      'reaction-single',
+      'two-target',
+      'six-target',
+      'anchor-flick-micro',
+      'micro-dynamic',
+      'al-linetrace',
+      'al-microflex',
+    ]) {
+      const deg = angDegOf(id);
+      expect(deg, `${id} out of S range: ${deg.toFixed(2)}°`).toBeGreaterThanOrEqual(0.74);
+      expect(deg, `${id} out of S range: ${deg.toFixed(2)}°`).toBeLessThanOrEqual(1.08);
+    }
+
+    // Tier XS: Extreme micro-precision (mslab 0.21x-0.30x & AimLab Microshot: < 0.74 deg)
+    for (const id of [
+      'al-microshot',
+      'three-target-micro',
+      'micro-horizontal-switch',
+      'micro-track',
+      'reaction-single-micro',
+    ]) {
+      const deg = angDegOf(id);
+      expect(deg, `${id} micro drill too large: ${deg.toFixed(2)}°`).toBeLessThan(0.74);
+      expect(deg, `${id} micro drill below floor: ${deg.toFixed(2)}°`).toBeGreaterThan(0.5);
     }
 
     // Ensure all AimLab classics exist
