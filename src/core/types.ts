@@ -153,6 +153,7 @@ export interface ControlSettings {
 export interface TrainingSettings {
   defaultDurationSec: number;
   countdownSec: number;
+  clickToStart: boolean;
   showTracers: boolean;
   showHitFeedback: boolean;
   showKillParticles: boolean;
@@ -209,7 +210,16 @@ export interface DisplaySettings {
   missDecal: DecalConfig;
 }
 
-export type HitSoundPreset = 'crisp' | 'valorant' | 'glass' | 'bubble' | 'wood';
+export type HitSoundPreset =
+  | 'crisp'
+  | 'bell'
+  | 'valorant'
+  | 'soft'
+  | 'pop'
+  | 'woodblock'
+  | 'glass'
+  | 'bubble'
+  | 'wood';
 
 export type GunSoundStyle = 'classic' | 'reaver' | 'prime' | 'gaia' | 'chaos' | 'cs2';
 
@@ -367,6 +377,8 @@ export interface QuickTweak {
   speedMultiplier: number; // 0.5 - 2.0
   durationSec: number;
   forceCounterStrafe?: boolean;
+  adaptiveSize?: boolean;
+  seedCode?: string;
 }
 
 export interface MissOffset {
@@ -446,6 +458,8 @@ export interface RunTelemetry {
   metricsVersion?: number;
   diagnosis: SensitivityDiagnosis;
   peripheralTag?: string;
+  seedCode?: string;
+  adaptiveScalePct?: number;
 }
 
 export type PointerLockStatus =
@@ -514,6 +528,15 @@ export interface LiveHudSnapshot {
   detectionWaiting?: boolean;
   moveErrorNorm: number; // 0..1 for dynamic crosshair
   fireErrorNorm: number; // 0..1 for dynamic crosshair
+  seedCode?: string | null;
+  clickToStartWaiting?: boolean;
+  earlyFireByMs?: number | null;
+  earlyFireSeq?: number;
+  adaptiveScalePct?: number | null;
+  scatterPointCount?: number;
+  scatterHitCount?: number;
+  scatterMissCount?: number;
+  scatterCloudVisible?: boolean;
 }
 
 export interface PlaylistItem {

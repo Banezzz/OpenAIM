@@ -2,6 +2,7 @@ import type React from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowUpRight, Keyboard, AlertTriangle } from 'lucide-react';
 import { GAME_PRESETS, WEAPON_SPECS } from '../../../core/defaults';
+import { tr } from '../../../core/i18n';
 import { formatKeyCode } from '../../../core/keyLabels';
 import {
   calcCmPer360,
@@ -11,6 +12,7 @@ import {
   getYawForGame,
 } from '../../../core/sensitivity';
 import type {
+  AppLanguage,
   AppSettings,
   ControlSettings,
   GameConfig,
@@ -536,21 +538,38 @@ export function ControlsTab({
 }
 
 export function TrainingTab({
+  lang,
   training,
   onChange,
 }: {
+  lang?: AppLanguage;
   training: TrainingSettings;
   onChange: (next: TrainingSettings) => void;
 }): React.ReactElement {
+  const effectiveLang: AppLanguage =
+    lang ??
+    (typeof document !== 'undefined' && document.documentElement.lang === 'en-US'
+      ? 'en-US'
+      : 'zh-CN');
+  const isEn = effectiveLang === 'en-US';
+
   return (
     <div className="space-y-4">
-      <SettingsCard title="时长与开局倒计时">
+      <SettingsCard title={isEn ? 'Duration & Start Flow' : '时长与开局倒计时'}>
         <div className="space-y-3">
           <div className="space-y-2">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-[var(--text-secondary)]">默认单局时长</span>
+              <span className="font-medium text-[var(--text-secondary)]">
+                {isEn ? 'Default Run Duration' : '默认单局时长'}
+              </span>
               <span className="font-mono-num font-bold text-[var(--text-primary)]">
-                {training.freeplayMode ? '无限（自由练习）' : `${training.defaultDurationSec} 秒`}
+                {training.freeplayMode
+                  ? isEn
+                    ? 'Infinite (Freeplay)'
+                    : '无限（自由练习）'
+                  : isEn
+                    ? `${training.defaultDurationSec} sec`
+                    : `${training.defaultDurationSec} 秒`}
               </span>
             </div>
             <div className="flex flex-wrap gap-1.5">
@@ -585,8 +604,21 @@ export function TrainingTab({
             />
           </div>
 
+          <div className="pt-2 border-t border-[var(--border-main)]">
+            <ToggleRow
+              label={tr(effectiveLang, 'settings.clickToStart')}
+              description={tr(effectiveLang, 'settings.clickToStartDesc')}
+              checked={training.clickToStart ?? true}
+              onChange={(checked) => onChange({ ...training, clickToStart: checked })}
+            />
+          </div>
+
           <div className="pt-2 border-t border-[var(--border-main)] space-y-2">
-            <div className="text-xs font-medium text-[var(--text-secondary)]">开局倒计时</div>
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-medium text-[var(--text-secondary)]">
+                {isEn ? 'Classic Countdown Fallback' : '开局倒计时（跟枪/走廊或关闭启动球时生效）'}
+              </span>
+            </div>
             <div className="flex gap-2">
               {COUNTDOWN_PRESETS.map((sec) => {
                 const active = training.countdownSec === sec;
@@ -601,7 +633,7 @@ export function TrainingTab({
                         : 'bg-[var(--bg-panel)] text-[var(--text-secondary)] border-[var(--border-main)] hover:border-[var(--border-strong)]'
                     }`}
                   >
-                    {sec === 0 ? '0s（立即）' : `${sec}s`}
+                    {sec === 0 ? (isEn ? '0s (Instant)' : '0s（立即）') : `${sec}s`}
                   </button>
                 );
               })}

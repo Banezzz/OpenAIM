@@ -34,9 +34,11 @@ export interface RunResultModalProps {
   scenario: ScenarioConfig | null;
   previousBestScore: number | null;
   nextStepLabel?: string | null;
+  canInspect3dScatter?: boolean;
   onClose: () => void;
   onRetry: () => void;
   onNextStep?: () => void;
+  onInspect3dScatter?: () => void;
   onApplySuggestedSens: (sens: number) => void;
   lang?: AppLanguage;
 }
@@ -710,12 +712,15 @@ function RunResultModalInner({
   scenario,
   previousBestScore,
   nextStepLabel,
+  canInspect3dScatter,
   onClose,
   onRetry,
   onNextStep,
+  onInspect3dScatter,
   onApplySuggestedSens,
   lang,
 }: RunResultModalProps & { run: RunTelemetry }): React.ReactElement {
+  const isEn = lang === 'en-US';
   const [appliedSens, setAppliedSens] = useState(false);
   const hasReplay = (run.replayFrames?.length ?? 0) > 2;
   const [replayOpen, setReplayOpen] = useState(hasReplay);
@@ -859,13 +864,25 @@ function RunResultModalInner({
 
   const footer = (
     <div className="flex flex-wrap items-center justify-between gap-2.5">
-      <button
-        type="button"
-        onClick={onClose}
-        className="cursor-pointer rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-      >
-        关闭
-      </button>
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={onClose}
+          className="cursor-pointer rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+        >
+          {isEn ? 'Close' : '关闭'}
+        </button>
+        {canInspect3dScatter && onInspect3dScatter && (
+          <button
+            type="button"
+            onClick={onInspect3dScatter}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--accent-teal)] bg-[var(--accent-teal-soft)] px-3.5 py-2 text-xs font-semibold text-[var(--accent-teal)] transition hover:brightness-95"
+          >
+            <Target className="h-3.5 w-3.5" />
+            <span>{tr(lang, 'hud.inspect3dScatter')}</span>
+          </button>
+        )}
+      </div>
       <div className="flex flex-wrap items-center gap-2.5">
         <button
           type="button"
@@ -877,7 +894,7 @@ function RunResultModalInner({
           }
         >
           <RotateCcw className="h-3.5 w-3.5" />
-          再来一局 (R)
+          {isEn ? 'Play Again (R)' : '再来一局 (R)'}
         </button>
         {nextStepLabel && onNextStep && (
           <button
@@ -895,6 +912,11 @@ function RunResultModalInner({
 
   const headerRight = (
     <div className="hidden items-center gap-2 text-[11px] font-mono-num sm:flex">
+      {run.seedCode && (
+        <span className="rounded-md border border-teal-300/35 bg-teal-400/15 px-2 py-0.5 text-teal-200">
+          SEED · {run.seedCode}
+        </span>
+      )}
       <span className="rounded-md border border-white/15 bg-white/8 px-2 py-0.5 text-white/85">
         {gamePreset.shortName} · {formatSens(run.sensitivity, run.gameId)}
       </span>
@@ -1036,14 +1058,25 @@ function RunResultModalInner({
       {/* Main Analytics Row: 2D Scatter + Balance Bar & Velocity Sparkline */}
       <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
         <div className="rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] p-3.5 lg:col-span-5">
-          <div className="mb-2 flex items-center justify-between">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
               <Crosshair className="h-3.5 w-3.5 text-[var(--accent-red)]" />
-              2D 瞄准误差分布
+              {isEn ? '2D Aim Error Scatter' : '2D 瞄准误差分布'}
             </span>
-            <span className="font-mono-num text-[10px] text-[var(--text-muted)]">
-              环距 1° / 2° / 4°
-            </span>
+            <div className="flex items-center gap-2">
+              {canInspect3dScatter && onInspect3dScatter && (
+                <button
+                  type="button"
+                  onClick={onInspect3dScatter}
+                  className="cursor-pointer rounded-md border border-[var(--accent-teal)] bg-[var(--accent-teal-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-teal)] transition hover:brightness-95"
+                >
+                  {tr(lang, 'hud.inspect3dScatter')}
+                </button>
+              )}
+              <span className="font-mono-num text-[10px] text-[var(--text-muted)]">
+                {isEn ? 'Rings 1° / 2° / 4°' : '环距 1° / 2° / 4°'}
+              </span>
+            </div>
           </div>
           <AimScatterPlot
             offsets={run.missOffsets}

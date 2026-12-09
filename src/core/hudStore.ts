@@ -44,6 +44,15 @@ export function makeInitialHudSnapshot(durationSec: number): LiveHudSnapshot {
     preaimLastErrorDeg: null,
     moveErrorNorm: 0,
     fireErrorNorm: 0,
+    seedCode: null,
+    clickToStartWaiting: false,
+    earlyFireByMs: null,
+    earlyFireSeq: 0,
+    adaptiveScalePct: null,
+    scatterPointCount: 0,
+    scatterHitCount: 0,
+    scatterMissCount: 0,
+    scatterCloudVisible: false,
   };
 }
 

@@ -48,10 +48,28 @@ interface PooledDecal {
   life: number;
 }
 
+interface PooledScatterMarker {
+  mesh: THREE.Mesh;
+  halo: THREE.Mesh;
+  coreMat: THREE.MeshBasicMaterial;
+  haloMat: THREE.MeshBasicMaterial;
+  active: boolean;
+  isHit: boolean;
+  isHeadshot: boolean;
+}
+
+export interface ScatterCloudStats {
+  total: number;
+  hits: number;
+  misses: number;
+  visible: boolean;
+}
+
 const MAX_TRACERS = 24;
 const MAX_PARTICLES = 96;
 const MAX_RINGS = 12;
 const MAX_DECALS = 64;
+export const MAX_SCATTER_POINTS = 180;
 
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
@@ -71,11 +89,20 @@ export class EffectsManager {
   private readonly ringGeo: THREE.RingGeometry;
   private readonly decalGeo: THREE.PlaneGeometry;
   private readonly decalTexture: THREE.CanvasTexture | null;
+  private readonly scatterGroup = new THREE.Group();
+  private readonly scatterCoreGeo: THREE.SphereGeometry;
+  private readonly scatterHaloGeo: THREE.SphereGeometry;
 
   private readonly tracerPool: PooledTracer[] = [];
   private readonly particlePool: PooledParticle[] = [];
   private readonly ringPool: PooledRing[] = [];
   private readonly decalPool: PooledDecal[] = [];
+  private readonly scatterPool: PooledScatterMarker[] = [];
+  private scatterCount = 0;
+  private scatterWriteIdx = 0;
+  private scatterHits = 0;
+  private scatterMisses = 0;
+  private scatterVisible = false;
   private nextSeq = 1;
   private disposed = false;
 
@@ -99,6 +126,11 @@ export class EffectsManager {
     this.ringGeo = new THREE.RingGeometry(0.72, 1.0, 28);
     this.decalGeo = new THREE.PlaneGeometry(1, 1);
     this.decalTexture = createDecalTexture();
+    this.scatterCoreGeo = new THREE.SphereGeometry(1, 12, 10);
+    this.scatterHaloGeo = new THREE.SphereGeometry(1.48, 12, 10);
+    this.scatterGroup.name = 'scatter-cloud-group';
+    this.scatterGroup.visible = false;
+    this.group.add(this.scatterGroup);
 
     // Pre-allocate tracer pool
     for (let i = 0; i < MAX_TRACERS; i++) {
@@ -202,6 +234,41 @@ export class EffectsManager {
         seq: 0,
         age: 0,
         life: 1,
+      });
+    }
+
+    // Pre-allocate post-run 3D world-space hit/miss scatter cloud pool
+    for (let i = 0; i < MAX_SCATTER_POINTS; i++) {
+      const coreMat = new THREE.MeshBasicMaterial({
+        color: '#2DD4BF',
+        transparent: true,
+        opacity: 0.94,
+        depthWrite: true,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+      });
+      const haloMat = new THREE.MeshBasicMaterial({
+        color: '#5EEAD4',
+        transparent: true,
+        opacity: 0.34,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const mesh = new THREE.Mesh(this.scatterCoreGeo, coreMat);
+      const halo = new THREE.Mesh(this.scatterHaloGeo, haloMat);
+      mesh.visible = false;
+      halo.visible = false;
+      mesh.renderOrder = 6;
+      halo.renderOrder = 5;
+      this.scatterGroup.add(mesh, halo);
+      this.scatterPool.push({
+        mesh,
+        halo,
+        coreMat,
+        haloMat,
+        active: false,
+        isHit: false,
+        isHeadshot: false,
       });
     }
   }
@@ -398,6 +465,94 @@ export class EffectsManager {
     slot.life = Math.max(0.1, config.durationSec);
   }
 
+  /**
+   * Records a 3D world-space shot impact point (up to 180 points per run) for post-run 3D scatter inspection.
+   */
+  public recordScatterPoint(
+    position: THREE.Vector3,
+    isHit: boolean,
+    normal?: THREE.Vector3 | null,
+    isHeadshot = false,
+  ): void {
+    if (this.disposed || this.scatterPool.length === 0) return;
+
+    const slot = this.scatterPool[this.scatterWriteIdx];
+    this.scatterWriteIdx = (this.scatterWriteIdx + 1) % this.scatterPool.length;
+
+    if (slot.active) {
+      if (slot.isHit) {
+        this.scatterHits = Math.max(0, this.scatterHits - 1);
+      } else {
+        this.scatterMisses = Math.max(0, this.scatterMisses - 1);
+      }
+    } else {
+      this.scatterCount += 1;
+    }
+
+    slot.mesh.position.copy(position);
+    if (normal && normal.lengthSq() > 1e-5) {
+      this.tmpNormal.copy(normal).normalize();
+      slot.mesh.position.addScaledVector(this.tmpNormal, 0.026);
+    }
+    slot.halo.position.copy(slot.mesh.position);
+
+    const dist = Math.max(4, PLAYER_EYE_REF.distanceTo(slot.mesh.position));
+    const radius = Math.max(0.052, Math.min(0.135, dist * 0.0046)) * (isHeadshot ? 1.18 : 1.0);
+    slot.mesh.scale.setScalar(radius);
+    slot.halo.scale.setScalar(radius);
+
+    if (isHit) {
+      slot.coreMat.color.set(isHeadshot ? '#34D399' : '#2DD4BF');
+      slot.haloMat.color.set(isHeadshot ? '#A7F3D0' : '#5EEAD4');
+      slot.haloMat.opacity = isHeadshot ? 0.44 : 0.34;
+      this.scatterHits += 1;
+    } else {
+      slot.coreMat.color.set('#FF4655');
+      slot.haloMat.color.set('#FB7185');
+      slot.haloMat.opacity = 0.36;
+      this.scatterMisses += 1;
+    }
+
+    slot.active = true;
+    slot.isHit = isHit;
+    slot.isHeadshot = isHeadshot;
+    slot.mesh.visible = true;
+    slot.halo.visible = true;
+  }
+
+  public setScatterVisible(visible: boolean): void {
+    if (this.disposed) return;
+    this.scatterVisible = Boolean(visible) && this.scatterCount > 0;
+    this.scatterGroup.visible = this.scatterVisible;
+  }
+
+  public isScatterVisible(): boolean {
+    return this.scatterVisible;
+  }
+
+  public getScatterStats(): ScatterCloudStats {
+    return {
+      total: this.scatterCount,
+      hits: this.scatterHits,
+      misses: this.scatterMisses,
+      visible: this.scatterVisible,
+    };
+  }
+
+  public clearScatter(): void {
+    this.scatterCount = 0;
+    this.scatterWriteIdx = 0;
+    this.scatterHits = 0;
+    this.scatterMisses = 0;
+    this.scatterVisible = false;
+    this.scatterGroup.visible = false;
+    for (const s of this.scatterPool) {
+      s.active = false;
+      s.mesh.visible = false;
+      s.halo.visible = false;
+    }
+  }
+
   public update(dt: number): void {
     if (dt <= 0) return;
 
@@ -502,6 +657,7 @@ export class EffectsManager {
     if (this.disposed) return;
     this.disposed = true;
     this.clear();
+    this.clearScatter();
     for (const tr of this.tracerPool) {
       this.group.remove(tr.mesh);
       tr.material.dispose();
@@ -518,10 +674,17 @@ export class EffectsManager {
       this.group.remove(d.mesh);
       d.material.dispose();
     }
+    for (const s of this.scatterPool) {
+      this.scatterGroup.remove(s.mesh, s.halo);
+      s.coreMat.dispose();
+      s.haloMat.dispose();
+    }
+    this.group.remove(this.scatterGroup);
     this.tracerPool.length = 0;
     this.particlePool.length = 0;
     this.ringPool.length = 0;
     this.decalPool.length = 0;
+    this.scatterPool.length = 0;
 
     this.tracerGeo.dispose();
     this.particleTetraGeo.dispose();
@@ -529,6 +692,8 @@ export class EffectsManager {
     this.particleSparkGeo.dispose();
     this.ringGeo.dispose();
     this.decalGeo.dispose();
+    this.scatterCoreGeo.dispose();
+    this.scatterHaloGeo.dispose();
     this.decalTexture?.dispose();
   }
 }

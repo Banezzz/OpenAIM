@@ -294,6 +294,7 @@ function SettingsModalInner({
           )}
           {activeTab === 'training' && (
             <TrainingTab
+              lang={lang}
               training={draft.training}
               onChange={(training) => setDraft((prev) => ({ ...prev, training }))}
             />

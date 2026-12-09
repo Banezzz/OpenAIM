@@ -29,6 +29,7 @@ import {
   localizeScenario,
   markComprehensiveRetry,
   markPlaylistRetry,
+  parseSeedChallengeHash,
   recordComprehensiveRun,
   recordPlaylistStepRun,
   recordTunerTrial,
@@ -41,12 +42,14 @@ import {
   saveScenarioTweaks,
   saveSettings,
   submitTunerChoice,
+  tr,
   validateAndParseFullBackup,
 } from './core';
 import type {
   ActiveModal,
   ActivePlaylistRun,
   AppSettings,
+  AudioSettings,
   ComprehensiveSessionState,
   CustomAudioMap,
   CustomAudioSlot,
@@ -192,6 +195,7 @@ export default function App(): React.ReactElement {
   const [trendScenarioId, setTrendScenarioId] = useState<string>('four-target');
   const [inspectedRun, setInspectedRun] = useState<RunTelemetry | null>(null);
   const [previousBestForRun, setPreviousBestForRun] = useState<number | null>(null);
+  const [lastScatterRunId, setLastScatterRunId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [deferredInstallPrompt, setDeferredInstallPrompt] =
@@ -310,10 +314,54 @@ export default function App(): React.ReactElement {
     initialMountRef.current = false;
   }, []);
 
-  // Detect shared custom scenario links (#scenario=<base64url>) on mount & hashchange
+  // Detect shared custom scenario links (#scenario=<base64url>) & seeded challenges (#seed=<code>&drill=<id>)
   useEffect(() => {
     const checkHash = () => {
       const h = window.location.hash;
+      const seedChallenge = parseSeedChallengeHash(h);
+      if (seedChallenge) {
+        try {
+          window.history.replaceState(
+            null,
+            '',
+            `${window.location.pathname}${window.location.search}`,
+          );
+        } catch {
+          // Ignore history restriction
+        }
+        const targetScen =
+          (seedChallenge.scenarioId
+            ? allScenarios.find((s) => s.id === seedChallenge.scenarioId)
+            : null) ?? activeScenarioRef.current;
+        const baseTweak = scenarioTweaksRef.current[targetScen.id];
+        const nextTweak: QuickTweak = {
+          sizeMultiplier: baseTweak?.sizeMultiplier ?? 1,
+          speedMultiplier: baseTweak?.speedMultiplier ?? 1,
+          durationSec:
+            baseTweak?.durationSec ??
+            targetScen.defaultDurationSec ??
+            settingsRef.current.training.defaultDurationSec,
+          forceCounterStrafe: baseTweak?.forceCounterStrafe,
+          adaptiveSize: baseTweak?.adaptiveSize,
+          seedCode: seedChallenge.seedCode,
+        };
+        setComprehensive(IDLE_COMPREHENSIVE_STATE);
+        setActivePlaylist(null);
+        setTunerSession(null);
+        setActiveScenarioId(targetScen.id);
+        setQuickTweak(nextTweak);
+        setScenarioTweaks((map) => ({ ...map, [targetScen.id]: nextTweak }));
+        syncedScenarioJsonRef.current = JSON.stringify(targetScen);
+        syncedTweakJsonRef.current = JSON.stringify(nextTweak);
+        engineRef.current?.setScenario(targetScen, nextTweak);
+        showToast(
+          settingsRef.current.display.language === 'en-US'
+            ? `Loaded Seed Challenge "${targetScen.name}" · Seed ${seedChallenge.seedCode}`
+            : `已载入同种子挑战「${targetScen.name}」· 种子 ${seedChallenge.seedCode}`,
+        );
+        return;
+      }
+
       if (!hasScenarioShareHash(h)) return;
       const decoded = decodeScenarioShareCode(h);
       // Clear hash without adding history spam
@@ -333,7 +381,7 @@ export default function App(): React.ReactElement {
     checkHash();
     window.addEventListener('hashchange', checkHash);
     return () => window.removeEventListener('hashchange', checkHash);
-  }, [showToast]);
+  }, [allScenarios, showToast]);
 
   // Refs for fresh state inside engine callbacks
   const settingsRef = useRef(settings);
@@ -415,6 +463,9 @@ export default function App(): React.ReactElement {
     setHistory((prev) => [run, ...prev].slice(0, 300));
     setPreviousBestForRun(prevBest);
     setInspectedRun(run);
+    setLastScatterRunId(
+      (hudStore.getSnapshot().scatterPointCount ?? 0) > 0 ? run.id : null,
+    );
 
     // 2. Comprehensive 5-item session (cursor stays at currentIndex until explicit advance!)
     const comp = comprehensiveRef.current;
@@ -841,7 +892,7 @@ export default function App(): React.ReactElement {
 
   // Settings update helpers
   const updateActiveSens = useCallback((sens: number) => {
-    const safe = Math.round(Math.max(0.01, Math.min(20, sens)) * 1000) / 1000;
+    const safe = Math.round(Math.max(0.005, Math.min(50, sens)) * 1000) / 1000;
     setSettings((prev) => ({
       ...prev,
       game: {
@@ -853,6 +904,19 @@ export default function App(): React.ReactElement {
       },
     }));
   }, []);
+
+  const updateAudioQuick = useCallback(
+    (patch: Partial<Pick<AudioSettings, 'master' | 'gunshot' | 'hitKill'>>) => {
+      setSettings((prev) => ({
+        ...prev,
+        audio: {
+          ...prev.audio,
+          ...patch,
+        },
+      }));
+    },
+    [],
+  );
 
   const updateDpi = useCallback((dpi: number) => {
     const safe = Math.round(Math.max(50, Math.min(32000, dpi)));
@@ -1226,6 +1290,8 @@ export default function App(): React.ReactElement {
       speedMultiplier: 1,
       durationSec: activeScenarioRef.current.defaultDurationSec,
       forceCounterStrafe: false,
+      adaptiveSize: false,
+      seedCode: undefined,
     };
     setQuickTweak(base);
     setScenarioTweaks((map) => {
@@ -1245,6 +1311,135 @@ export default function App(): React.ReactElement {
   const resumeEngine = useCallback(() => engineRef.current?.resume(), []);
   const restartEngine = useCallback(() => engineRef.current?.restart(), []);
   const stopEngineToIdle = useCallback(() => engineRef.current?.stopToIdle(), []);
+
+  const handleToggle3dScatter = useCallback(() => {
+    const next = !Boolean(hudStore.getSnapshot().scatterCloudVisible);
+    engineRef.current?.setScatterCloudVisible(next);
+    if (next && hudStore.getSnapshot().phase === 'finished') {
+      setActiveModal(null);
+      engineRef.current?.stopToIdle();
+    }
+  }, [hudStore]);
+
+  const handleInspect3dScatter = useCallback(() => {
+    setActiveModal(null);
+    engineRef.current?.setScatterCloudVisible(true);
+    if (hudStore.getSnapshot().phase === 'finished') {
+      engineRef.current?.stopToIdle();
+    }
+  }, [hudStore]);
+
+  // Quick-switch next drill for Pause overlay (advances active playlist/benchmark or cycles saved favorites)
+  const nextQuickDrillTarget = useMemo(() => {
+    if (
+      activePlaylist &&
+      !activePlaylist.completed &&
+      activePlaylist.currentIndex + 1 < activePlaylist.expandedQueue.length
+    ) {
+      const nextStep = activePlaylist.expandedQueue[activePlaylist.currentIndex + 1];
+      return {
+        kind: 'playlist' as const,
+        label: `${tr(lang, 'hud.nextPlaylistStep')} · ${nextStep.label}`,
+      };
+    }
+    if (
+      comprehensive.active &&
+      !comprehensive.completed &&
+      comprehensive.currentIndex + 1 < comprehensive.scenarioIds.length
+    ) {
+      const nextId = comprehensive.scenarioIds[comprehensive.currentIndex + 1];
+      const scen = allScenarios.find((s) => s.id === nextId);
+      return {
+        kind: 'comprehensive' as const,
+        label: `${tr(lang, 'hud.nextPlaylistStep')} · ${scen?.name ?? nextId}`,
+      };
+    }
+    const validFavs = favorites.filter((id) => allScenarios.some((s) => s.id === id));
+    const pool =
+      validFavs.length >= 2 || (validFavs.length === 1 && validFavs[0] !== activeScenario.id)
+        ? validFavs
+        : allScenarios.map((s) => s.id);
+    if (pool.length <= 1) return null;
+    const curIdx = pool.indexOf(activeScenario.id);
+    const nextId = pool[(curIdx + 1) % pool.length];
+    const nextScen = allScenarios.find((s) => s.id === nextId);
+    if (!nextScen) return null;
+    return {
+      kind: 'saved' as const,
+      scenarioId: nextScen.id,
+      label: `${tr(lang, 'hud.nextSavedDrill')} · ${nextScen.name}`,
+    };
+  }, [activePlaylist, activeScenario.id, allScenarios, comprehensive, favorites, lang]);
+
+  const handleNextQuickDrill = useCallback(() => {
+    if (!nextQuickDrillTarget) return;
+    if (nextQuickDrillTarget.kind === 'playlist' && playlistRef.current) {
+      const pl = playlistRef.current;
+      const nextIdx = pl.currentIndex + 1;
+      const nextStep = pl.expandedQueue[nextIdx];
+      if (!nextStep) return;
+      const scen = allScenarios.find((s) => s.id === nextStep.scenarioId);
+      if (!scen) return;
+      setActivePlaylist({
+        ...pl,
+        currentIndex: nextIdx,
+        loadedScenarioId: nextStep.scenarioId,
+        pendingAdvance: false,
+      });
+      const tw: QuickTweak = {
+        sizeMultiplier: 1,
+        speedMultiplier: 1,
+        durationSec: nextStep.durationSec,
+      };
+      setActiveScenarioId(scen.id);
+      pushRecent(scen.id);
+      setQuickTweak(tw);
+      setActiveModal(null);
+      syncEngineScenarioNow(scen, tw);
+      applyStandardOverrides(scen.id, true);
+      engineRef.current?.start();
+      return;
+    }
+    if (nextQuickDrillTarget.kind === 'comprehensive' && comprehensiveRef.current.active) {
+      const comp = comprehensiveRef.current;
+      const nextIdx = comp.currentIndex + 1;
+      const nextId = comp.scenarioIds[nextIdx];
+      if (!nextId) return;
+      const scen = allScenarios.find((s) => s.id === nextId);
+      if (!scen) return;
+      setComprehensive({
+        ...comp,
+        currentIndex: nextIdx,
+        loadedScenarioId: nextId,
+        pendingAdvance: false,
+      });
+      const tw: QuickTweak = {
+        sizeMultiplier: 1,
+        speedMultiplier: 1,
+        durationSec: settingsRef.current.training.defaultDurationSec || 30,
+      };
+      setActiveScenarioId(scen.id);
+      pushRecent(scen.id);
+      setQuickTweak(tw);
+      setActiveModal(null);
+      syncEngineScenarioNow(scen, tw);
+      applyStandardOverrides(scen.id, true);
+      engineRef.current?.start();
+      return;
+    }
+    if (nextQuickDrillTarget.kind === 'saved') {
+      selectScenario(nextQuickDrillTarget.scenarioId);
+      setActiveModal(null);
+      engineRef.current?.start();
+    }
+  }, [
+    allScenarios,
+    applyStandardOverrides,
+    nextQuickDrillTarget,
+    pushRecent,
+    selectScenario,
+    syncEngineScenarioNow,
+  ]);
 
   return (
     <div className="ms-shell-bg flex h-screen w-screen flex-col overflow-hidden select-none">
@@ -1318,6 +1513,11 @@ export default function App(): React.ReactElement {
               onStartSingle={startSingle}
               onContinueSession={continueActiveSession}
               onUpdateQuickTweak={updateQuickTweak}
+              onUpdateSens={updateActiveSens}
+              onUpdateAudio={updateAudioQuick}
+              onNextQuickDrill={handleNextQuickDrill}
+              nextQuickDrillLabel={nextQuickDrillTarget?.label ?? null}
+              onToggle3dScatter={handleToggle3dScatter}
               onStartComprehensive={startComprehensive}
               onOpenTuner={openTuner}
               onResume={resumeEngine}
@@ -1521,9 +1721,13 @@ export default function App(): React.ReactElement {
             scenario={inspectedScenario}
             previousBestScore={previousBestForRun}
             nextStepLabel={nextStepLabel}
+            canInspect3dScatter={Boolean(
+              inspectedRun && lastScatterRunId && inspectedRun.id === lastScatterRunId,
+            )}
             onClose={dismissRunResult}
             onRetry={retryCurrentStep}
             onNextStep={nextStepLabel ? continueActiveSession : undefined}
+            onInspect3dScatter={handleInspect3dScatter}
             onApplySuggestedSens={handleApplySuggestedSens}
           />
         )}
