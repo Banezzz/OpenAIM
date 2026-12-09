@@ -95,6 +95,7 @@ export function ViewportHud({
   onCancelSession,
 }: ViewportHudProps): React.ReactElement {
   const lang = settings.display.language;
+  const isEn = lang === 'en-US';
   const hud = useSyncExternalStore(
     hudStore.subscribe,
     hudStore.getSnapshot,
