@@ -5,7 +5,7 @@
 
 **OpenAim** 是一个**完全免费、MIT 开源、零后端依赖、本地隐私优先**的 3D Web / 桌面 FPS 练枪与灵敏度盲测工具（Open-Source Web & Desktop Aim Lab），基于 **React 19 + TypeScript + Vite 6 + Three.js + Tailwind CSS v4 + Web Audio API + Tauri v2** 从零编写。
 
-- 支持 **简体中文 / English** 一键切换
+- 支持 **简体中文 / English** 一键切换（覆盖主界面、二级功能弹窗、全部 68 个训练项目与 22 套清单）
 - 支持 **PWA 离线安装**（浏览器地址栏或顶栏「安装离线版」）
 - 内置 **Tauri v2 轻量桌面端脚手架**（Windows WebView2 开启解锁帧率与原生鼠标原始输入参数，规避浏览器高回报率限制）
 
@@ -14,7 +14,7 @@
 - **68 个内置 3D 训练项目**
   - **经典战术定位 / 跟枪 / 狙击 / 急停全覆盖**：四目标、三目标、单球连击、反应单球、双目标定位、六目标（动态）、定点往返、头线定位、移动头线、**360° 全周头线（含方向雷达）**、**五窗口狙击（3D 五窗实体墙）**、**头皮颗秒（3D 半身矮墙）**、**斜坡定位（3D 倾斜坡道）**、**壹决大招攻守（紫色六边形决斗场）**、下坠跟枪、全向跟枪、微调跟枪、疾变/动力跟枪、大拉/对枪/摆射急停、预瞄走廊清点、舒尔特 4×4 数字专注，以及全部急停变体 + **任意项目一键「强制急停」**。
   - **12 个 Aim Lab 经典核心模式**：`Gridshot`、`Microshot`、`Microflex`、`Spidershot`、`Motionshot`、`Reflexshot`、`Decisionshot`（双色认知决策）、`Multishot`（波次膨胀爆裂）、`Switchtrack`（带血条移动小球转火）、`Popcorn`（真实重力抛物线）、`Detection`（纯视觉反应 ms 基准）、`Linetrace`（3D 激光直线引导）。
-  - **真实爆头角直径校准**：单球/微调默认 `0.69°–1.21°`（下限 `0.05m`），开打前快捷条与右侧栏支持 `0.4×–2.2×` 实时调节并**按项目自动记忆**。
+  - **真实五级目标视角分层校准**：对标 `mslab.gg` 与 `Aim Lab` 各项目真实比例——大球热手级（`Gridshot` `3.82°`、四目标 `3.36°`、定点拉枪 `3.01°`、双色决策 `2.58°`）、中球平滑跟枪级（切球跟枪 / 全向跟枪 / 下坠跟枪 `1.67°–2.02°`）、中小往返级（蜘蛛精瞄 / 定点往返 `1.15°–1.42°`）、标准精瞄级（三目标 / 单球连击 / 六目标 `0.77°–1.02°`）与极限爆头微调级（微调跟枪 / 反应单球微调 `0.57°–0.72°`），开打前快捷条与右侧栏支持 `0.4×–2.2×` 实时调节并**按项目自动记忆**。
 - **22 套分段位训练清单**：按 `新手入门` / `进阶突破` / `高手精修` / `AimLab 经典` / `专项训练` / `自建` 分类筛选，附段位徽章与自定义清单编辑器。
 - **Voltaic / AimLab 风格六维段位卡**：基于本地历史评估 `Flicking / Tracking / Switching / Speed / Precision / Cognition` 六维段位（Iron → Radiant / Apex），提供六边形雷达图、薄弱项推荐与**纯 Canvas 零依赖高清 PNG 战绩图导出**。
 - **2D 交互式鼠标轨迹回放（Replay）**：近 15 局保留 ~25Hz 角坐标与射击事件帧，支持播放/暂停、`0.25×–2×` 变速、时间轴拖动、速度热力色轨迹（直观复盘过冲弧线）与逐枪跳转。
@@ -49,9 +49,10 @@ pnpm preview    # 本地预览构建产物
 
 ```bash
 cargo install tauri-cli --version "^2"
-cargo tauri icon public/icon.svg
 cargo tauri build
 ```
+
+（三端高清 RGBA 图标 `src-tauri/icons/` 已随仓库内置；若修改了 `public/icon.svg`，可运行 `cargo tauri icon public/icon.svg` 重新生成。）
 
 或直接在 GitHub 仓库 `Actions → Desktop Build (Tauri v2)` 手动触发（或推送 `v*` tag）生成三端安装包。
 

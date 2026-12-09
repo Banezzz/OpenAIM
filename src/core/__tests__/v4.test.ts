@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { computeAimRankProfile, getTierForScore, PILLAR_METAS } from '../rankCard';
 import { formatTag, tr } from '../i18n';
+import { localizePlaylist, localizeScenario, localizeScenarioName } from '../catalogI18n';
+import { BUILTIN_PLAYLISTS } from '../playlists';
 import {
   compactHistoryRuns,
   FULL_REPLAY_RUN_LIMIT,
@@ -214,6 +216,34 @@ describe('i18n helpers', () => {
     expect(formatTag('en-US', '跟枪')).toBe('Track');
     expect(formatTag('en-US', '定位')).toBe('Flick');
     expect(formatTag(undefined, '微调')).toBe('微调');
+  });
+
+  it('localizes all 68 built-in scenarios and 22 playlists into English with zero untranslated CJK characters', () => {
+    const cjkRegex = /[\u4e00-\u9fff]/;
+
+    for (const scen of BUILTIN_SCENARIOS) {
+      const zh = localizeScenario(scen, 'zh-CN');
+      expect(zh).toBe(scen);
+
+      const en = localizeScenario(scen, 'en-US');
+      expect(en.name, `${scen.id} name not translated: ${en.name}`).not.toMatch(cjkRegex);
+      expect(en.subtitle, `${scen.id} subtitle not translated: ${en.subtitle}`).not.toMatch(cjkRegex);
+      expect(en.description, `${scen.id} description not translated: ${en.description}`).not.toMatch(cjkRegex);
+      expect(localizeScenarioName(scen.id, scen.name, 'en-US')).toBe(en.name);
+    }
+
+    for (const pl of BUILTIN_PLAYLISTS) {
+      const zh = localizePlaylist(pl, 'zh-CN');
+      expect(zh).toBe(pl);
+
+      const en = localizePlaylist(pl, 'en-US');
+      expect(en.name, `${pl.id} name not translated: ${en.name}`).not.toMatch(cjkRegex);
+      expect(en.subtitle, `${pl.id} subtitle not translated: ${en.subtitle}`).not.toMatch(cjkRegex);
+      expect(en.description, `${pl.id} description not translated: ${en.description}`).not.toMatch(cjkRegex);
+      if (en.rankHint) {
+        expect(en.rankHint, `${pl.id} rankHint not translated: ${en.rankHint}`).not.toMatch(cjkRegex);
+      }
+    }
   });
 });
 

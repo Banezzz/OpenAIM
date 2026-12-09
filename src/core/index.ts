@@ -13,4 +13,5 @@ export * from './flashMath';
 export * from './share';
 export * from './hudStore';
 export * from './i18n';
+export * from './catalogI18n';
 export * from './rankCard';

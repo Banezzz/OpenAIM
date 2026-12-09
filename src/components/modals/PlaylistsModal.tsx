@@ -17,13 +17,20 @@ import {
   X,
 } from 'lucide-react';
 import { formatDurationClock } from '../../core/keyLabels';
-import type { PlaylistItem, PlaylistTier, ScenarioConfig, TrainingPlaylist } from '../../core/types';
+import type {
+  AppLanguage,
+  PlaylistItem,
+  PlaylistTier,
+  ScenarioConfig,
+  TrainingPlaylist,
+} from '../../core/types';
 import { ModalShell } from '../common/ModalShell';
 import { PlaylistArtwork } from '../common/PlaylistArtwork';
 import { ScenarioIcon } from '../common/ScenarioIcon';
 
 export interface PlaylistsModalProps {
   open: boolean;
+  lang?: AppLanguage;
   playlists: TrainingPlaylist[];
   scenarios: ScenarioConfig[];
   onClose: () => void;
@@ -35,14 +42,14 @@ export interface PlaylistsModalProps {
 type IllustrationKind = TrainingPlaylist['illustration'];
 type PlaylistFilterTab = 'all' | PlaylistTier | 'custom';
 
-const PLAYLIST_TIER_TABS: Array<{ id: PlaylistFilterTab; label: string }> = [
-  { id: 'all', label: '全部' },
-  { id: 'beginner', label: '新手入门' },
-  { id: 'intermediate', label: '进阶突破' },
-  { id: 'advanced', label: '高手精修' },
-  { id: 'aimlab', label: 'AimLab 经典' },
-  { id: 'specialty', label: '专项训练' },
-  { id: 'custom', label: '自建' },
+const PLAYLIST_TIER_TABS: Array<{ id: PlaylistFilterTab; label: string; labelEn: string }> = [
+  { id: 'all', label: '全部', labelEn: 'All' },
+  { id: 'beginner', label: '新手入门', labelEn: 'Beginner' },
+  { id: 'intermediate', label: '进阶突破', labelEn: 'Intermediate' },
+  { id: 'advanced', label: '高手精修', labelEn: 'Advanced' },
+  { id: 'aimlab', label: 'AimLab 经典', labelEn: 'AimLab Classic' },
+  { id: 'specialty', label: '专项训练', labelEn: 'Specialty' },
+  { id: 'custom', label: '自建', labelEn: 'Custom' },
 ];
 
 function getRankBadgeClass(tier?: PlaylistTier, builtIn = true): string {
@@ -110,10 +117,11 @@ function getPlaylistTotals(items: PlaylistItem[]): {
   };
 }
 
-function formatEstimatedMinutes(totalSec: number): string {
-  if (totalSec < 60) return `${totalSec} 秒`;
+function formatEstimatedMinutes(totalSec: number, isEn = false): string {
+  if (totalSec < 60) return isEn ? `${totalSec}s` : `${totalSec} 秒`;
   const mins = totalSec / 60;
-  return Number.isInteger(mins) ? `${mins} 分钟` : `${mins.toFixed(1)} 分钟`;
+  const num = Number.isInteger(mins) ? String(mins) : mins.toFixed(1);
+  return isEn ? `${num} min` : `${num} 分钟`;
 }
 
 function downloadJsonFile(filename: string, payload: unknown): void {
@@ -143,6 +151,7 @@ interface BuilderDraft {
 
 export function PlaylistsModal({
   open,
+  lang,
   playlists,
   scenarios,
   onClose,
@@ -150,6 +159,7 @@ export function PlaylistsModal({
   onSaveCustomPlaylist,
   onDeleteCustomPlaylist,
 }: PlaylistsModalProps): React.ReactElement | null {
+  const isEn = lang === 'en-US';
   const [tierFilter, setTierFilter] = useState<PlaylistFilterTab>('all');
   const [selectedId, setSelectedId] = useState<string>('');
   const [builderOpen, setBuilderOpen] = useState(false);
@@ -365,7 +375,7 @@ export function PlaylistsModal({
 
   const handleExportPlaylist = (pl: TrainingPlaylist) => {
     const safeName = pl.name.replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40) || 'playlist';
-    downloadJsonFile(`mslab-playlist-${safeName}.json`, {
+    downloadJsonFile(`openaim-playlist-${safeName}.json`, {
       ...pl,
       builtIn: false,
       exportedAt: new Date().toISOString(),
@@ -521,7 +531,7 @@ export function PlaylistsModal({
           className="ms-btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs"
         >
           <Plus className="h-3.5 w-3.5" />
-          新建清单
+          {isEn ? 'New Playlist' : '新建清单'}
         </button>
         <button
           type="button"
@@ -529,7 +539,7 @@ export function PlaylistsModal({
           className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
         >
           <Upload className="h-3.5 w-3.5" />
-          导入 JSON
+          {isEn ? 'Import JSON' : '导入 JSON'}
         </button>
       </div>
       <button
@@ -537,7 +547,7 @@ export function PlaylistsModal({
         onClick={onClose}
         className="cursor-pointer rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
       >
-        关闭
+        {isEn ? 'Close' : '关闭'}
       </button>
     </div>
   );
@@ -546,12 +556,28 @@ export function PlaylistsModal({
     <ModalShell
       open={open}
       onClose={onClose}
-      eyebrow="TRAINING LISTS · 训练清单"
-      title={builderOpen ? (draft.id ? '编辑自定义训练清单' : '新建自定义训练清单') : '训练清单'}
+      eyebrow={isEn ? 'TRAINING PLAYLISTS' : 'TRAINING LISTS · 训练清单'}
+      title={
+        builderOpen
+          ? draft.id
+            ? isEn
+              ? 'Edit Custom Playlist'
+              : '编辑自定义训练清单'
+            : isEn
+              ? 'New Custom Playlist'
+              : '新建自定义训练清单'
+          : isEn
+            ? 'Training Playlists'
+            : '训练清单'
+      }
       subtitle={
         builderOpen
-          ? '自由编排内置与自定义训练项目，支持时长、轮数调整与 JSON 分享'
-          : `共 ${playlists.length} 个清单（含 ${playlists.filter((p) => !p.builtIn).length} 个自建清单），选择左侧卡片预览步骤`
+          ? isEn
+            ? 'Arrange built-in and custom drills with custom durations, reps, and JSON sharing'
+            : '自由编排内置与自定义训练项目，支持时长、轮数调整与 JSON 分享'
+          : isEn
+            ? `${playlists.length} playlists (${playlists.filter((p) => !p.builtIn).length} custom) · click a card to preview steps`
+            : `共 ${playlists.length} 个清单（含 ${playlists.filter((p) => !p.builtIn).length} 个自建清单），选择左侧卡片预览步骤`
       }
       maxWidthClass="max-w-6xl"
       footer={footer}
@@ -621,7 +647,7 @@ export function PlaylistsModal({
                           : 'border-[var(--border-main)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
                     }`}
                   >
-                    <span>{tab.label}</span>
+                    <span>{isEn ? tab.labelEn : tab.label}</span>
                     <span
                       className={`font-mono-num rounded-full px-1.5 py-0 text-[10px] font-bold ${
                         active
@@ -752,7 +778,7 @@ export function PlaylistsModal({
                     <button
                       type="button"
                       onClick={() => handleExportPlaylist(selectedPlaylist)}
-                      title="导出此清单 JSON"
+                      title={isEn ? 'Export playlist JSON' : '导出此清单 JSON'}
                       className="cursor-pointer rounded-lg border border-white/25 bg-black/40 p-1.5 text-white/90 backdrop-blur-xs transition hover:bg-black/60"
                     >
                       <Download className="h-3.5 w-3.5" />
@@ -769,18 +795,20 @@ export function PlaylistsModal({
                     <div className="flex items-center gap-2 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)]/55 px-2.5 py-2">
                       <Layers className="h-3.5 w-3.5 text-[var(--accent-red)]" />
                       <div>
-                        <div className="text-[10px] text-[var(--text-muted)]">训练步骤</div>
+                        <div className="text-[10px] text-[var(--text-muted)]">{isEn ? 'Steps' : '训练步骤'}</div>
                         <div className="font-mono-num text-xs font-bold text-[var(--text-primary)]">
-                          {selectedTotals.drillCount} 项 / {selectedTotals.totalRounds} 轮
+                          {isEn
+                            ? `${selectedTotals.drillCount} drills / ${selectedTotals.totalRounds} rds`
+                            : `${selectedTotals.drillCount} 项 / ${selectedTotals.totalRounds} 轮`}
                         </div>
                       </div>
                     </div>
                     <div className="flex items-center gap-2 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)]/55 px-2.5 py-2">
                       <Clock className="h-3.5 w-3.5 text-[var(--accent-teal)]" />
                       <div>
-                        <div className="text-[10px] text-[var(--text-muted)]">预计时长</div>
+                        <div className="text-[10px] text-[var(--text-muted)]">{isEn ? 'Est. Time' : '预计时长'}</div>
                         <div className="font-mono-num text-xs font-bold text-[var(--text-primary)]">
-                          {formatEstimatedMinutes(selectedTotals.totalSec)} ({formatDurationClock(selectedTotals.totalSec)})
+                          {formatEstimatedMinutes(selectedTotals.totalSec, isEn)} ({formatDurationClock(selectedTotals.totalSec)})
                         </div>
                       </div>
                     </div>
@@ -788,7 +816,7 @@ export function PlaylistsModal({
 
                   <div>
                     <div className="mb-1.5 text-[11px] font-semibold text-[var(--text-muted)]">
-                      执行顺序
+                      {isEn ? 'Sequence' : '执行顺序'}
                     </div>
                     <ol className="space-y-1.5">
                       {selectedPlaylist.items.map((item, idx) => {
@@ -832,7 +860,7 @@ export function PlaylistsModal({
                     className="ms-btn-primary flex w-full items-center justify-center gap-2 py-2.5 text-sm"
                   >
                     <Play className="h-4 w-4 fill-current" />
-                    开始训练清单
+                    {isEn ? 'Start Playlist' : '开始训练清单'}
                   </button>
 
                   {!selectedPlaylist.builtIn ? (
@@ -883,7 +911,7 @@ export function PlaylistsModal({
                       className="inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[var(--border-main)] bg-[var(--bg-card)] py-1.5 text-[11px] font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
                     >
                       <Copy className="h-3 w-3" />
-                      基于此模板复制为自建清单
+                      {isEn ? 'Clone as Custom Playlist' : '基于此模板复制为自建清单'}
                     </button>
                   )}
                 </div>

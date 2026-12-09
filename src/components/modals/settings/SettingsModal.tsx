@@ -12,6 +12,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { DEFAULT_SETTINGS } from '../../../core/defaults';
+import { tr } from '../../../core/i18n';
 import type {
   AppSettings,
   CustomAudioMap,
@@ -139,6 +140,8 @@ function SettingsModalInner({
   };
 
   const currentTabMeta = TAB_ITEMS.find((t) => t.id === activeTab) ?? TAB_ITEMS[0];
+  const lang = draft.display.language;
+  const isEn = lang === 'en-US';
 
   const footer = (
     <div className="flex flex-wrap items-center justify-between gap-2 w-full">
@@ -149,12 +152,14 @@ function SettingsModalInner({
           className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-[var(--border-main)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer transition"
         >
           <RotateCcw className="w-3.5 h-3.5" />
-          恢复本页默认
+          {tr(lang, 'settings.resetTab')}
         </button>
 
         {confirmResetAll ? (
           <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--accent-red-soft)] border border-[var(--accent-red-border)] text-xs">
-            <span className="font-semibold text-[var(--accent-red)]">清空全部本地数据？</span>
+            <span className="font-semibold text-[var(--accent-red)]">
+              {isEn ? 'Wipe all local data?' : '清空全部本地数据？'}
+            </span>
             <button
               type="button"
               onClick={() => {
@@ -164,14 +169,14 @@ function SettingsModalInner({
               }}
               className="px-2 py-0.5 rounded bg-[var(--accent-red)] text-white font-bold text-[11px] cursor-pointer"
             >
-              确认初始化
+              {isEn ? 'Confirm' : '确认初始化'}
             </button>
             <button
               type="button"
               onClick={() => setConfirmResetAll(false)}
               className="px-2 py-0.5 rounded bg-[var(--bg-card)] text-[var(--text-secondary)] font-medium text-[11px] border border-[var(--border-main)] cursor-pointer"
             >
-              取消
+              {tr(lang, 'settings.cancel')}
             </button>
           </div>
         ) : (
@@ -181,7 +186,7 @@ function SettingsModalInner({
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg text-[var(--accent-red)] hover:bg-[var(--accent-red-soft)] cursor-pointer transition"
           >
             <Trash2 className="w-3.5 h-3.5" />
-            初始化程序
+            {tr(lang, 'settings.resetAll')}
           </button>
         )}
       </div>
@@ -192,14 +197,14 @@ function SettingsModalInner({
           onClick={onClose}
           className="px-4 py-2 text-xs font-semibold rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer transition"
         >
-          取消
+          {tr(lang, 'settings.cancel')}
         </button>
         <button
           type="button"
           onClick={handleSaveAndClose}
           className="ms-btn-primary px-5 py-2 text-xs"
         >
-          保存并关闭
+          {tr(lang, 'settings.save')}
         </button>
       </div>
     </div>
@@ -210,9 +215,13 @@ function SettingsModalInner({
       open={open}
       onClose={handleSafeClose}
       darkHeader
-      eyebrow="MSLAB SETTINGS"
-      title="设置中心"
-      subtitle={`当前分类：${currentTabMeta.label} · 改动将在点击「保存并关闭」后写入本地`}
+      eyebrow="OPENAIM SETTINGS"
+      title={tr(lang, 'settings.title')}
+      subtitle={
+        isEn
+          ? `Active tab: ${currentTabMeta.en} · Changes are persisted locally when you click Save & Close`
+          : `当前分类：${currentTabMeta.label} · 改动将在点击「保存并关闭」后写入本地`
+      }
       maxWidthClass="max-w-5xl"
       bodyClassName="flex min-h-0 flex-1 flex-col overflow-hidden! p-0"
       closeOnBackdrop={!isCapturingKey}
@@ -247,14 +256,16 @@ function SettingsModalInner({
                   }`}
                 />
                 <div className="leading-tight">
-                  <div className="text-xs font-bold">{item.label}</div>
-                  <div
-                    className={`hidden md:block text-[9px] tracking-[0.12em] uppercase mt-0.5 ${
-                      active ? 'text-white/55' : 'text-[var(--text-muted)]'
-                    }`}
-                  >
-                    {item.en}
-                  </div>
+                  <div className="text-xs font-bold">{isEn ? item.en : item.label}</div>
+                  {!isEn ? (
+                    <div
+                      className={`hidden md:block text-[9px] tracking-[0.12em] uppercase mt-0.5 ${
+                        active ? 'text-white/55' : 'text-[var(--text-muted)]'
+                      }`}
+                    >
+                      {item.en}
+                    </div>
+                  ) : null}
                 </div>
               </button>
             );

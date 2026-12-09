@@ -95,6 +95,7 @@ export function ViewportHud({
   onCancelSession,
 }: ViewportHudProps): React.ReactElement {
   const lang = settings.display.language;
+  const isEn = lang === 'en-US';
   const hud = useSyncExternalStore(
     hudStore.subscribe,
     hudStore.getSnapshot,
@@ -722,14 +723,16 @@ export function ViewportHud({
             <div className="font-mono-num mt-1.5 flex items-center justify-end gap-2 text-[10.5px] text-slate-300">
               {scenario.scoringMode === 'tracking' ? (
                 <>
-                  <span style={{ color: '#5EEAD4' }}>贴靶率</span>
+                  <span style={{ color: '#5EEAD4' }}>{isEn ? 'On-target' : '贴靶率'}</span>
                   <span className="text-white/25">·</span>
-                  <span>得分 {Math.round(hud.score)}</span>
+                  <span>
+                    {isEn ? `${Math.round(hud.score)} pts` : `得分 ${Math.round(hud.score)}`}
+                  </span>
                 </>
               ) : scenario.scoringMode === 'schulte' ? (
                 <>
                   <span style={{ color: '#5EEAD4' }}>
-                    下一数字: {String(hud.schulteNext ?? 0).padStart(2, '0')}
+                    {isEn ? 'Next:' : '下一数字:'} {String(hud.schulteNext ?? 0).padStart(2, '0')}
                   </span>
                   <span className="text-white/25">·</span>
                   <span>{hud.accuracyPct.toFixed(0)}%</span>
@@ -738,7 +741,7 @@ export function ViewportHud({
                 <>
                   <span style={{ color: '#5EEAD4' }}>{hud.accuracyPct.toFixed(0)}%</span>
                   <span className="text-white/25">·</span>
-                  <span>{Math.round(hud.score)} 分</span>
+                  <span>{isEn ? `${Math.round(hud.score)} pts` : `${Math.round(hud.score)} 分`}</span>
                   {hud.streak >= 2 && (
                     <span
                       className="rounded px-1 py-0.5 text-[9.5px] font-bold leading-none text-white"
@@ -1124,41 +1127,41 @@ export function ViewportHud({
 
             {/* Keycap legend */}
             <div className="mt-6 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1.5 text-[11px] text-slate-400">
-              <span>鼠标移动 瞄准</span>
+              <span>{isEn ? 'Mouse Aim' : '鼠标移动 瞄准'}</span>
               <span className="text-white/20">·</span>
               <span className="inline-flex items-center gap-1">
                 <kbd className="rounded border border-white/20 bg-white/8 px-1.5 py-0.5 text-[10px] font-medium text-slate-200">
-                  左键
+                  {isEn ? 'LMB' : '左键'}
                 </kbd>
-                <span>射击</span>
+                <span>{isEn ? 'Fire' : '射击'}</span>
               </span>
               <span className="text-white/20">·</span>
               <span className="inline-flex items-center gap-1">
                 <kbd className="rounded border border-white/20 bg-white/8 px-1.5 py-0.5 text-[10px] font-medium text-slate-200">
-                  右键
+                  {isEn ? 'RMB' : '右键'}
                 </kbd>
-                <span>开镜</span>
+                <span>{isEn ? 'Scope' : '开镜'}</span>
               </span>
               <span className="text-white/20">·</span>
               <span className="inline-flex items-center gap-1">
                 <kbd className="font-mono-num rounded border border-white/20 bg-white/8 px-1.5 py-0.5 text-[10px] font-medium text-slate-200">
                   {moveKeys}
                 </kbd>
-                <span>移动</span>
+                <span>{isEn ? 'Move' : '移动'}</span>
               </span>
               <span className="text-white/20">·</span>
               <span className="inline-flex items-center gap-1">
                 <kbd className="font-mono-num rounded border border-white/20 bg-white/8 px-1.5 py-0.5 text-[10px] font-medium text-slate-200">
                   {restartKey}
                 </kbd>
-                <span>重启</span>
+                <span>{isEn ? 'Restart' : '重启'}</span>
               </span>
               <span className="text-white/20">·</span>
               <span className="inline-flex items-center gap-1">
                 <kbd className="font-mono-num rounded border border-white/20 bg-white/8 px-1.5 py-0.5 text-[10px] font-medium text-slate-200">
                   ESC
                 </kbd>
-                <span>暂停</span>
+                <span>{isEn ? 'Pause' : '暂停'}</span>
               </span>
             </div>
           </div>
