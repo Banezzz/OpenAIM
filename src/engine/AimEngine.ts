@@ -563,7 +563,10 @@ export class AimEngine {
       fallback.style.color = '#94A3B8';
       fallback.style.fontSize = '14px';
       fallback.style.pointerEvents = 'none';
-      fallback.textContent = '当前环境未启用 WebGL 3D 渲染';
+      fallback.textContent =
+        this.settings.display.language === 'en-US'
+          ? 'WebGL 3D rendering is unavailable in this environment'
+          : '当前环境未启用 WebGL 3D 渲染';
       this.fallbackEl = fallback;
       this.container.appendChild(createdCanvas);
       this.container.appendChild(fallback);
@@ -639,6 +642,13 @@ export class AimEngine {
     this.audio.updateSettings(this.settings.audio);
     this.sceneBuilder.updateColors(this.settings.scene);
     this.updateSkyColor();
+
+    if (this.fallbackEl && this.settings.display.language !== prevLanguage) {
+      this.fallbackEl.textContent =
+        this.settings.display.language === 'en-US'
+          ? 'WebGL 3D rendering is unavailable in this environment'
+          : '当前环境未启用 WebGL 3D 渲染';
+    }
 
     if (this.isPreaimCorridorMode()) {
       const nextRouteId = this.settings.training.preaimRouteId;
@@ -2334,6 +2344,8 @@ export class AimEngine {
 
     if (this.renderer && this.webglAvailable) {
       this.renderer.render(this.scene, this.camera);
+    } else {
+      this.scene.updateMatrixWorld();
     }
 
     if (now - this.lastHudEmitTs >= HUD_EMIT_INTERVAL_MS) {

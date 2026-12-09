@@ -2,8 +2,11 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
+import { ModalShell } from '../../components/common/ModalShell';
 import { PreaimRouteBar } from '../../components/common/PreaimRouteBar';
+import { SettingsModal } from '../../components/modals/settings/SettingsModal';
 import { ViewportHud } from '../../components/shell/ViewportHud';
+import { AimEngine } from '../../engine/AimEngine';
 import { buildPreaimMapScene } from '../../engine/PreaimMapBuilder';
 import { SceneBuilder } from '../../engine/SceneBuilder';
 import { createTarget } from '../../engine/TargetFactory';
@@ -12,14 +15,19 @@ import {
   BUILTIN_SCENARIOS,
   createHudStore,
   createSeededRng,
+  createTunerSession,
   deepMerge,
   DEFAULT_PREAIM_ROUTE_ID,
   DEFAULT_SETTINGS,
   formatPreaimSideLabel,
+  getActiveSens,
   getDefenderHeadPosition,
   getPreaimMapById,
   getPreaimRouteById,
   getPreaimRoutesForMap,
+  getScenarioGameplaySyncKey,
+  getTunerTrialOverrides,
+  getYawForGame,
   IDLE_COMPREHENSIVE_STATE,
   isPreaimRouteId,
   localizeScenario,
@@ -32,9 +40,210 @@ import {
   resolveScopeReleaseZoom,
   validateAndParseFullBackup,
   WEAPON_SPECS,
+  type LiveHudSnapshot,
 } from '../index';
 
 const CJK_REGEX = /[\u3000-\u303F\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/;
+
+interface MockListenerTarget {
+  addEventListener: (type: string, cb: (e: unknown) => void) => void;
+  removeEventListener: (type: string, cb: (e: unknown) => void) => void;
+  dispatch: (type: string, eventInit?: Record<string, unknown>) => void;
+}
+
+function createListenerTarget(): MockListenerTarget {
+  const map = new Map<string, Set<(e: unknown) => void>>();
+  return {
+    addEventListener(type, cb) {
+      let set = map.get(type);
+      if (!set) {
+        set = new Set();
+        map.set(type, set);
+      }
+      set.add(cb);
+    },
+    removeEventListener(type, cb) {
+      map.get(type)?.delete(cb);
+    },
+    dispatch(type, eventInit = {}) {
+      const set = map.get(type);
+      if (!set) return;
+      const evt = {
+        type,
+        preventDefault: () => {},
+        stopPropagation: () => {},
+        ...eventInit,
+      };
+      for (const cb of [...set]) {
+        cb(evt);
+      }
+    },
+  };
+}
+
+interface HeadlessDomHarness {
+  container: HTMLElement;
+  getCanvas: () => HTMLCanvasElement;
+  dispatchCanvas: (type: string, eventInit?: Record<string, unknown>) => void;
+  dispatchDocument: (type: string, eventInit?: Record<string, unknown>) => void;
+  dispatchWindow: (type: string, eventInit?: Record<string, unknown>) => void;
+  tickFrames: (frames: number, frameMs?: number) => void;
+  setDocumentLang: (lang: string) => void;
+}
+
+function withHeadlessBrowserDom<T>(run: (harness: HeadlessDomHarness) => T): T {
+  const g = globalThis as Record<string, unknown>;
+  const prevWindow = g.window;
+  const prevDocument = g.document;
+  const prevGetComputedStyle = g.getComputedStyle;
+  const prevHTMLElement = g.HTMLElement;
+  const prevNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const prevNow = performance.now.bind(performance);
+
+  let clockMs = 1_000;
+  let rafSeq = 0;
+  let latestRafCb: ((ts: number) => void) | null = null;
+  let lastCreatedCanvas: Record<string, unknown> | null = null;
+
+  const winTarget = createListenerTarget();
+  const docTarget = createListenerTarget();
+
+  const makeMockElement = (tag: string): Record<string, unknown> & { __target: MockListenerTarget } => {
+    const target = createListenerTarget();
+    const children: unknown[] = [];
+    const el: Record<string, unknown> & { __target: MockListenerTarget } = {
+      tagName: tag.toUpperCase(),
+      style: { position: 'static' },
+      dataset: {},
+      clientWidth: 1440,
+      clientHeight: 900,
+      width: 1440,
+      height: 900,
+      textContent: '',
+      children,
+      __target: target,
+      appendChild(child: unknown) {
+        children.push(child);
+        return child;
+      },
+      removeChild(child: unknown) {
+        const idx = children.indexOf(child);
+        if (idx >= 0) children.splice(idx, 1);
+        return child;
+      },
+      getBoundingClientRect() {
+        return { left: 0, top: 0, width: 1440, height: 900, right: 1440, bottom: 900 };
+      },
+      addEventListener: target.addEventListener,
+      removeEventListener: target.removeEventListener,
+      getContext() {
+        // Return null so AimEngine falls back cleanly to headless Three.js scene simulation in Node
+        return null;
+      },
+      requestPointerLock() {
+        mockDoc.pointerLockElement = el;
+        docTarget.dispatch('pointerlockchange');
+      },
+    };
+    if (tag.toLowerCase() === 'canvas') {
+      lastCreatedCanvas = el;
+    }
+    return el;
+  };
+
+  const mockDoc: Record<string, unknown> = {
+    documentElement: { lang: 'zh-CN', dataset: {} },
+    pointerLockElement: null,
+    createElement: (tag: string) => makeMockElement(tag),
+    querySelector: () => null,
+    exitPointerLock() {
+      if (mockDoc.pointerLockElement !== null) {
+        mockDoc.pointerLockElement = null;
+        docTarget.dispatch('pointerlockchange');
+      }
+    },
+    addEventListener: docTarget.addEventListener,
+    removeEventListener: docTarget.removeEventListener,
+  };
+
+  const mockWin: Record<string, unknown> = {
+    devicePixelRatio: 1,
+    innerWidth: 1440,
+    innerHeight: 900,
+    isSecureContext: true,
+    requestAnimationFrame(cb: (ts: number) => void) {
+      rafSeq += 1;
+      latestRafCb = cb;
+      return rafSeq;
+    },
+    cancelAnimationFrame() {
+      latestRafCb = null;
+    },
+    addEventListener: winTarget.addEventListener,
+    removeEventListener: winTarget.removeEventListener,
+  };
+
+  performance.now = () => clockMs;
+  g.window = mockWin;
+  g.document = mockDoc;
+  g.HTMLElement = class MockHTMLElement {};
+  g.getComputedStyle = (el: { style?: { position?: string } }) => ({
+    position: el?.style?.position ?? 'static',
+  });
+  Object.defineProperty(globalThis, 'navigator', {
+    value: { webdriver: true, userAgent: 'HeadlessTest' },
+    configurable: true,
+  });
+
+  const containerObj = makeMockElement('div');
+  const container = containerObj as unknown as HTMLElement;
+  const getEngineCanvas = (): (Record<string, unknown> & { __target: MockListenerTarget }) | null => {
+    const children = containerObj.children as Array<
+      Record<string, unknown> & { __target: MockListenerTarget }
+    >;
+    return children.find((c) => c.tagName === 'CANVAS') ?? (lastCreatedCanvas as never);
+  };
+
+  try {
+    return run({
+      container,
+      getCanvas: () => getEngineCanvas() as unknown as HTMLCanvasElement,
+      dispatchCanvas(type, eventInit = {}) {
+        const c = getEngineCanvas();
+        c?.__target?.dispatch(type, { target: c, ...eventInit });
+      },
+      dispatchDocument(type, eventInit = {}) {
+        docTarget.dispatch(type, eventInit);
+      },
+      dispatchWindow(type, eventInit = {}) {
+        winTarget.dispatch(type, eventInit);
+      },
+      tickFrames(frames, frameMs = 16.67) {
+        for (let i = 0; i < frames; i++) {
+          clockMs += frameMs;
+          const cb = latestRafCb;
+          if (cb) cb(clockMs);
+        }
+      },
+      setDocumentLang(lang) {
+        (mockDoc.documentElement as { lang: string }).lang = lang;
+      },
+    });
+  } finally {
+    performance.now = prevNow;
+    if (prevWindow === undefined) delete g.window;
+    else g.window = prevWindow;
+    if (prevDocument === undefined) delete g.document;
+    else g.document = prevDocument;
+    if (prevGetComputedStyle === undefined) delete g.getComputedStyle;
+    else g.getComputedStyle = prevGetComputedStyle;
+    if (prevHTMLElement === undefined) delete g.HTMLElement;
+    else g.HTMLElement = prevHTMLElement;
+    if (prevNavigator) {
+      Object.defineProperty(globalThis, 'navigator', prevNavigator);
+    }
+  }
+}
 
 describe('OpenAim v5.0 Cross-Module Integration Suite', () => {
   it('unifies all 12 official Valorant maps & 30 Attack/Defense routes with headless 3D greybox scenes and zero-CJK en-US PreaimRouteBar', () => {
@@ -371,5 +580,505 @@ describe('OpenAim v5.0 Cross-Module Integration Suite', () => {
     const maxX = Math.max(...allXs);
     expect(minX).toBeLessThan(-6.5);
     expect(maxX).toBeGreaterThan(6.5);
+  });
+
+  it('supports pre-scoping during Click-to-Start orb wait across toggle and hold modes with zero hipfire penalty on run start', () => {
+    withHeadlessBrowserDom((dom) => {
+      const quickScope = BUILTIN_SCENARIOS.find((s) => s.id === 'quick-scope')!;
+      const hudBox: { current: LiveHudSnapshot | null } = { current: null };
+      const settings = {
+        ...structuredClone(DEFAULT_SETTINGS),
+        controls: { ...DEFAULT_SETTINGS.controls, adsMode: 'toggle' as const },
+        training: { ...DEFAULT_SETTINGS.training, clickToStart: true, countdownSec: 3 },
+      };
+
+      const engine = new AimEngine(
+        dom.container,
+        settings,
+        quickScope,
+        { sizeMultiplier: 1, speedMultiplier: 1, durationSec: 30 },
+        {
+          onHudUpdate: (snap) => {
+            hudBox.current = snap;
+          },
+          onRunComplete: () => {},
+        },
+      );
+
+      try {
+        // 1. Toggle mode: pre-scope with RMB during clickToStartWaiting, then shoot center start orb
+        engine.start();
+        expect(hudBox.current?.phase).toBe('countdown');
+        expect(hudBox.current?.clickToStartWaiting).toBe(true);
+        expect(hudBox.current?.zoomLevel).toBe(1);
+        expect(hudBox.current?.isScoped).toBe(false);
+
+        dom.dispatchCanvas('mousedown', { button: 2 });
+        dom.dispatchWindow('mouseup', { button: 2 });
+        expect(hudBox.current?.phase).toBe('countdown');
+        expect(hudBox.current?.clickToStartWaiting).toBe(true);
+        expect(hudBox.current?.zoomLevel).toBe(2.5);
+        expect(hudBox.current?.isScoped).toBe(true);
+
+        // Advance clock past fire-rate guard and shoot straight ahead at the Click-to-Start center orb
+        dom.tickFrames(8);
+        dom.dispatchCanvas('mousedown', { button: 0 });
+        dom.dispatchWindow('mouseup', { button: 0 });
+        expect(hudBox.current?.phase).toBe('running');
+        expect(hudBox.current?.clickToStartWaiting).toBe(false);
+        expect(hudBox.current?.zoomLevel).toBe(2.5);
+        expect(hudBox.current?.isScoped).toBe(true);
+        expect(hudBox.current?.shots).toBe(0);
+
+        // 2nd RMB click in toggle mode immediately closes scope to 1.0x (never trapped in 5.0x)
+        dom.dispatchCanvas('mousedown', { button: 2 });
+        dom.dispatchWindow('mouseup', { button: 2 });
+        expect(hudBox.current?.zoomLevel).toBe(1);
+        expect(hudBox.current?.isScoped).toBe(false);
+
+        // 2. Hold mode: holding RMB while shooting the Click-to-Start orb enters running already at 2.5x
+        engine.updateSettings({
+          ...settings,
+          controls: { ...settings.controls, adsMode: 'hold' },
+        });
+        engine.restart();
+        expect(hudBox.current?.phase).toBe('countdown');
+        expect(hudBox.current?.clickToStartWaiting).toBe(true);
+        expect(hudBox.current?.zoomLevel).toBe(1);
+
+        // Press & release RMB during Click-to-Start wait verifies live hold scoping before start
+        dom.dispatchCanvas('mousedown', { button: 2 });
+        expect(hudBox.current?.zoomLevel).toBe(2.5);
+        expect(hudBox.current?.isScoped).toBe(true);
+        dom.dispatchWindow('mouseup', { button: 2 });
+        expect(hudBox.current?.zoomLevel).toBe(1);
+        expect(hudBox.current?.isScoped).toBe(false);
+
+        // Now hold RMB while shooting the Click-to-Start orb -> enters running phase scoped at 2.5x!
+        dom.dispatchCanvas('mousedown', { button: 2 });
+        expect(hudBox.current?.zoomLevel).toBe(2.5);
+        dom.tickFrames(8);
+        dom.dispatchCanvas('mousedown', { button: 0 });
+        dom.dispatchWindow('mouseup', { button: 0 });
+        expect(hudBox.current?.phase).toBe('running');
+        expect(hudBox.current?.clickToStartWaiting).toBe(false);
+        expect(hudBox.current?.zoomLevel).toBe(2.5);
+        expect(hudBox.current?.isScoped).toBe(true);
+        expect(hudBox.current?.shots).toBe(0);
+
+        // Releasing RMB during running closes hold scope immediately
+        dom.dispatchWindow('mouseup', { button: 2 });
+        expect(hudBox.current?.zoomLevel).toBe(1);
+        expect(hudBox.current?.isScoped).toBe(false);
+      } finally {
+        engine.dispose();
+      }
+    });
+  });
+
+  it('preserves active/paused runs and blind tuner overrides across language switches and resets Pre-Aim teaching ghost on countdown restart', () => {
+    // 1. Gameplay-only scenario sync key ignores localized copy across all built-in drills
+    for (const s of BUILTIN_SCENARIOS) {
+      const zhLocalized = localizeScenario(s, 'zh-CN');
+      const enLocalized = localizeScenario(s, 'en-US');
+      expect(zhLocalized.name).not.toBe(enLocalized.name);
+      expect(getScenarioGameplaySyncKey(zhLocalized)).toBe(getScenarioGameplaySyncKey(enLocalized));
+    }
+    const basePreaim = BUILTIN_SCENARIOS.find((s) => s.id === 'preaim-peek')!;
+    expect(
+      getScenarioGameplaySyncKey({ ...basePreaim, defaultDurationSec: basePreaim.defaultDurationSec + 15 }),
+    ).not.toBe(getScenarioGameplaySyncKey(basePreaim));
+
+    withHeadlessBrowserDom((dom) => {
+      const hudBox: { current: LiveHudSnapshot | null } = { current: null };
+      const zhSettings = {
+        ...structuredClone(DEFAULT_SETTINGS),
+        display: { ...DEFAULT_SETTINGS.display, language: 'zh-CN' as const },
+        controls: { ...DEFAULT_SETTINGS.controls, adsMode: 'toggle' as const },
+        training: {
+          ...DEFAULT_SETTINGS.training,
+          countdownSec: 0,
+          clickToStart: false,
+          preaimRouteId: 'ascent-a-main' as const,
+          preaimTeachingMode: true,
+        },
+      };
+
+      // 2. Blind Sniper Tuner trial + paused run survives mid-session zh-CN -> en-US switch
+      const tunerSession = createTunerSession({
+        mode: 'sniper',
+        baseSens: 1.0,
+        totalRounds: 5,
+        rng: () => 0.25,
+      });
+      const rifleBaseScenario = BUILTIN_SCENARIOS.find((s) => s.id === 'four-target')!;
+      const trialOverrides = getTunerTrialOverrides(tunerSession, 'A');
+
+      const engine = new AimEngine(
+        dom.container,
+        zhSettings,
+        localizeScenario(rifleBaseScenario, 'zh-CN'),
+        { sizeMultiplier: 1, speedMultiplier: 1, durationSec: tunerSession.trialDurationSec },
+        {
+          onHudUpdate: (snap) => {
+            hudBox.current = snap;
+          },
+          onRunComplete: () => {},
+        },
+      );
+
+      try {
+        engine.setRunOverrides(trialOverrides);
+        engine.start();
+        dom.tickFrames(10);
+        expect(hudBox.current?.phase).toBe('running');
+
+        engine.pause();
+        expect(hudBox.current?.phase).toBe('paused');
+
+        // Simulate App.tsx language switch (syncScenarioMetadata + updateSettings + preserve trial overrides)
+        const enSettings = {
+          ...zhSettings,
+          display: { ...zhSettings.display, language: 'en-US' as const },
+        };
+        engine.syncScenarioMetadata(localizeScenario(rifleBaseScenario, 'en-US'));
+        engine.updateSettings(enSettings);
+        engine.setRunOverrides(trialOverrides);
+
+        // Paused phase is preserved (never reset to idle) AND forced Operator 2.5x override remains active
+        expect(hudBox.current?.phase).toBe('paused');
+        engine.resume();
+        expect(hudBox.current?.phase).toBe('running');
+        dom.dispatchCanvas('mousedown', { button: 2 });
+        dom.dispatchWindow('mouseup', { button: 2 });
+        expect(hudBox.current?.zoomLevel).toBe(2.5);
+
+        // 3. Pre-Aim countdown restart immediately resets 3D X-Ray teaching ghost to angle #1
+        engine.setRunOverrides(null);
+        engine.setScenario(localizeScenario(basePreaim, 'en-US'), {
+          sizeMultiplier: 1,
+          speedMultiplier: 1,
+          durationSec: 60,
+        });
+        engine.start();
+        dom.tickFrames(4);
+        expect(hudBox.current?.phase).toBe('running');
+        expect(hudBox.current?.preaimState?.routeId).toBe('ascent-a-main');
+        expect(hudBox.current?.preaimState?.clearedCount).toBe(0);
+
+        const route = getPreaimRouteById('ascent-a-main');
+        const angle1Head = getDefenderHeadPosition(route.angles[0]);
+        const angle2Head = getDefenderHeadPosition(route.angles[1]);
+
+        const sceneRoot = (engine as unknown as { scene: THREE.Scene }).scene;
+        const findTeachingGhostPos = (): THREE.Vector3 => {
+          const teachingGroup = sceneRoot.getObjectByName('preaim-teaching-guides')!;
+          expect(teachingGroup).toBeTruthy();
+          expect(teachingGroup.visible).toBe(true);
+          return (teachingGroup.children[0] as THREE.Mesh).position.clone();
+        };
+
+        const initialGhostPos = findTeachingGhostPos();
+        expect(initialGhostPos.x).toBeCloseTo(angle1Head.x, 4);
+        expect(initialGhostPos.y).toBeCloseTo(angle1Head.y, 4);
+        expect(initialGhostPos.z).toBeCloseTo(angle1Head.z, 4);
+
+        // Strafe right with KeyD to x > 1.85m (past the -1.5m Wine front wall corner) + step forward with KeyW to peekPos
+        dom.dispatchWindow('keydown', { code: 'KeyD', repeat: false });
+        dom.tickFrames(48);
+        dom.dispatchWindow('keyup', { code: 'KeyD', repeat: false });
+        dom.dispatchWindow('keydown', { code: 'KeyW', repeat: false });
+        dom.tickFrames(36);
+        dom.dispatchWindow('keyup', { code: 'KeyW', repeat: false });
+        dom.tickFrames(20); // settle horizontal velocity to 0 for crisp 0-spread Vandal shot
+
+        const cam = (engine as unknown as { camera: THREE.PerspectiveCamera }).camera;
+        const eye = cam.position;
+        const targetYawRad = Math.atan2(-(angle1Head.x - eye.x), -(angle1Head.z - eye.z));
+        const horizDist = Math.hypot(angle1Head.x - eye.x, angle1Head.z - eye.z);
+        const targetPitchRad = Math.atan2(angle1Head.y - eye.y, horizDist);
+
+        const sens = getActiveSens(enSettings.game);
+        const yawDegPerCount = getYawForGame(enSettings.game.activeGame, enSettings.game.customYaw);
+        const radPerCount = sens * yawDegPerCount * (Math.PI / 180);
+        const totalDx = -targetYawRad / radPerCount;
+        const totalDy = -targetPitchRad / radPerCount;
+
+        // Deliver mouse delta in realistic increments well below the OS warp guard
+        const steps = 8;
+        for (let s = 0; s < steps; s++) {
+          dom.dispatchDocument('mousemove', {
+            movementX: totalDx / steps,
+            movementY: totalDy / steps,
+          });
+        }
+        dom.tickFrames(2);
+
+        dom.dispatchCanvas('mousedown', { button: 0 });
+        dom.dispatchWindow('mouseup', { button: 0 });
+        dom.tickFrames(2);
+
+        expect(hudBox.current?.preaimState?.clearedCount).toBe(1);
+        expect(hudBox.current?.preaimState?.currentAngleIndex).toBe(1);
+
+        const afterAngle1GhostPos = findTeachingGhostPos();
+        expect(afterAngle1GhostPos.x).toBeCloseTo(angle2Head.x, 4);
+        expect(afterAngle1GhostPos.y).toBeCloseTo(angle2Head.y, 4);
+        expect(afterAngle1GhostPos.z).toBeCloseTo(angle2Head.z, 4);
+
+        // Enable 2s countdown and restart: BEFORE countdown expires, 3D ghost MUST immediately reset to angle #1
+        engine.updateSettings({
+          ...enSettings,
+          training: { ...enSettings.training, countdownSec: 2 },
+        });
+        engine.restart();
+
+        expect(hudBox.current?.phase).toBe('countdown');
+        expect(hudBox.current?.countdownValue).toBe(2);
+        expect(hudBox.current?.preaimState?.clearedCount).toBe(0);
+        expect(hudBox.current?.preaimState?.currentAngleIndex).toBe(0);
+
+        const resetCountdownGhostPos = findTeachingGhostPos();
+        expect(resetCountdownGhostPos.x).toBeCloseTo(angle1Head.x, 4);
+        expect(resetCountdownGhostPos.y).toBeCloseTo(angle1Head.y, 4);
+        expect(resetCountdownGhostPos.z).toBeCloseTo(angle1Head.z, 4);
+      } finally {
+        engine.dispose();
+      }
+    });
+  });
+
+  it('renders zero CJK characters in en-US across active Pre-Aim HUD, Blind Tuner HUD, draft SettingsModal AudioTab, ModalShell, and all 30 3D map placards', () => {
+    const enSettings = {
+      ...structuredClone(DEFAULT_SETTINGS),
+      display: {
+        ...DEFAULT_SETTINGS.display,
+        language: 'en-US' as const,
+        showPerfHud: true,
+        showVelocityBar: true,
+      },
+      controls: { ...DEFAULT_SETTINGS.controls, adsMode: 'toggle' as const },
+    };
+
+    // 1. Active running preaim-peek HUD (pointer-lock recovery banner, counter-strafe states, 360° offscreen chevron, flash alert, raw-input fallback badge)
+    const preaimScenario = localizeScenario(
+      BUILTIN_SCENARIOS.find((s) => s.id === 'preaim-peek')!,
+      'en-US',
+    );
+    const hudStore = createHudStore(60);
+
+    // Idle preaim-peek HUD: verify top hero clearance (`pt-20`) & zero CJK
+    const idlePreaimHtml = renderToStaticMarkup(
+      React.createElement(ViewportHud, {
+        hudStore,
+        scenario: preaimScenario,
+        settings: enSettings,
+        quickTweak: { sizeMultiplier: 1, speedMultiplier: 1, durationSec: 60 },
+        isFullscreen: false,
+        comprehensive: IDLE_COMPREHENSIVE_STATE,
+        activePlaylist: null,
+        tunerSession: null,
+        onStartSingle: () => {},
+        onStartComprehensive: () => {},
+        onOpenTuner: () => {},
+        onResume: () => {},
+        onRestart: () => {},
+        onStopToIdle: () => {},
+        onOpenSettings: () => {},
+        onToggleFullscreen: () => {},
+        onCancelSession: () => {},
+      }),
+    );
+    expect(idlePreaimHtml).toContain('pt-20');
+    expect(CJK_REGEX.test(idlePreaimHtml)).toBe(false);
+
+    for (const cleanStrafe of [true, false]) {
+      hudStore.setSnapshot({
+        ...hudStore.getSnapshot(),
+        phase: 'running',
+        pointerLocked: false,
+        pointerLockStatus: 'locked_browser',
+        rawInputActive: false,
+        fps: 240,
+        frameTimeMs: 4.16,
+        playerSpeed: cleanStrafe ? 0.1 : 3.8,
+        counterStrafeClean: cleanStrafe,
+        earlyFireByMs: cleanStrafe ? null : 42,
+        offscreenDir: 'left',
+        flashState: {
+          blindAlpha: 0,
+          warningDir: 'left',
+          warningLabel: 'Skye Flash',
+          warningColorHex: '#34D399',
+          feedbackText: 'Turn-flash dodged! +120',
+          dodged: 1,
+          total: 1,
+        },
+        preaimLastErrorDeg: 1.8,
+        preaimState: {
+          routeId: 'ascent-a-main',
+          teachingMode: true,
+          currentAngleIndex: 1,
+          totalAngles: 7,
+          clearedCount: 1,
+          repsCompleted: 0,
+          activeWaypointIndex: 1,
+          lastError: { totalDeg: 1.8, horizDeg: -1.2, vertDeg: 1.3 },
+          isOverPeek: true,
+          overPeekCount: 2,
+        },
+      });
+
+      const runningHudHtml = renderToStaticMarkup(
+        React.createElement(ViewportHud, {
+          hudStore,
+          scenario: { ...preaimScenario, requireCounterStrafe: true },
+          settings: enSettings,
+          quickTweak: {
+            sizeMultiplier: 1,
+            speedMultiplier: 1,
+            durationSec: 60,
+            forceCounterStrafe: true,
+          },
+          isFullscreen: false,
+          comprehensive: IDLE_COMPREHENSIVE_STATE,
+          activePlaylist: null,
+          tunerSession: null,
+          onStartSingle: () => {},
+          onStartComprehensive: () => {},
+          onOpenTuner: () => {},
+          onResume: () => {},
+          onRestart: () => {},
+          onStopToIdle: () => {},
+          onOpenSettings: () => {},
+          onToggleFullscreen: () => {},
+          onCancelSession: () => {},
+        }),
+      );
+      expect(runningHudHtml).toContain(cleanStrafe ? 'Settled' : 'Moving Spread');
+      expect(
+        CJK_REGEX.test(runningHudHtml),
+        `Expected zero CJK in active running en-US ViewportHud (cleanStrafe=${cleanStrafe})`,
+      ).toBe(false);
+    }
+
+    // 2. Blind Sniper Tuner Trial A/B HUD (idle + running) in en-US
+    const sniperTuner = createTunerSession({
+      mode: 'sniper',
+      baseSens: 1.0,
+      totalRounds: 7,
+      rng: () => 0.4,
+    });
+    const quickScopeEn = localizeScenario(
+      BUILTIN_SCENARIOS.find((s) => s.id === 'quick-scope')!,
+      'en-US',
+    );
+    for (const phase of ['idle', 'running'] as const) {
+      hudStore.setSnapshot({
+        ...hudStore.getSnapshot(),
+        phase,
+        pointerLocked: phase === 'running',
+        preaimState: null,
+      });
+      const tunerHudHtml = renderToStaticMarkup(
+        React.createElement(ViewportHud, {
+          hudStore,
+          scenario: quickScopeEn,
+          settings: enSettings,
+          quickTweak: { sizeMultiplier: 1, speedMultiplier: 1, durationSec: 16 },
+          onChangeAdsMode: () => {},
+          isFullscreen: false,
+          comprehensive: IDLE_COMPREHENSIVE_STATE,
+          activePlaylist: null,
+          tunerSession: sniperTuner,
+          onStartSingle: () => {},
+          onStartComprehensive: () => {},
+          onOpenTuner: () => {},
+          onResume: () => {},
+          onRestart: () => {},
+          onStopToIdle: () => {},
+          onOpenSettings: () => {},
+          onToggleFullscreen: () => {},
+          onCancelSession: () => {},
+        }),
+      );
+      expect(
+        CJK_REGEX.test(tunerHudHtml),
+        `Expected zero CJK in en-US Sniper Tuner HUD (phase=${phase})`,
+      ).toBe(false);
+    }
+
+    // 3. Draft SettingsModal (AudioTab) & ModalShell while documentElement.lang is still 'zh-CN' (before Save)
+    withHeadlessBrowserDom((dom) => {
+      dom.setDocumentLang('zh-CN');
+
+      const draftSettingsHtml = renderToStaticMarkup(
+        React.createElement(SettingsModal, {
+          open: true,
+          settings: enSettings,
+          initialTab: 'audio',
+          onClose: () => {},
+          onSave: () => {},
+          onResetAllData: () => {},
+          onOpenConverter: () => {},
+          onTestSound: () => {},
+        }),
+      );
+      expect(draftSettingsHtml).toContain('aria-label="Close dialog"');
+      expect(draftSettingsHtml).toContain('aria-label="Settings categories"');
+      expect(
+        CJK_REGEX.test(draftSettingsHtml),
+        'Expected zero CJK in draft en-US SettingsModal AudioTab even when document.documentElement.lang is zh-CN',
+      ).toBe(false);
+
+      const modalShellHtml = renderToStaticMarkup(
+        React.createElement(ModalShell, {
+          open: true,
+          lang: 'en-US',
+          title: 'Sensitivity Tuner',
+          onClose: () => {},
+          children: React.createElement('div', null, 'Blind Test Content'),
+        }),
+      );
+      expect(modalShellHtml).toContain('aria-label="Close dialog"');
+      expect(CJK_REGEX.test(modalShellHtml)).toBe(false);
+    });
+
+    // 4. All 30 3D greybox routes render strictly English-only floating & teaching ghost placards in en-US
+    for (const route of PREAIM_ROUTES) {
+      const handle = buildPreaimMapScene(route, DEFAULT_SETTINGS.scene, {
+        teachingMode: true,
+        activeWaypointIdx: 0,
+        nextAngleId: route.angles[0].id,
+        language: 'en-US',
+      });
+      const placardGroup = handle.group.getObjectByName('preaim-placards')!;
+      const staticTexts = (placardGroup.userData.placardTexts as string[]) ?? [];
+      expect(staticTexts.length).toBeGreaterThan(0);
+      for (const text of staticTexts) {
+        expect(
+          CJK_REGEX.test(text),
+          `Expected zero CJK in en-US 3D placard "${text}" on route ${route.id}`,
+        ).toBe(false);
+      }
+
+      const teachingGroup = handle.group.getObjectByName('preaim-teaching-guides')!;
+      const ghostPlacard = teachingGroup.children[teachingGroup.children.length - 1];
+      for (const angle of route.angles) {
+        handle.updateTeachingState({
+          teachingMode: true,
+          activeWaypointIdx: angle.waypointIndex,
+          nextAngleId: angle.id,
+          language: 'en-US',
+        });
+        const ghostText = String(ghostPlacard.userData.placardText ?? '');
+        expect(ghostText.length).toBeGreaterThan(3);
+        expect(
+          CJK_REGEX.test(ghostText),
+          `Expected zero CJK in en-US 3D ghost placard "${ghostText}" on route ${route.id}`,
+        ).toBe(false);
+      }
+      handle.dispose();
+    }
   });
 });
