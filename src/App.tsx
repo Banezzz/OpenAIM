@@ -899,7 +899,11 @@ export default function App(): React.ReactElement {
     setTunerSession(null);
     applyStandardOverrides(activeScenarioRef.current.id, false);
     engineRef.current?.stopToIdle();
-    showToast('已退出当前连续训练流程');
+    showToast(
+      settingsRef.current.display.language === 'en-US'
+        ? 'Exited active training session'
+        : '已退出当前连续训练流程',
+    );
   }, [applyStandardOverrides, showToast]);
 
   // Settings update helpers
@@ -1007,10 +1011,18 @@ export default function App(): React.ReactElement {
           ...prev,
           game: { ...prev.game, sniperMultiplier: rounded },
         }));
-        showToast(`已应用狙击开镜倍率 ${rounded.toFixed(3)}×`);
+        showToast(
+          settingsRef.current.display.language === 'en-US'
+            ? `Applied sniper scope multiplier ${rounded.toFixed(3)}×`
+            : `已应用狙击开镜倍率 ${rounded.toFixed(3)}×`,
+        );
       } else {
         updateActiveSens(rounded);
-        showToast(`已应用推荐灵敏度 ${rounded.toFixed(3)}`);
+        showToast(
+          settingsRef.current.display.language === 'en-US'
+            ? `Applied recommended sensitivity ${rounded.toFixed(3)}`
+            : `已应用推荐灵敏度 ${rounded.toFixed(3)}`,
+        );
       }
       engineRef.current?.setRunOverrides(null);
       setTunerSession(null);
@@ -1628,7 +1640,11 @@ export default function App(): React.ReactElement {
               setSettings(next);
               setQuickTweak((prev) => ({ ...prev, durationSec: next.training.defaultDurationSec }));
               setActiveModal(null);
-              showToast('设置已保存并实时生效');
+              showToast(
+                next.display.language === 'en-US'
+                  ? 'Settings saved and applied'
+                  : '设置已保存并实时生效',
+              );
             }}
             onResetAllData={handleResetAllData}
             onOpenConverter={openConverter}

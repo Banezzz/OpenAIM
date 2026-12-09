@@ -11,13 +11,14 @@ import {
   type PreaimMapRoute,
   type PreaimRampSpec,
 } from '../core/preaimMaps';
-import type { SceneSettings } from '../core/types';
+import type { AppLanguage, SceneSettings } from '../core/types';
 
 export interface PreaimTeachingStateOptions {
   teachingMode?: boolean;
   activeWaypointIdx?: number;
   nextAngleId?: string | null;
   clearedAngleIds?: ReadonlySet<string> | readonly string[];
+  language?: AppLanguage;
 }
 
 export interface PreaimMapSceneHandle {
@@ -62,6 +63,8 @@ export function buildPreaimMapScene(
   guideGroup.name = 'preaim-waypoints';
   const placardGroup = new THREE.Group();
   placardGroup.name = 'preaim-placards';
+  const placardTexts: string[] = [];
+  placardGroup.userData.placardTexts = placardTexts;
   const teachingGroup = new THREE.Group();
   teachingGroup.name = 'preaim-teaching-guides';
 
@@ -96,6 +99,9 @@ export function buildPreaimMapScene(
 
   const mapMeta = getPreaimMapById(route.mapId);
   const accentHex = route.accentHex || mapMeta.accentHex;
+  let activeLanguage: AppLanguage = options?.language ?? 'zh-CN';
+  const formatPlacardText = (zh: string, en: string): string =>
+    activeLanguage === 'en-US' ? en : `${zh} · ${en}`;
 
   // Live-updatable core greybox PBR materials
   const floorMat = trackMat(
@@ -327,7 +333,7 @@ export function buildPreaimMapScene(
 
     if (zone.labelZh && zone.labelEn) {
       addFloatingPlacard(
-        `${zone.labelZh} · ${zone.labelEn}`,
+        formatPlacardText(zone.labelZh, zone.labelEn),
         cx,
         Math.max(route.baseFloorY, y) + 0.38,
         zone.zRange[1] - 0.25,
@@ -429,7 +435,7 @@ export function buildPreaimMapScene(
 
     if (ramp.labelZh && ramp.labelEn) {
       addFloatingPlacard(
-        `${ramp.labelZh} · ${ramp.labelEn}`,
+        formatPlacardText(ramp.labelZh, ramp.labelEn),
         cx,
         Math.max(ramp.yAtMin, ramp.yAtMax) + 0.45,
         cz,
@@ -597,7 +603,14 @@ export function buildPreaimMapScene(
           ? bottomY + 2.45
           : Math.min(ceilingY - 0.65, topY + 0.36);
       const labelZ = cz + d * 0.5 + 0.06;
-      addFloatingPlacard(`${spec.labelZh} · ${spec.labelEn}`, cx, labelY, labelZ, accentHex, 1.48);
+      addFloatingPlacard(
+        formatPlacardText(spec.labelZh, spec.labelEn),
+        cx,
+        labelY,
+        labelZ,
+        accentHex,
+        1.48,
+      );
     }
   }
 
@@ -612,6 +625,7 @@ export function buildPreaimMapScene(
     borderHex: string,
     worldWidth = 1.5,
   ): THREE.Mesh | null {
+    placardTexts.push(text);
     const tex = createCalloutPlacardTexture(text, borderHex);
     if (!tex) return null;
     trackTex(tex);
@@ -628,6 +642,7 @@ export function buildPreaimMapScene(
     const mesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(worldWidth, worldHeight)), mat);
     mesh.position.set(x, y, z);
     mesh.renderOrder = 2;
+    mesh.userData.placardText = text;
     placardGroup.add(mesh);
     return mesh;
   }
@@ -920,18 +935,20 @@ export function buildPreaimMapScene(
 
     peekSpotRingMesh.position.set(px, py + 0.024, pz);
 
-    // Redraw dynamic ghost callout texture only when target angle changes
+    // Redraw dynamic ghost callout texture only when target angle or language changes
     ghostPlacardMesh.position.set(head.x, head.y + 0.42, head.z);
     ghostPlacardMesh.rotation.y = targetAngle.facingYawRad;
-    if (ghostCanvas && ghostPlacardTex && lastRenderedAngleId !== targetAngle.id) {
-      const idxTag = `#${String(targetAngle.order).padStart(2, '0')}`;
-      drawCalloutPlacardCanvas(
-        ghostCanvas,
-        `${idxTag} ${targetAngle.calloutZh} · ${targetAngle.calloutEn.toUpperCase()}`,
-        '#22D3EE',
-      );
+    const idxTag = `#${String(targetAngle.order).padStart(2, '0')}`;
+    const ghostText =
+      activeLanguage === 'en-US'
+        ? `${idxTag} ${targetAngle.calloutEn.toUpperCase()}`
+        : `${idxTag} ${targetAngle.calloutZh} · ${targetAngle.calloutEn.toUpperCase()}`;
+    ghostPlacardMesh.userData.placardText = ghostText;
+    const renderCacheKey = `${activeLanguage}::${targetAngle.id}`;
+    if (ghostCanvas && ghostPlacardTex && lastRenderedAngleId !== renderCacheKey) {
+      drawCalloutPlacardCanvas(ghostCanvas, ghostText, '#22D3EE');
       ghostPlacardTex.needsUpdate = true;
-      lastRenderedAngleId = targetAngle.id;
+      lastRenderedAngleId = renderCacheKey;
     }
   };
 
@@ -980,6 +997,9 @@ export function buildPreaimMapScene(
           currentNextAngleId = nextAngleId;
         }
       } else {
+        if (optionsOrTeachingMode.language !== undefined) {
+          activeLanguage = optionsOrTeachingMode.language;
+        }
         if (optionsOrTeachingMode.teachingMode !== undefined) {
           currentTeachingMode = optionsOrTeachingMode.teachingMode;
         }

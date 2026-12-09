@@ -251,20 +251,45 @@ export function ViewportHud({
   const handleContinueSession = onContinueSession ?? onStartSingle;
 
   const nextSessionLabel = isComprehensivePending
-    ? `继续下一项 (${comprehensiveNextNum}/${comprehensive.scenarioIds.length})`
+    ? pick(
+        lang,
+        `继续下一项 (${comprehensiveNextNum}/${comprehensive.scenarioIds.length})`,
+        `Next Drill (${comprehensiveNextNum}/${comprehensive.scenarioIds.length})`,
+      )
     : isPlaylistPending
-      ? `继续下一项 (${playlistNextNum}/${activePlaylist.expandedQueue.length})`
+      ? pick(
+          lang,
+          `继续下一项 (${playlistNextNum}/${activePlaylist.expandedQueue.length})`,
+          `Next Step (${playlistNextNum}/${activePlaylist.expandedQueue.length})`,
+        )
       : null;
 
+  const tunerWhichLabel = tunerSession?.stage === 'trial_b' ? 'B' : 'A';
   const sessionBannerText = isTunerTrial
-    ? `盲测第 ${tunerSession.currentRound}/${tunerSession.totalRounds} 轮 · 灵敏度 ${tunerSession.stage === 'trial_b' ? 'B' : 'A'}（已隐藏数值）`
+    ? pick(
+        lang,
+        `盲测第 ${tunerSession.currentRound}/${tunerSession.totalRounds} 轮 · 灵敏度 ${tunerWhichLabel}（已隐藏数值）`,
+        `Blind Round ${tunerSession.currentRound}/${tunerSession.totalRounds} · Sensitivity ${tunerWhichLabel} (Value Hidden)`,
+      )
     : isComprehensiveActive
       ? isComprehensivePending
-        ? `综合测试 · 待继续 ${comprehensiveNextNum}/${comprehensive.scenarioIds.length}`
-        : `综合测试 · ${comprehensive.currentIndex + 1}/${comprehensive.scenarioIds.length} ${scenario.name}`
+        ? pick(
+            lang,
+            `综合测试 · 待继续 ${comprehensiveNextNum}/${comprehensive.scenarioIds.length}`,
+            `Benchmark · Up Next ${comprehensiveNextNum}/${comprehensive.scenarioIds.length}`,
+          )
+        : pick(
+            lang,
+            `综合测试 · ${comprehensive.currentIndex + 1}/${comprehensive.scenarioIds.length} ${scenario.name}`,
+            `Benchmark · ${comprehensive.currentIndex + 1}/${comprehensive.scenarioIds.length} ${scenario.name}`,
+          )
       : isPlaylistActive
         ? isPlaylistPending
-          ? `${activePlaylist.playlist.name} · 待继续 ${playlistNextNum}/${activePlaylist.expandedQueue.length}`
+          ? pick(
+              lang,
+              `${activePlaylist.playlist.name} · 待继续 ${playlistNextNum}/${activePlaylist.expandedQueue.length}`,
+              `${activePlaylist.playlist.name} · Up Next ${playlistNextNum}/${activePlaylist.expandedQueue.length}`,
+            )
           : `${activePlaylist.playlist.name} · ${activePlaylist.currentIndex + 1}/${activePlaylist.expandedQueue.length} ${activePlaylist.expandedQueue[activePlaylist.currentIndex]?.label ?? scenario.name}`
         : null;
 
@@ -355,10 +380,10 @@ export function ViewportHud({
           ? `${rawWarningLabel} ▶`
           : `▲ ${rawWarningLabel}`
     : warningDir === 'left'
-      ? '◀ 左侧闪光 · 快背身!'
+      ? pick(lang, '◀ 左侧闪光 · 快背身!', '◀ Flash Left · Turn Away!')
       : warningDir === 'right'
-        ? '右侧闪光 · 快背身! ▶'
-        : '▲ 高闪预警 · 快背身!';
+        ? pick(lang, '右侧闪光 · 快背身! ▶', 'Flash Right · Turn Away! ▶')
+        : pick(lang, '▲ 高闪预警 · 快背身!', '▲ High Flash · Turn Away!');
   const blindAlpha = clamp(hud.flashState.blindAlpha, 0, 1);
   const blindCurtainColor = settings.flash.darkFlash
     ? '#090C10'
@@ -366,7 +391,12 @@ export function ViewportHud({
   const flashFeedback = hud.flashState.feedbackText;
   const flashFeedbackSuccess =
     flashFeedback !== null &&
-    (flashFeedback.includes('✓') || flashFeedback.includes('成功') || flashFeedback.includes('背闪'));
+    (flashFeedback.includes('✓') ||
+      flashFeedback.includes('成功') ||
+      flashFeedback.includes('背闪') ||
+      flashFeedback.includes('免盲') ||
+      flashFeedback.toLowerCase().includes('dodged') ||
+      flashFeedback.toLowerCase().includes('blocked'));
 
   const preStartQuickBar =
     !isTunerTrial && !isComprehensivePending && !isPlaylistPending ? (
@@ -771,7 +801,11 @@ export function ViewportHud({
             {showMetronomePulse && (
               <div
                 className="flex items-center gap-1.5 rounded-lg border border-teal-400/25 bg-[#0A0F15]/70 px-2.5 py-1.5 backdrop-blur-xs"
-                title={`节拍器已开启 · ${metronomeBpm} BPM`}
+                title={pick(
+                  lang,
+                  `节拍器已开启 · ${metronomeBpm} BPM`,
+                  `Metronome active · ${metronomeBpm} BPM`,
+                )}
               >
                 <span
                   className="h-2 w-2 rounded-full"
@@ -811,7 +845,11 @@ export function ViewportHud({
                 className="flex items-center gap-1.5 text-[9.5px] font-bold tracking-wider"
                 title={
                   isRawInputFallback
-                    ? '浏览器未授予 unadjustedMovement 原始鼠标输入，当前回退至系统指针通道'
+                    ? pick(
+                        lang,
+                        '浏览器未授予 unadjustedMovement 原始鼠标输入，当前回退至系统指针通道',
+                        'Browser did not grant unadjustedMovement raw input; falling back to standard pointer input',
+                      )
                     : undefined
                 }
               >
@@ -828,7 +866,7 @@ export function ViewportHud({
                   }}
                 >
                   {isRawInputFallback
-                    ? 'BROWSER (原始输入未生效)'
+                    ? pick(lang, 'BROWSER (原始输入未生效)', 'BROWSER (Raw Input Inactive)')
                     : hud.rawInputActive
                       ? 'RAW INPUT'
                       : 'BROWSER'}
@@ -837,9 +875,17 @@ export function ViewportHud({
               {isBelowTargetHz && (
                 <span
                   className="rounded border border-amber-400/40 bg-amber-500/18 px-1.5 py-0.5 text-[9.5px] font-semibold leading-none text-amber-200"
-                  title={`当前帧率低于目标刷新率 ${monitorHz}Hz 的 72%，可在设置中调低渲染倍率`}
+                  title={pick(
+                    lang,
+                    `当前帧率低于目标刷新率 ${monitorHz}Hz 的 72%，可在设置中调低渲染倍率`,
+                    `Frame rate is below 72% of target ${monitorHz}Hz; consider lowering render scale in Settings`,
+                  )}
                 >
-                  低于 {monitorHz}Hz · 可降渲染倍率
+                  {pick(
+                    lang,
+                    `低于 ${monitorHz}Hz · 可降渲染倍率`,
+                    `Below ${monitorHz}Hz · Lower Render Scale`,
+                  )}
                 </span>
               )}
             </div>
@@ -920,8 +966,16 @@ export function ViewportHud({
                 />
                 <span className="whitespace-nowrap">
                   {isPointerLockError
-                    ? '鼠标锁定被浏览器拦截 · 点击靶场画面重试'
-                    : '点击靶场画面锁定鼠标开始瞄准'}
+                    ? pick(
+                        lang,
+                        '鼠标锁定被浏览器拦截 · 点击靶场画面重试',
+                        'Pointer lock blocked by browser · Click viewport to retry',
+                      )
+                    : pick(
+                        lang,
+                        '点击靶场画面锁定鼠标开始瞄准',
+                        'Click the range viewport to lock mouse and start aiming',
+                      )}
                 </span>
               </div>
             )}
@@ -942,7 +996,7 @@ export function ViewportHud({
                     boxShadow: `0 0 10px ${hud.decisionCueHex}`,
                   }}
                 />
-                <span>击破同色目标</span>
+                <span>{pick(lang, '击破同色目标', 'Shoot Matching Color')}</span>
               </div>
             )}
           </div>
@@ -1025,7 +1079,11 @@ export function ViewportHud({
                             color: '#FCD34D',
                           }
                     }
-                    title={`对比历史最佳 ${Math.round(hud.pbTargetScore)} 分的实时进度差`}
+                    title={pick(
+                      lang,
+                      `对比历史最佳 ${Math.round(hud.pbTargetScore)} 分的实时进度差`,
+                      `Live pace delta against Personal Best (${Math.round(hud.pbTargetScore)} pts)`,
+                    )}
                   >
                     PB {isPbAhead ? '+' : ''}
                     {pbDeltaNormalized}
@@ -1089,7 +1147,7 @@ export function ViewportHud({
             className="animate-pulse rounded-full border border-[#FF4655]/75 bg-[#0A0F15]/78 px-3 py-1.5 text-xs font-bold tracking-wide text-[#FFE4E6] backdrop-blur-sm"
             style={{ boxShadow: '0 0 18px rgba(255, 70, 85, 0.38)' }}
           >
-            ◀ 左侧目标
+            {pick(lang, '◀ 左侧目标', '◀ Target Left')}
           </div>
         </div>
       )}
@@ -1099,7 +1157,7 @@ export function ViewportHud({
             className="animate-pulse rounded-full border border-[#FF4655]/75 bg-[#0A0F15]/78 px-3 py-1.5 text-xs font-bold tracking-wide text-[#FFE4E6] backdrop-blur-sm"
             style={{ boxShadow: '0 0 18px rgba(255, 70, 85, 0.38)' }}
           >
-            右侧目标 ▶
+            {pick(lang, '右侧目标 ▶', 'Target Right ▶')}
           </div>
         </div>
       )}
@@ -1112,7 +1170,7 @@ export function ViewportHud({
             className="animate-pulse whitespace-nowrap rounded-full border border-teal-400/75 bg-[#0A0F15]/82 px-3.5 py-1.5 text-xs font-bold tracking-wide text-teal-100 backdrop-blur-sm"
             style={{ boxShadow: '0 0 18px rgba(45, 212, 191, 0.35)' }}
           >
-            ⟲ 目标在身后 (180°)
+            {pick(lang, '⟲ 目标在身后 (180°)', '⟲ Target Behind (180°)')}
           </div>
         </div>
       )}
@@ -1122,14 +1180,18 @@ export function ViewportHud({
         <div className="pointer-events-none absolute left-1/2 top-[64%] z-30 -translate-x-1/2">
           {hud.detectionWaiting ? (
             <div className="whitespace-nowrap rounded-full border border-white/10 bg-[#0A0F15]/58 px-3.5 py-1 text-[11.5px] font-medium tracking-wide text-slate-300/90 backdrop-blur-xs">
-              保持专注 · 目标亮起瞬间点击任意左键（勿抢跑）
+              {pick(
+                lang,
+                '保持专注 · 目标亮起瞬间点击任意左键（勿抢跑）',
+                'Stay focused · Left-click the instant the orb lights up (no false starts)',
+              )}
             </div>
           ) : (
             <div
               className="rounded-full border border-teal-300/85 bg-teal-500/30 px-4 py-1 text-sm font-extrabold tracking-[0.12em] text-teal-50 shadow-lg backdrop-blur-sm"
               style={{ boxShadow: '0 0 20px rgba(45, 212, 191, 0.5)' }}
             >
-              点！
+              {pick(lang, '点！', 'CLICK!')}
             </div>
           )}
         </div>
@@ -1245,7 +1307,9 @@ export function ViewportHud({
                   color: hud.counterStrafeClean ? '#2DD4BF' : '#FB7185',
                 }}
               >
-                {hud.counterStrafeClean ? '● 急停稳定' : '● 跑打偏移'}
+                {hud.counterStrafeClean
+                  ? pick(lang, '● 急停稳定', '● Settled')
+                  : pick(lang, '● 跑打偏移', '● Moving Spread')}
               </span>
               <span className="font-mono-num text-slate-300">
                 {hud.playerSpeed.toFixed(1)} m/s
@@ -1349,7 +1413,11 @@ export function ViewportHud({
 
       {/* Idle tactical start overlay matching mslab.gg */}
       {hud.phase === 'idle' && !hud.scatterCloudVisible && (
-        <div className="pointer-events-none absolute inset-0 z-[25] flex flex-col items-center justify-center bg-gradient-to-b from-[#0A0F15]/25 via-[#0A0F15]/48 to-[#0A0F15]/35 px-6 text-center">
+        <div
+          className={`pointer-events-none absolute inset-0 z-[25] flex flex-col items-center justify-center bg-gradient-to-b from-[#0A0F15]/25 via-[#0A0F15]/48 to-[#0A0F15]/35 px-6 text-center ${
+            isPreaimCorridor ? 'pt-20 pb-4' : ''
+          }`}
+        >
           <div
             className={`flex flex-col items-center ${
               isPreaimCorridor ? 'max-w-4xl' : 'max-w-xl'
@@ -1361,13 +1429,25 @@ export function ViewportHud({
                   className="text-[11px] font-bold tracking-[0.16em]"
                   style={{ color: '#2DD4BF' }}
                 >
-                  灵敏度盲测 · 第 {tunerSession.currentRound}/{tunerSession.totalRounds} 轮
+                  {pick(
+                    lang,
+                    `灵敏度盲测 · 第 ${tunerSession.currentRound}/${tunerSession.totalRounds} 轮`,
+                    `BLIND SENSITIVITY TUNER · ROUND ${tunerSession.currentRound}/${tunerSession.totalRounds}`,
+                  )}
                 </span>
                 <h1 className="mt-2 text-3xl font-extrabold tracking-tight text-white sm:text-[34px]">
-                  测试 灵敏度 {tunerSession.stage === 'trial_b' ? 'B' : 'A'}
+                  {pick(
+                    lang,
+                    `测试 灵敏度 ${tunerWhichLabel}`,
+                    `Trial Sensitivity ${tunerWhichLabel}`,
+                  )}
                 </h1>
                 <p className="mt-2.5 max-w-md text-xs leading-relaxed text-slate-300 sm:text-[13px]">
-                  当前档位数值已隐藏。请专注完成本轮「{scenario.name}」，对比两档手感后做出选择。
+                  {pick(
+                    lang,
+                    `当前档位数值已隐藏。请专注完成本轮「${scenario.name}」，对比两档手感后做出选择。`,
+                    `Exact sensitivity value is hidden. Focus on "${scenario.name}" and compare the feel of Trial A vs Trial B.`,
+                  )}
                 </p>
                 <div className="pointer-events-auto mt-6 flex flex-wrap items-center justify-center gap-3">
                   <button
@@ -1377,7 +1457,11 @@ export function ViewportHud({
                   >
                     <Play className="h-4 w-4 fill-current" />
                     <span>
-                      开始测试 灵敏度 {tunerSession.stage === 'trial_b' ? 'B' : 'A'}
+                      {pick(
+                        lang,
+                        `开始测试 灵敏度 ${tunerWhichLabel}`,
+                        `Start Trial Sensitivity ${tunerWhichLabel}`,
+                      )}
                     </span>
                   </button>
                 </div>
@@ -1386,7 +1470,7 @@ export function ViewportHud({
                   onClick={onCancelSession}
                   className="pointer-events-auto mt-4 cursor-pointer text-xs font-medium text-slate-400 transition-colors hover:text-white"
                 >
-                  退出盲测流程
+                  {pick(lang, '退出盲测流程', 'Exit Blind Tuner')}
                 </button>
               </>
             ) : isComprehensiveActive ? (
@@ -1396,21 +1480,41 @@ export function ViewportHud({
                   style={{ color: 'var(--accent-red)' }}
                 >
                   {isComprehensivePending
-                    ? `综合测试 · 已完成 ${comprehensive.currentIndex + 1}/${comprehensive.scenarioIds.length} 项`
-                    : `综合测试 · 第 ${comprehensive.currentIndex + 1}/${comprehensive.scenarioIds.length} 项`}
+                    ? pick(
+                        lang,
+                        `综合测试 · 已完成 ${comprehensive.currentIndex + 1}/${comprehensive.scenarioIds.length} 项`,
+                        `BENCHMARK · COMPLETED ${comprehensive.currentIndex + 1}/${comprehensive.scenarioIds.length}`,
+                      )
+                    : pick(
+                        lang,
+                        `综合测试 · 第 ${comprehensive.currentIndex + 1}/${comprehensive.scenarioIds.length} 项`,
+                        `BENCHMARK · DRILL ${comprehensive.currentIndex + 1}/${comprehensive.scenarioIds.length}`,
+                      )}
                 </span>
                 <h1 className="mt-2 text-3xl font-extrabold tracking-tight text-white sm:text-[34px]">
                   {isComprehensivePending
-                    ? `准备进入第 ${comprehensiveNextNum} 项`
+                    ? pick(
+                        lang,
+                        `准备进入第 ${comprehensiveNextNum} 项`,
+                        `Ready for Drill ${comprehensiveNextNum}`,
+                      )
                     : comprehensive.currentIndex === 0
-                      ? '开始鼠标掌控测试'
+                      ? pick(lang, '开始鼠标掌控测试', 'Start Mouse Control Benchmark')
                       : scenario.name}
                 </h1>
                 <p className="mt-2.5 max-w-md text-xs leading-relaxed text-slate-300 sm:text-[13px]">
                   {isComprehensivePending
-                    ? `上一项「${scenario.name}」已完成，点击下方按钮加载并开始下一项测试。`
+                    ? pick(
+                        lang,
+                        `上一项「${scenario.name}」已完成，点击下方按钮加载并开始下一项测试。`,
+                        `Completed "${scenario.name}". Click below to load and begin the next benchmark drill.`,
+                      )
                     : comprehensive.currentIndex === 0
-                      ? '依次完成四目标、人物跟枪、三目标、单球连击和反应单球。系统将综合分析点击精度、持续追踪、连续定位与视觉反应，完成后给出灵敏度建议。'
+                      ? pick(
+                          lang,
+                          '依次完成四目标、人物跟枪、三目标、单球连击和反应单球。系统将综合分析点击精度、持续追踪、连续定位与视觉反应，完成后给出灵敏度建议。',
+                          'Complete Four Targets, Bot Tracking, Three Targets, Single Chain, and Reaction Orb in sequence for a full biomechanics & sensitivity diagnosis.',
+                        )
                       : scenario.description}
                 </p>
                 {isPreaimCorridor && (
@@ -1426,12 +1530,12 @@ export function ViewportHud({
                     isOverPeek={false}
                     interactive={Boolean(onSelectPreaimRoute || onTogglePreaimTeaching)}
                     compact={false}
-                    className="mt-3.5"
+                    className="mt-2.5"
                   />
                 )}
 
                 {preStartQuickBar}
-                <div className="pointer-events-auto mt-5 flex flex-wrap items-center justify-center gap-3">
+                <div className="pointer-events-auto mt-4 flex flex-wrap items-center justify-center gap-3">
                   <button
                     type="button"
                     onClick={isComprehensivePending ? handleContinueSession : onStartSingle}
@@ -1440,8 +1544,16 @@ export function ViewportHud({
                     <Play className="h-4 w-4 fill-current" />
                     <span>
                       {isComprehensivePending
-                        ? `继续下一项 (${comprehensiveNextNum}/${comprehensive.scenarioIds.length})`
-                        : `开始第 ${comprehensive.currentIndex + 1} 项`}
+                        ? pick(
+                            lang,
+                            `继续下一项 (${comprehensiveNextNum}/${comprehensive.scenarioIds.length})`,
+                            `Next Drill (${comprehensiveNextNum}/${comprehensive.scenarioIds.length})`,
+                          )
+                        : pick(
+                            lang,
+                            `开始第 ${comprehensive.currentIndex + 1} 项`,
+                            `Start Drill ${comprehensive.currentIndex + 1}`,
+                          )}
                     </span>
                   </button>
                 </div>
@@ -1450,7 +1562,7 @@ export function ViewportHud({
                   onClick={onCancelSession}
                   className="pointer-events-auto mt-4 cursor-pointer text-xs font-medium text-slate-400 transition-colors hover:text-white"
                 >
-                  退出综合测试
+                  {pick(lang, '退出综合测试', 'Exit Benchmark')}
                 </button>
               </>
             ) : isPlaylistActive ? (
@@ -1460,19 +1572,31 @@ export function ViewportHud({
                   style={{ color: 'var(--accent-red)' }}
                 >
                   {isPlaylistPending
-                    ? `训练清单 · ${activePlaylist.playlist.name} (${playlistNextNum}/${activePlaylist.expandedQueue.length})`
-                    : `训练清单 · ${activePlaylist.playlist.name} (${activePlaylist.currentIndex + 1}/${activePlaylist.expandedQueue.length})`}
+                    ? pick(
+                        lang,
+                        `训练清单 · ${activePlaylist.playlist.name} (${playlistNextNum}/${activePlaylist.expandedQueue.length})`,
+                        `PLAYLIST · ${activePlaylist.playlist.name} (${playlistNextNum}/${activePlaylist.expandedQueue.length})`,
+                      )
+                    : pick(
+                        lang,
+                        `训练清单 · ${activePlaylist.playlist.name} (${activePlaylist.currentIndex + 1}/${activePlaylist.expandedQueue.length})`,
+                        `PLAYLIST · ${activePlaylist.playlist.name} (${activePlaylist.currentIndex + 1}/${activePlaylist.expandedQueue.length})`,
+                      )}
                 </span>
                 <h1 className="mt-2 text-3xl font-extrabold tracking-tight text-white sm:text-[34px]">
                   {isPlaylistPending
                     ? activePlaylist.expandedQueue[activePlaylist.currentIndex + 1]?.label ??
-                      `准备进入第 ${playlistNextNum} 项`
+                      pick(lang, `准备进入第 ${playlistNextNum} 项`, `Ready for Step ${playlistNextNum}`)
                     : activePlaylist.expandedQueue[activePlaylist.currentIndex]?.label ??
                       scenario.name}
                 </h1>
                 <p className="mt-2.5 max-w-md text-xs leading-relaxed text-slate-300 sm:text-[13px]">
                   {isPlaylistPending
-                    ? `上一项「${activePlaylist.expandedQueue[activePlaylist.currentIndex]?.label ?? scenario.name}」已完成，点击下方按钮继续下一项训练。`
+                    ? pick(
+                        lang,
+                        `上一项「${activePlaylist.expandedQueue[activePlaylist.currentIndex]?.label ?? scenario.name}」已完成，点击下方按钮继续下一项训练。`,
+                        `Completed "${activePlaylist.expandedQueue[activePlaylist.currentIndex]?.label ?? scenario.name}". Click below to start the next playlist step.`,
+                      )
                     : scenario.description}
                 </p>
                 {isPreaimCorridor && (
@@ -1488,12 +1612,12 @@ export function ViewportHud({
                     isOverPeek={false}
                     interactive={Boolean(onSelectPreaimRoute || onTogglePreaimTeaching)}
                     compact={false}
-                    className="mt-3.5"
+                    className="mt-2.5"
                   />
                 )}
 
                 {preStartQuickBar}
-                <div className="pointer-events-auto mt-5 flex flex-wrap items-center justify-center gap-3">
+                <div className="pointer-events-auto mt-4 flex flex-wrap items-center justify-center gap-3">
                   <button
                     type="button"
                     onClick={isPlaylistPending ? handleContinueSession : onStartSingle}
@@ -1502,8 +1626,16 @@ export function ViewportHud({
                     <Play className="h-4 w-4 fill-current" />
                     <span>
                       {isPlaylistPending
-                        ? `继续下一项 (${playlistNextNum}/${activePlaylist.expandedQueue.length})`
-                        : `开始第 ${activePlaylist.currentIndex + 1} 项`}
+                        ? pick(
+                            lang,
+                            `继续下一项 (${playlistNextNum}/${activePlaylist.expandedQueue.length})`,
+                            `Next Step (${playlistNextNum}/${activePlaylist.expandedQueue.length})`,
+                          )
+                        : pick(
+                            lang,
+                            `开始第 ${activePlaylist.currentIndex + 1} 项`,
+                            `Start Step ${activePlaylist.currentIndex + 1}`,
+                          )}
                     </span>
                   </button>
                 </div>
@@ -1512,7 +1644,7 @@ export function ViewportHud({
                   onClick={onCancelSession}
                   className="pointer-events-auto mt-4 cursor-pointer text-xs font-medium text-slate-400 transition-colors hover:text-white"
                 >
-                  退出训练清单
+                  {pick(lang, '退出训练清单', 'Exit Playlist')}
                 </button>
               </>
             ) : (
@@ -1542,10 +1674,20 @@ export function ViewportHud({
                   )}
                 </div>
 
-                <h1 className="mt-2 text-3xl font-extrabold tracking-tight text-white sm:text-[36px]">
+                <h1
+                  className={`mt-1.5 font-extrabold tracking-tight text-white ${
+                    isPreaimCorridor
+                      ? 'text-2xl sm:text-[30px]'
+                      : 'mt-2 text-3xl sm:text-[36px]'
+                  }`}
+                >
                   {scenario.name}
                 </h1>
-                <p className="mt-2.5 max-w-md text-xs leading-relaxed text-slate-300 sm:text-[13px]">
+                <p
+                  className={`max-w-lg text-xs leading-relaxed text-slate-300 sm:text-[13px] ${
+                    isPreaimCorridor ? 'mt-1.5' : 'mt-2.5 max-w-md'
+                  }`}
+                >
                   {scenario.description}
                 </p>
 
@@ -1562,7 +1704,7 @@ export function ViewportHud({
                     isOverPeek={false}
                     interactive={Boolean(onSelectPreaimRoute || onTogglePreaimTeaching)}
                     compact={false}
-                    className="mt-3.5"
+                    className="mt-2.5"
                   />
                 )}
 

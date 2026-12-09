@@ -632,6 +632,7 @@ export class AimEngine {
     if (this.disposed) return;
     const prevFpsCap = this.settings.display.fpsCap;
     const prevChaos = Boolean(this.settings.flash.chaosMode);
+    const prevLanguage = this.settings.display.language;
     const prevPreaimRouteId = this.settings.training.preaimRouteId;
     const prevPreaimTeaching = Boolean(this.settings.training.preaimTeachingMode);
     this.settings = structuredClone(settings);
@@ -642,6 +643,7 @@ export class AimEngine {
     if (this.isPreaimCorridorMode()) {
       const nextRouteId = this.settings.training.preaimRouteId;
       const nextTeaching = Boolean(this.settings.training.preaimTeachingMode);
+      const nextLanguage = this.settings.display.language;
       if (nextRouteId !== prevPreaimRouteId) {
         const nextRoute = this.getActivePreaimRoute();
         this.preaimRouteCoverBoxes = computeRouteCoverBoxes(nextRoute);
@@ -661,6 +663,14 @@ export class AimEngine {
         this.resetPlayerTransform(forIdle);
         this.spawnPreaimRouteTargets(forIdle);
         this.applyCameraTransform(forIdle ? this.idleTimeSec : 0);
+      } else if (nextLanguage !== prevLanguage) {
+        // Non-destructively rebuild 3D greybox placards in the new language while preserving run state
+        const activeRoute = this.getActivePreaimRoute();
+        this.sceneBuilder.setPreaimRoute(
+          activeRoute,
+          this.settings.scene,
+          this.buildPreaimTeachingOptions(activeRoute),
+        );
       } else if (nextTeaching !== prevPreaimTeaching) {
         this.syncPreaimTeachingState();
       }
@@ -1423,6 +1433,7 @@ export class AimEngine {
     activeWaypointIdx: number;
     nextAngleId: string | null;
     clearedAngleIds: ReadonlySet<string>;
+    language: AppSettings['display']['language'];
   } {
     const nextAngle = route.angles.find((a) => !this.preaimClearedAngleIds.has(a.id)) ?? null;
     const wpIdx = nextAngle
@@ -1433,6 +1444,7 @@ export class AimEngine {
       activeWaypointIdx: wpIdx,
       nextAngleId: nextAngle ? nextAngle.id : null,
       clearedAngleIds: this.preaimClearedAngleIds,
+      language: this.settings.display.language,
     };
   }
 
@@ -5776,10 +5788,11 @@ export class AimEngine {
     this.flashesTotal += 1;
     this.lastBlindTintHex = this.settings.flash.darkFlash ? '#090C10' : orb.blindTintHex;
 
+    const isEn = this.settings.display.language === 'en-US';
     switch (evaluation.outcome) {
       case 'occluded':
         this.flashesDodged += 1;
-        this.flashFeedbackText = '掩体遮挡免盲！';
+        this.flashFeedbackText = isEn ? 'Cover blocked flash!' : '掩体遮挡免盲！';
         this.flashFeedbackTimerSec = 1.35;
         this.audio.playFlashDodge();
         break;
@@ -5787,7 +5800,7 @@ export class AimEngine {
       case 'dodged':
         this.flashesDodged += 1;
         this.blindAlpha = Math.max(this.blindAlpha, evaluation.blindRatio);
-        this.flashFeedbackText = '成功背闪！';
+        this.flashFeedbackText = isEn ? 'Flash dodged!' : '成功背闪！';
         this.flashFeedbackTimerSec = 1.35;
         this.audio.playFlashDodge();
         break;
@@ -5795,7 +5808,7 @@ export class AimEngine {
       case 'partial':
         this.blindAlpha = Math.max(this.blindAlpha, evaluation.blindRatio);
         this.blindHoldSec = Math.max(this.blindHoldSec, evaluation.holdSec);
-        this.flashFeedbackText = '部分致盲';
+        this.flashFeedbackText = isEn ? 'Partially blinded' : '部分致盲';
         this.flashFeedbackTimerSec = 1.35;
         this.audio.playFlashPop(evaluation.blindRatio, { pan: evaluation.pan }, orb.agent);
         break;
@@ -5803,7 +5816,7 @@ export class AimEngine {
       case 'blind':
         this.blindAlpha = Math.max(this.blindAlpha, evaluation.blindRatio);
         this.blindHoldSec = Math.max(this.blindHoldSec, evaluation.holdSec);
-        this.flashFeedbackText = '全白致盲！';
+        this.flashFeedbackText = isEn ? 'Full blind!' : '全白致盲！';
         this.flashFeedbackTimerSec = 1.45;
         this.audio.playFlashPop(evaluation.blindRatio, { pan: evaluation.pan }, orb.agent);
         break;

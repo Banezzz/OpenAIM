@@ -214,6 +214,7 @@ function SettingsModalInner({
     <ModalShell
       open={open}
       onClose={handleSafeClose}
+      lang={lang}
       darkHeader
       eyebrow="OPENAIM SETTINGS"
       title={tr(lang, 'settings.title')}
@@ -230,7 +231,7 @@ function SettingsModalInner({
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row max-h-[min(680px,calc(92vh-148px))]">
         {/* Left Vertical Tab Rail (horizontal scroll on mobile) */}
         <nav
-          aria-label="设置分类"
+          aria-label={isEn ? 'Settings categories' : '设置分类'}
           className="md:w-44 shrink-0 min-h-0 bg-[var(--bg-subtle)] border-b md:border-b-0 md:border-r border-[var(--border-main)] p-2 flex md:flex-col gap-1 overflow-x-auto md:overflow-y-auto ms-scroll"
         >
           {TAB_ITEMS.map((item) => {
@@ -323,6 +324,7 @@ function SettingsModalInner({
           )}
           {activeTab === 'audio' && (
             <AudioTab
+              lang={lang}
               audio={draft.audio}
               customAudio={customAudio}
               onChange={(audio) => setDraft((prev) => ({ ...prev, audio }))}

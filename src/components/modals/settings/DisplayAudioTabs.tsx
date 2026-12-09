@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { RotateCcw, Swords, Upload, Volume2, X } from 'lucide-react';
 import { computeActualFov } from '../../../core/sensitivity';
 import type {
+  AppLanguage,
   AspectRatioId,
   AudioSettings,
   CustomAudioMap,
@@ -861,12 +862,14 @@ export function DisplayTab({
 }
 
 export function AudioTab({
+  lang,
   audio,
   customAudio,
   onChange,
   onUpdateCustomAudio,
   onTestSound,
 }: {
+  lang?: AppLanguage;
   audio: AudioSettings;
   customAudio?: CustomAudioMap;
   onChange: (next: AudioSettings) => void;
@@ -874,7 +877,7 @@ export function AudioTab({
   onTestSound: SettingsTestSoundFn;
 }): React.ReactElement {
   const [uploadNotice, setUploadNotice] = useState<{ ok: boolean; text: string } | null>(null);
-  const isEn = detectEnglishDom();
+  const isEn = lang !== undefined ? lang === 'en-US' : detectEnglishDom();
   const pct = (v: number) => `${Math.round(v * 100)}%`;
   const currentGunStyle: GunSoundStyle = audio.gunSoundStyle ?? 'classic';
   const currentFlashStyle: FlashSoundStyle = audio.flashSoundStyle ?? 'agent';
