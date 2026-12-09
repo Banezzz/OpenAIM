@@ -123,6 +123,10 @@ function sanitizeMergedSettings(settings: AppSettings): AppSettings {
   if (!isPreaimRouteId(settings.training.preaimRouteId)) {
     settings.training.preaimRouteId = DEFAULT_PREAIM_ROUTE_ID;
   }
+  const ads = settings.controls.adsMode;
+  if (ads !== 'hold' && ads !== 'toggle' && ads !== 'toggle_cycle') {
+    settings.controls.adsMode = 'hold';
+  }
   return settings;
 }
 

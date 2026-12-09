@@ -1,4 +1,5 @@
 import type { PreaimErrorDecomposition, PreaimRouteId } from './preaimMaps';
+import type { ScopeInputMode } from './sniperScope';
 
 export type GameId = 'valorant' | 'cs2' | 'apex' | 'delta' | 'ow2' | 'custom';
 
@@ -146,7 +147,7 @@ export interface Keybinds {
 export interface ControlSettings {
   invertX: boolean;
   invertY: boolean;
-  adsMode: 'toggle' | 'hold';
+  adsMode: ScopeInputMode;
   crouchMode: 'hold' | 'toggle';
   walkMode: 'hold' | 'toggle';
   keybinds: Keybinds;

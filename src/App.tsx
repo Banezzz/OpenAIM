@@ -70,6 +70,7 @@ import type {
   TunerSessionState,
 } from './core';
 import type { PreaimRouteId } from './core/preaimMaps';
+import type { ScopeInputMode } from './core/sniperScope';
 import { AimEngine } from './engine';
 import {
   LeftSidebar,
@@ -1292,6 +1293,12 @@ export default function App(): React.ReactElement {
       game: { ...prev.game, useRawInput: !prev.game.useRawInput },
     }));
   }, []);
+  const updateAdsMode = useCallback((adsMode: ScopeInputMode) => {
+    setSettings((prev) => ({
+      ...prev,
+      controls: { ...prev.controls, adsMode },
+    }));
+  }, []);
   const updateQuickTweak = useCallback((patch: Partial<QuickTweak>) => {
     setQuickTweak((prev) => {
       const next = { ...prev, ...patch };
@@ -1537,6 +1544,7 @@ export default function App(): React.ReactElement {
               onToggle3dScatter={handleToggle3dScatter}
               onSelectPreaimRoute={selectPreaimRoute}
               onTogglePreaimTeaching={togglePreaimTeaching}
+              onChangeAdsMode={updateAdsMode}
               onStartComprehensive={startComprehensive}
               onOpenTuner={openTuner}
               onResume={resumeEngine}
@@ -1676,6 +1684,7 @@ export default function App(): React.ReactElement {
             onLaunchTrial={handleLaunchTunerTrial}
             onSubmitChoice={handleSubmitTunerChoice}
             onApplyRecommendation={handleApplyTunerRecommendation}
+            onChangeAdsMode={updateAdsMode}
             onResetSession={() => {
               engineRef.current?.setRunOverrides(null);
               setTunerSession(null);

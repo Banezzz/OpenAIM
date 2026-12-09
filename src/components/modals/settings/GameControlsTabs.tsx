@@ -11,6 +11,11 @@ import {
   getActiveSens,
   getYawForGame,
 } from '../../../core/sensitivity';
+import {
+  ALL_SCOPE_MODE_OPTIONS,
+  getScopeModeOption,
+  type ScopeInputMode,
+} from '../../../core/sniperScope';
 import type {
   AppLanguage,
   AppSettings,
@@ -363,14 +368,18 @@ export function GameTab({
 }
 
 export function ControlsTab({
+  lang = 'zh-CN',
   controls,
   onChange,
   onCapturingChange,
 }: {
+  lang?: AppLanguage;
   controls: ControlSettings;
   onChange: (next: ControlSettings) => void;
   onCapturingChange: (capturing: boolean) => void;
 }): React.ReactElement {
+  const isEn = lang === 'en-US';
+  const activeScopeMeta = getScopeModeOption(controls.adsMode);
   const [capturingKey, setCapturingKey] = useState<keyof Keybinds | null>(null);
 
   useEffect(() => {
@@ -442,39 +451,53 @@ export function ControlsTab({
           />
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-[var(--border-main)]">
-          <div className="flex items-center justify-between sm:flex-col sm:items-start gap-2 p-2.5 rounded-lg bg-[var(--bg-panel)] border border-[var(--border-main)]">
-            <span className="text-xs font-semibold text-[var(--text-primary)]">开镜 ADS 模式</span>
-            <SegmentGroup
-              value={controls.adsMode}
-              onChange={(v) => onChange({ ...controls, adsMode: v })}
-              options={[
-                { value: 'hold', label: '长按' },
-                { value: 'toggle', label: '切换' },
-              ]}
-            />
+        <div className="space-y-3 pt-2 border-t border-[var(--border-main)]">
+          <div className="flex flex-col gap-2 p-3 rounded-lg bg-[var(--bg-panel)] border border-[var(--border-main)]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[var(--text-primary)]">
+                {isEn ? 'Sniper / ADS Scope Mode' : '狙击 / 开镜 ADS 模式'}
+              </span>
+              <SegmentGroup<ScopeInputMode>
+                value={controls.adsMode}
+                onChange={(v) => onChange({ ...controls, adsMode: v })}
+                options={ALL_SCOPE_MODE_OPTIONS.map((opt) => ({
+                  value: opt.value,
+                  label: isEn ? opt.labelEn : opt.labelZh,
+                }))}
+              />
+            </div>
+            <p className="text-[11px] leading-snug text-[var(--text-muted)]">
+              {isEn ? activeScopeMeta.descEn : activeScopeMeta.descZh}
+            </p>
           </div>
-          <div className="flex items-center justify-between sm:flex-col sm:items-start gap-2 p-2.5 rounded-lg bg-[var(--bg-panel)] border border-[var(--border-main)]">
-            <span className="text-xs font-semibold text-[var(--text-primary)]">下蹲模式</span>
-            <SegmentGroup
-              value={controls.crouchMode}
-              onChange={(v) => onChange({ ...controls, crouchMode: v })}
-              options={[
-                { value: 'hold', label: '长按' },
-                { value: 'toggle', label: '切换' },
-              ]}
-            />
-          </div>
-          <div className="flex items-center justify-between sm:flex-col sm:items-start gap-2 p-2.5 rounded-lg bg-[var(--bg-panel)] border border-[var(--border-main)]">
-            <span className="text-xs font-semibold text-[var(--text-primary)]">静步模式</span>
-            <SegmentGroup
-              value={controls.walkMode}
-              onChange={(v) => onChange({ ...controls, walkMode: v })}
-              options={[
-                { value: 'hold', label: '长按' },
-                { value: 'toggle', label: '切换' },
-              ]}
-            />
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="flex items-center justify-between sm:flex-col sm:items-start gap-2 p-2.5 rounded-lg bg-[var(--bg-panel)] border border-[var(--border-main)]">
+              <span className="text-xs font-semibold text-[var(--text-primary)]">
+                {isEn ? 'Crouch Mode' : '下蹲模式'}
+              </span>
+              <SegmentGroup
+                value={controls.crouchMode}
+                onChange={(v) => onChange({ ...controls, crouchMode: v })}
+                options={[
+                  { value: 'hold', label: isEn ? 'Hold' : '长按' },
+                  { value: 'toggle', label: isEn ? 'Toggle' : '切换' },
+                ]}
+              />
+            </div>
+            <div className="flex items-center justify-between sm:flex-col sm:items-start gap-2 p-2.5 rounded-lg bg-[var(--bg-panel)] border border-[var(--border-main)]">
+              <span className="text-xs font-semibold text-[var(--text-primary)]">
+                {isEn ? 'Walk Mode' : '静步模式'}
+              </span>
+              <SegmentGroup
+                value={controls.walkMode}
+                onChange={(v) => onChange({ ...controls, walkMode: v })}
+                options={[
+                  { value: 'hold', label: isEn ? 'Hold' : '长按' },
+                  { value: 'toggle', label: isEn ? 'Toggle' : '切换' },
+                ]}
+              />
+            </div>
           </div>
         </div>
       </SettingsCard>

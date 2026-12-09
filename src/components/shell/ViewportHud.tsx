@@ -24,6 +24,11 @@ import {
 } from '../../core/prng';
 import type { PreaimRouteId } from '../../core/preaimMaps';
 import {
+  normalizePrimaryScopeMode,
+  type PrimaryScopeInputMode,
+  type ScopeInputMode,
+} from '../../core/sniperScope';
+import {
   calcCmPer360,
   calcSphereAngularDiameterDeg,
   computeActualFov,
@@ -77,6 +82,7 @@ export interface ViewportHudProps {
   onToggle3dScatter?: () => void;
   onSelectPreaimRoute?: (routeId: PreaimRouteId) => void;
   onTogglePreaimTeaching?: (teachingMode: boolean) => void;
+  onChangeAdsMode?: (mode: ScopeInputMode) => void;
   isFullscreen: boolean;
   comprehensive: ComprehensiveSessionState;
   activePlaylist: ActivePlaylistRun | null;
@@ -106,6 +112,7 @@ export function ViewportHud({
   onToggle3dScatter,
   onSelectPreaimRoute,
   onTogglePreaimTeaching,
+  onChangeAdsMode,
   isFullscreen,
   comprehensive,
   activePlaylist,
@@ -205,6 +212,14 @@ export function ViewportHud({
   const effectiveWeaponId = scenario.forcedWeapon ?? settings.game.weapon;
   const weaponSpec = WEAPON_SPECS[effectiveWeaponId];
   const isSniper = Boolean(weaponSpec?.isSniper);
+  const isSniperDrill = Boolean(
+    scenario.requireScope ||
+      scenario.forcedWeapon === 'operator' ||
+      scenario.forcedWeapon === 'marshal',
+  );
+  const primaryScopeMode: PrimaryScopeInputMode = normalizePrimaryScopeMode(
+    settings.controls.adsMode,
+  );
   const crosshairProfile =
     hud.isScoped && !isSniper ? settings.crosshair.ads : settings.crosshair.primary;
 
@@ -498,6 +513,63 @@ export function ViewportHud({
             />
             <span>{pick(lang, '自适应大小', 'Adaptive Size')}</span>
           </button>
+        )}
+
+        {isSniperDrill && (
+          <div
+            role="group"
+            aria-label={pick(lang, '狙击开镜方式', 'Sniper scope mode')}
+            className="inline-flex h-[30px] items-center gap-0.5 rounded-full border border-white/16 bg-[#0B1118]/78 p-0.5 text-[11px] shadow-lg backdrop-blur-md"
+          >
+            <button
+              type="button"
+              disabled={!onChangeAdsMode}
+              onClick={() => onChangeAdsMode?.('hold')}
+              title={pick(
+                lang,
+                '按住右键开镜，松开右键立即关镜归位',
+                'Hold RMB to scope; release RMB to unscope immediately',
+              )}
+              className="inline-flex h-[24px] cursor-pointer items-center gap-1 rounded-full px-2.5 text-[10.5px] font-semibold transition-colors disabled:cursor-default"
+              style={
+                primaryScopeMode === 'hold'
+                  ? {
+                      backgroundColor: 'rgba(0, 185, 170, 0.28)',
+                      color: '#CCFBF1',
+                    }
+                  : {
+                      backgroundColor: 'transparent',
+                      color: '#94A3B8',
+                    }
+              }
+            >
+              <span>{pick(lang, '长按开镜', 'Hold Scope')}</span>
+            </button>
+            <button
+              type="button"
+              disabled={!onChangeAdsMode}
+              onClick={() => onChangeAdsMode?.('toggle')}
+              title={pick(
+                lang,
+                '单击右键开镜，再次单击右键立即关镜（不卡二段镜）',
+                'Click RMB once to open scope; click RMB again to close immediately',
+              )}
+              className="inline-flex h-[24px] cursor-pointer items-center gap-1 rounded-full px-2.5 text-[10.5px] font-semibold transition-colors disabled:cursor-default"
+              style={
+                primaryScopeMode === 'toggle'
+                  ? {
+                      backgroundColor: 'rgba(0, 185, 170, 0.28)',
+                      color: '#CCFBF1',
+                    }
+                  : {
+                      backgroundColor: 'transparent',
+                      color: '#94A3B8',
+                    }
+              }
+            >
+              <span>{pick(lang, '单击开/关镜', 'Click Toggle')}</span>
+            </button>
+          </div>
         )}
 
         <div className="inline-flex h-[30px] items-center gap-1 rounded-full border border-white/16 bg-[#0B1118]/74 px-2.5 text-[11px] shadow-lg backdrop-blur-md">
@@ -1619,9 +1691,63 @@ export function ViewportHud({
               </p>
             </div>
 
-            {/* Inline Quick Controls (Sens stepper, Target Size, Gun & Hit Volumes) */}
-            {!isTunerTrial && (onUpdateSens || onUpdateQuickTweak || onUpdateAudio) && (
+            {/* Inline Quick Controls (Sens stepper, Sniper Scope Mode, Target Size, Gun & Hit Volumes) */}
+            {!isTunerTrial &&
+              (onUpdateSens ||
+                onUpdateQuickTweak ||
+                onUpdateAudio ||
+                (isSniperDrill && onChangeAdsMode)) && (
               <div className="flex flex-col gap-2.5 border-b border-white/10 bg-black/20 px-4 py-3 text-xs">
+                {isSniperDrill && onChangeAdsMode && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-300">
+                      {pick(lang, '右键开镜方式', 'RMB Scope Mode')}
+                    </span>
+                    <div
+                      role="group"
+                      aria-label={pick(lang, '狙击开镜方式', 'Sniper scope mode')}
+                      className="inline-flex items-center gap-0.5 rounded-lg border border-white/14 bg-white/6 p-0.5 text-[10.5px]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onChangeAdsMode('hold')}
+                        className="cursor-pointer rounded-md px-2 py-0.5 font-semibold transition-colors"
+                        style={
+                          primaryScopeMode === 'hold'
+                            ? {
+                                backgroundColor: 'rgba(0, 185, 170, 0.28)',
+                                color: '#CCFBF1',
+                              }
+                            : {
+                                backgroundColor: 'transparent',
+                                color: '#94A3B8',
+                              }
+                        }
+                      >
+                        {pick(lang, '长按开镜', 'Hold Scope')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onChangeAdsMode('toggle')}
+                        className="cursor-pointer rounded-md px-2 py-0.5 font-semibold transition-colors"
+                        style={
+                          primaryScopeMode === 'toggle'
+                            ? {
+                                backgroundColor: 'rgba(0, 185, 170, 0.28)',
+                                color: '#CCFBF1',
+                              }
+                            : {
+                                backgroundColor: 'transparent',
+                                color: '#94A3B8',
+                              }
+                        }
+                      >
+                        {pick(lang, '单击开/关镜', 'Click Toggle')}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {onUpdateSens && (
                   <div className="flex flex-col gap-1">
                     <div className="flex items-center justify-between text-[11px]">

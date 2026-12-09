@@ -287,6 +287,7 @@ function SettingsModalInner({
           )}
           {activeTab === 'controls' && (
             <ControlsTab
+              lang={lang}
               controls={draft.controls}
               onChange={(controls) => setDraft((prev) => ({ ...prev, controls }))}
               onCapturingChange={handleCapturingChange}

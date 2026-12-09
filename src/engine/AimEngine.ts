@@ -37,6 +37,11 @@ import {
   getYawForGame,
   vfovToHfov,
 } from '../core/sensitivity';
+import {
+  resolvePostShotScopeZoom,
+  resolveScopePressZoom,
+  resolveScopeReleaseZoom,
+} from '../core/sniperScope';
 import type {
   AppSettings,
   CustomAudioMap,
@@ -304,6 +309,7 @@ export class AimEngine {
   private radPerCountY = 0;
   private pressedKeys = new Set<string>();
   private lmbDown = false;
+  private rmbDown = false;
   private crouchToggled = false;
   private walkToggled = false;
   private lastWheelSwitchMs = 0;
@@ -601,6 +607,9 @@ export class AimEngine {
       this.settings.display.meleeStyle,
     );
     this.syncWeaponViewmodel();
+    if (this.settings.controls.adsMode === 'hold' && !this.rmbDown && this.zoomLevel !== 1) {
+      this.zoomLevel = 1;
+    }
     this.recomputeMouseScale();
     this.updateViewport();
     this.enterIdlePreview();
@@ -675,6 +684,9 @@ export class AimEngine {
       this.settings.display.meleeStyle,
     );
     this.syncWeaponViewmodel();
+    if (this.settings.controls.adsMode === 'hold' && !this.rmbDown && this.zoomLevel !== 1) {
+      this.zoomLevel = 1;
+    }
     this.recomputeMouseScale();
 
     // Hot-rebuild WebGLRenderer when antiAliasing changes (deferred if currently locked/running)
@@ -1712,8 +1724,10 @@ export class AimEngine {
   private clearTransientInputs(): void {
     this.pressedKeys.clear();
     this.lmbDown = false;
-    if (this.settings.controls.adsMode === 'hold' && this.zoomLevel !== 1) {
-      this.zoomLevel = 1;
+    this.rmbDown = false;
+    const nextZoom = resolveScopeReleaseZoom(this.zoomLevel, this.settings.controls.adsMode);
+    if (nextZoom !== this.zoomLevel) {
+      this.zoomLevel = nextZoom;
       this.recomputeMouseScale();
     }
   }
@@ -2026,6 +2040,7 @@ export class AimEngine {
       }
     } else if (e.button === 2) {
       e.preventDefault();
+      this.rmbDown = true;
       if (this.phase === 'running') {
         this.handleAdsPress();
       }
@@ -2037,8 +2052,10 @@ export class AimEngine {
     if (e.button === 0) {
       this.lmbDown = false;
     } else if (e.button === 2) {
-      if (this.settings.controls.adsMode === 'hold' && this.zoomLevel > 1) {
-        this.zoomLevel = 1;
+      this.rmbDown = false;
+      const nextZoom = resolveScopeReleaseZoom(this.zoomLevel, this.settings.controls.adsMode);
+      if (nextZoom !== this.zoomLevel) {
+        this.zoomLevel = nextZoom;
         this.recomputeMouseScale();
         this.emitHud(true);
       }
@@ -2141,20 +2158,17 @@ export class AimEngine {
     const weapon = this.getActiveWeapon();
     if (weapon.adsZoom <= 1) return;
 
-    if (this.settings.controls.adsMode === 'hold') {
-      this.zoomLevel = weapon.adsZoom;
-    } else {
-      // Toggle cycles 1 -> adsZoom -> secondaryZoom (for Operator 2.5x -> 5.0x) -> 1
-      if (this.zoomLevel <= 1.01) {
-        this.zoomLevel = weapon.adsZoom;
-      } else if (weapon.secondaryZoom && this.zoomLevel < weapon.secondaryZoom - 0.1) {
-        this.zoomLevel = weapon.secondaryZoom;
-      } else {
-        this.zoomLevel = 1;
-      }
+    const nextZoom = resolveScopePressZoom(
+      this.zoomLevel,
+      this.settings.controls.adsMode,
+      weapon.adsZoom,
+      weapon.secondaryZoom,
+    );
+    if (nextZoom !== this.zoomLevel) {
+      this.zoomLevel = nextZoom;
+      this.recomputeMouseScale();
+      this.emitHud(true);
     }
-    this.recomputeMouseScale();
-    this.emitHud(true);
   }
 
   private switchWeaponSlot(next: WeaponSlot): void {
@@ -2995,9 +3009,20 @@ export class AimEngine {
       }
     }
 
-    // Apply this shot's recoil kick AFTER evaluating hit detection and recording shot telemetry
+    // Apply this shot's recoil kick & post-shot sniper chamber zoom transition AFTER hit evaluation
     if (this.phase === 'running') {
       this.applyShotRecoilKick(weapon);
+      const postShotZoom = resolvePostShotScopeZoom(
+        this.zoomLevel,
+        this.settings.controls.adsMode,
+        weapon.isSniper,
+        this.rmbDown,
+        true,
+      );
+      if (postShotZoom !== this.zoomLevel) {
+        this.zoomLevel = postShotZoom;
+        this.recomputeMouseScale();
+      }
     }
 
     this.emitHud(true, now);
