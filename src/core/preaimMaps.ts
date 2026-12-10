@@ -11,6 +11,7 @@ import {
 import { MAP_META_PACK_2, ROUTES_PACK_2 } from './preaimPack2';
 import { MAP_META_PACK_3, ROUTES_PACK_3 } from './preaimPack3';
 import { MAP_META_PACK_4, ROUTES_PACK_4 } from './preaimPack4';
+import { ROUTES_PACK_5 } from './preaimPack5';
 
 import type {
   PreaimMapId,
@@ -201,7 +202,21 @@ const BASE_CLASSIC_MAPS: readonly PreaimMapMeta[] = [
   },
 ] as const;
 
-export const PREAIM_MAPS: readonly PreaimMapMeta[] = [
+export const PREAIM_ROUTES: readonly PreaimMapRoute[] = [
+  ASCENT_A_MAIN_ROUTE,
+  ASCENT_B_MAIN_ROUTE,
+  BIND_A_SHORT_ROUTE,
+  BIND_B_LONG_ROUTE,
+  HAVEN_A_LONG_ROUTE,
+  HAVEN_C_LONG_ROUTE,
+  ...(ROUTES_PACK_1 as readonly PreaimMapRoute[]),
+  ...(ROUTES_PACK_2 as readonly PreaimMapRoute[]),
+  ...(ROUTES_PACK_3 as readonly PreaimMapRoute[]),
+  ...(ROUTES_PACK_4 as readonly PreaimMapRoute[]),
+  ...(ROUTES_PACK_5 as readonly PreaimMapRoute[]),
+];
+
+const RAW_PREAIM_MAPS: readonly PreaimMapMeta[] = [
   ...BASE_CLASSIC_MAPS.map((baseMap) => {
     const defenseMeta = MAP_META_PACK_1.find((m) => m.id === baseMap.id);
     return {
@@ -216,18 +231,10 @@ export const PREAIM_MAPS: readonly PreaimMapMeta[] = [
   ...(MAP_META_PACK_4 as readonly PreaimMapMeta[]),
 ];
 
-export const PREAIM_ROUTES: readonly PreaimMapRoute[] = [
-  ASCENT_A_MAIN_ROUTE,
-  ASCENT_B_MAIN_ROUTE,
-  BIND_A_SHORT_ROUTE,
-  BIND_B_LONG_ROUTE,
-  HAVEN_A_LONG_ROUTE,
-  HAVEN_C_LONG_ROUTE,
-  ...(ROUTES_PACK_1 as readonly PreaimMapRoute[]),
-  ...(ROUTES_PACK_2 as readonly PreaimMapRoute[]),
-  ...(ROUTES_PACK_3 as readonly PreaimMapRoute[]),
-  ...(ROUTES_PACK_4 as readonly PreaimMapRoute[]),
-];
+export const PREAIM_MAPS: readonly PreaimMapMeta[] = RAW_PREAIM_MAPS.map((mapMeta) => ({
+  ...mapMeta,
+  routeIds: PREAIM_ROUTES.filter((r) => r.mapId === mapMeta.id).map((r) => r.id),
+}));
 
 export const DEFAULT_PREAIM_MAP_ID: PreaimMapId = 'ascent';
 export const DEFAULT_PREAIM_ROUTE_ID: PreaimRouteId = 'ascent-a-main';
