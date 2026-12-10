@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { assertAuthenticRouteInvariants, verifySegmentHitsCover } from './preaimInvariants';
+import { assertAuthenticRouteInvariants, verifySegmentHitsCover, walkPreaimPath } from './preaimInvariants';
 import {
+  BIND_A_SHORT_ROUTE,
   computeRouteCoverBoxes,
   evaluateOverPeekExposure,
   formatPreaimSideLabel,
@@ -28,6 +29,11 @@ const CJK_REGEX = /[\u3400-\u9FFF\uF900-\uFAFF\u3000-\u303F\uFF00-\uFFEF]/;
 describe('preaimPack1 — Shard 1 Defender Tactical Greybox Routes (Ascent, Bind, Haven)', () => {
   it.each(ROUTES_PACK_1)('$id satisfies the shared route contract with 0.43m clearance', route => {
     assertAuthenticRouteInvariants(route, 0.43);
+  });
+
+  it('walks off the one-metre Bind A Short ledge onto site', () => {
+    const landed = walkPreaimPath(BIND_A_SHORT_ROUTE, [-14.5, 1, 13.5], [[-12.5, 13.5]]);
+    expect(landed.y).toBeCloseTo(0);
   });
 
   it('verifies core constants and slab-method segmentIntersectsAabb edge cases', () => {

@@ -460,6 +460,60 @@ describe('decomposePreaimError & getFloorElevationAt Math', () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
+  it('strokes the outer Corrode A plant perimeter and leaves every shared minimap edge clear', () => {
+    const route = getPreaimRouteById('corrode-a-attack');
+    const zones = route.floorZones.filter(zone => zone.plantZone);
+    type Segment = [number, number, number, number];
+    const strokes: Segment[] = [];
+    let path: Segment[] = [];
+    let x = 0, z = 0, centerX = 0, centerZ = 0;
+    let projection: { scale: number; x0: number; z0: number } | undefined;
+    const floor = {
+      strokeStyle: '', fillStyle: '', save() {}, restore() {}, scale() {}, rotate() {},
+      translate(tx: number, tz: number) { centerX = tx; centerZ = tz; },
+      fillRect(_x: number, _z: number, width: number) {
+        if (this.fillStyle !== '#437D78' || projection) return;
+        const { xRange, zRange } = zones[0];
+        const scale = width / (xRange[1] - xRange[0]);
+        projection = { scale, x0: centerX - scale * (xRange[0] + xRange[1]) / 2,
+          z0: centerZ - scale * (zRange[0] + zRange[1]) / 2 };
+      },
+      strokeRect() { expect(this.strokeStyle).not.toBe('#99F6E4'); },
+      beginPath() { path = []; },
+      moveTo(tx: number, tz: number) { x = tx; z = tz; },
+      lineTo(tx: number, tz: number) { path.push([x, z, tx, tz]); x = tx; z = tz; },
+      stroke() { if (this.strokeStyle === '#99F6E4') strokes.push(...path); },
+    };
+    const overlay = { setTransform() {}, fillRect() {}, drawImage() {}, beginPath() {},
+      moveTo() {}, arc() {}, closePath() {}, fill() {} };
+    vi.stubGlobal('document', { createElement: () => ({ getContext: () => floor }) });
+    try {
+      drawPreaimMinimap(overlay as unknown as CanvasRenderingContext2D,
+        { route, lang: 'zh-CN', teachingMode: false, actualHfovDeg: 90 });
+    } finally { vi.unstubAllGlobals(); }
+    expect(projection).toBeDefined();
+    const { scale, x0, z0 } = projection!;
+    // Count the tiles sharing each half-metre edge independently of the renderer's clipping.
+    const edges = new Map<string, number>();
+    const count = (x: number, z: number) => {
+      const key = x + ',' + z;
+      edges.set(key, (edges.get(key) ?? 0) + 1);
+    };
+    for (const { xRange: [left, right], zRange: [near, far] } of zones) {
+      for (let x = left + 0.25; x < right; x += 0.5) { count(x, near); count(x, far); }
+      for (let z = near + 0.25; z < far; z += 0.5) { count(left, z); count(right, z); }
+    }
+    expect([...edges.values()]).toContain(2);
+    for (const [key, owners] of edges) {
+      const [x, z] = key.split(',').map(Number);
+      const px = x0 + x * scale, pz = z0 + z * scale;
+      const painted = strokes.some(([ax, az, bx, bz]) =>
+        px >= Math.min(ax, bx) - 1e-6 && px <= Math.max(ax, bx) + 1e-6 &&
+        pz >= Math.min(az, bz) - 1e-6 && pz <= Math.max(az, bz) + 1e-6);
+      expect(painted, 'plant edge at ' + key).toBe(owners === 1);
+    }
+  });
+
   it('renders a localized tactical minimap without exam spoilers', () => {
     const route = PREAIM_ROUTES[0];
     for (const teachingMode of [true, false]) {
@@ -643,10 +697,10 @@ describe('Shared 3D site terrain', () => {
         ray.ray.origin.set(x, 1, z);
         return ray.intersectObjects(borders, false).length > 0;
       };
-      // At x=7 the eastern tile extends 0.5 m farther south than its neighbor.
-      expect(hasBorder(7.025, -5.75)).toBe(true);
-      for (let z = -5.375; z < 5; z += 0.25) {
-        expect(hasBorder(6.975, z) || hasBorder(7.025, z)).toBe(false);
+      // At x=6 the eastern tile extends one metre beyond its western neighbor.
+      expect(hasBorder(6.025, -5.75)).toBe(true);
+      for (let z = -4.875; z < 5; z += 0.25) {
+        expect(hasBorder(5.975, z) || hasBorder(6.025, z)).toBe(false);
       }
     } finally { scene.dispose(); }
   });
@@ -681,12 +735,13 @@ describe('Shared 3D site terrain', () => {
 
 /** Flood-fill with a player-sized disc. Sample edges too, so a thin wall or cliff can't join two cells. */
 function assertConnectedApproach(route: PreaimMapRoute) {
-  const boxes = computeRouteCoverBoxes(route);
+  const boxes = [...computeRouteCoverBoxes(route), ...getPreaimVoidBarriers(route)];
   const { xMin, xMax, zMin, zMax } = route.arenaBounds;
   const step = 0.25;
   const cols = Math.ceil((xMax - xMin) / step);
   const rows = Math.ceil((zMax - zMin) / step);
   const cell = (x: number, z: number) => Math.round((z - zMin) / step) * cols + Math.round((x - xMin) / step);
+  const offsets = [-cols - 1, -cols, -cols + 1, -1, 1, cols - 1, cols, cols + 1];
   const xAt = (k: number) => xMin + (k % cols) * step;
   const zAt = (k: number) => zMin + Math.floor(k / cols) * step;
   // Keep floor and footprint queries local while retaining authored surface order and layers.
@@ -696,8 +751,8 @@ function assertConnectedApproach(route: PreaimMapRoute) {
       rect.yawRad || (rect.xRange[0] <= right && rect.xRange[1] >= left && rect.zRange[0] <= far && rect.zRange[1] >= near);
     return {
       terrain: { ...route, floorZones: route.floorZones.filter(intersects), ramps: route.ramps.filter(intersects) },
-      boxes: boxes.filter(b => b.min.x < right + 0.43 && b.max.x > left - 0.43 &&
-        b.min.z < far + 0.43 && b.max.z > near - 0.43),
+      boxes: boxes.filter(b => b.min.x < right + 0.42 && b.max.x > left - 0.42 &&
+        b.min.z < far + 0.42 && b.max.z > near - 0.42),
     };
   };
   const tiles = new Map<string, ReturnType<typeof geometryInTile>>();
@@ -706,7 +761,7 @@ function assertConnectedApproach(route: PreaimMapRoute) {
     let py = fromY;
     for (let i = 1; i <= steps; i++) {
       const sx = x + (tx - x) * i / steps, sz = z + (tz - z) * i / steps;
-      if (sx < xMin + 0.43 || sx > xMax - 0.43 || sz < zMin + 0.43 || sz > zMax - 0.43) return;
+      if (sx < xMin + 0.42 || sx > xMax - 0.42 || sz < zMin + 0.42 || sz > zMax - 0.42) return;
       const tileX = Math.floor(sx / 4), tileZ = Math.floor(sz / 4), tileKey = tileX + ',' + tileZ;
       let tile = tiles.get(tileKey);
       if (!tile) { tile = geometryInTile(tileX, tileZ); tiles.set(tileKey, tile); }
@@ -714,7 +769,7 @@ function assertConnectedApproach(route: PreaimMapRoute) {
       const y = getFloorElevationAt(tile.terrain, sx, sz, py);
       if (y - py > 0.36 + 1e-4 || py - y > 2.2) return;
       if (tile.boxes.some(b => b.max.y > y + 0.36 && b.min.y < y + 1.72 &&
-        coverFootprintDistance(b, sx, sz) < 0.43)) return;
+        coverFootprintDistance(b, sx, sz) < 0.42)) return;
       py = y;
     }
     return py;
@@ -728,7 +783,8 @@ function assertConnectedApproach(route: PreaimMapRoute) {
   const reached = new Map<number, Map<number, number>>([[start, new Map([[Math.round(startY! * 2), startY!]])]]);
   for (let i = 0; i < queue.length; i++) {
     const { k, y } = queue[i];
-    for (const n of [k - cols, k + cols, k - 1, k + 1]) {
+    for (const offset of offsets) {
+      const n = k + offset;
       if (n < 0 || n >= cols * rows || Math.abs(xAt(k) - xAt(n)) > step) continue;
       const nextY = walkTo(xAt(k), zAt(k), y, xAt(n), zAt(n));
       if (nextY === undefined) continue;
@@ -749,7 +805,7 @@ function assertConnectedApproach(route: PreaimMapRoute) {
   }
   for (const [x, y, z] of required) {
     const k = cell(x, z);
-    const reachable = [k, k - 1, k + 1, k - cols, k + cols].some(n =>
+    const reachable = [k, ...offsets.map(offset => k + offset)].some(n =>
       [...(reached.get(n)?.values() ?? [])].some(startHeight => {
         const endY = walkTo(xAt(n), zAt(n), startHeight, x, z);
         return endY !== undefined && Math.abs(endY - y) <= 1e-4;

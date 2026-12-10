@@ -13,7 +13,7 @@ import {
   type AabbBox,
   type PreaimShardRoute,
 } from '../preaimPack4';
-import { assertAuthenticRouteInvariants } from './preaimInvariants';
+import { assertAuthenticRouteInvariants, walkPreaimPath } from './preaimInvariants';
 
 const CJK_REGEX = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/;
 const HAN_REGEX = /[\u4e00-\u9fff]/;
@@ -196,5 +196,33 @@ describe('Abyss bridge and cliff geometry', () => {
     } finally {
       scene.dispose();
     }
+  });
+});
+
+describe('Corrode terraces', () => {
+  it.each(['corrode-a-attack', 'corrode-b-defense'] as const)('%s has seven consecutive quarter-metre tiers', id => {
+    const route = getPreaimRouteById(id);
+    const first = id === 'corrode-a-attack' ? -0.5 : 0;
+    const heights = [...new Set(route.floorZones.map(zone => zone.elevationY))].sort((a, b) => a - b);
+    expect(heights).toEqual(Array.from({ length: 7 }, (_, index) => first + 0.25 * index));
+  });
+
+  it('starts the A attack on approach ground outside the plant area', () => {
+    const route = getPreaimRouteById('corrode-a-attack');
+    const [x, y, z] = route.playerSpawn;
+    const surface = getPreaimFloorSurface(route, x, z, y);
+    expect(surface).toMatchObject({ elevationY: 0 });
+    expect(surface).not.toHaveProperty('plantZone', true);
+  });
+
+  it('walks from defender spawn up the staircase to the B Tower deck', () => {
+    const route = getPreaimRouteById('corrode-b-defense');
+    const tower = route.anchorControlPoints!.find(anchor => anchor.callout === 'B Tower')!;
+    const [x, y, z] = tower.position;
+    const landed = walkPreaimPath(route, route.playerSpawn, [
+      [-20, -24], [-16, -22.25], [-8, -22.25], [x, z],
+    ]);
+    expect(landed.y).toBeCloseTo(y);
+    expect(y).toBe(1.5);
   });
 });

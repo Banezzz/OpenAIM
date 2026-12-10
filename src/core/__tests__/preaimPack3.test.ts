@@ -2,7 +2,7 @@ import { getPreaimFloorSurface, hasWalkableFloorAt } from '../preaimTypes';
 import { Raycaster, Vector3 } from 'three';
 import { buildPreaimMapScene } from '../../engine/PreaimMapBuilder';
 import { DEFAULT_SETTINGS } from '../defaults';
-import { assertAuthenticRouteInvariants } from './preaimInvariants';
+import { assertAuthenticRouteInvariants, walkPreaimPath } from './preaimInvariants';
 import { describe, expect, it } from 'vitest';
 import {
   formatPack3RouteSideLabel,
@@ -167,12 +167,12 @@ describe('Shard 3 surveyed architecture', () => {
   const [fractureA, fractureB, pearlB, pearlA, lotusA, lotusC] = ROUTES_PACK_3;
 
   it.each([
-    { route: fractureA, siteId: 'fracture_a', callout: 'A Hall', position: [30.38, 0.5, 15.13] },
-    { route: fractureB, siteId: 'fracture_b', callout: 'B Tower', position: [9.63, 2.5, 3.64] },
-    { route: pearlB, siteId: 'pearl_b', callout: 'B Hall', position: [-16.38, 0, -14.68] },
-    { route: pearlA, siteId: 'pearl_a', callout: 'A Dugout', position: [2.38, -1, -7.08] },
-    { route: lotusA, siteId: 'lotus_a', callout: 'A Hut', position: [-1.88, 0, -5.63] },
-    { route: lotusC, siteId: 'lotus_c', callout: 'C Waterfall', position: [22.98, -2, -0.13] },
+    { route: fractureA, siteId: 'fracture_a', callout: 'A Hall', position: [30.5, 0.5, 15.25] },
+    { route: fractureB, siteId: 'fracture_b', callout: 'B Tower', position: [9.5, 2.5, 3.75] },
+    { route: pearlB, siteId: 'pearl_b', callout: 'B Hall', position: [-16, 0, -15] },
+    { route: pearlA, siteId: 'pearl_a', callout: 'A Dugout', position: [2, -1, -7] },
+    { route: lotusA, siteId: 'lotus_a', callout: 'A Hut', position: [-2, 0, -6] },
+    { route: lotusC, siteId: 'lotus_c', callout: 'C Waterfall', position: [23, -2, 0] },
   ])('$route.id retains its site and callout anchors', ({ route, siteId, callout, position }) => {
     expect(route.siteId).toBe(siteId);
     expect(route.anchorControlPoints).toHaveLength(5);
@@ -192,12 +192,20 @@ describe('Shard 3 surveyed architecture', () => {
 
   it('follows the surveyed Pearl B ramp up to the upper hall', () => {
     const profile = [
-      [-23.5, 2.5], [-22.25, 2.75], [-20.5, 3], [-17.5, 3.5],
+      [-23.5, 2.5], [-22.25, 2.75], [-20.5, 3], [-19.25, 3.25], [-17.5, 3.5],
       [-15.25, 3.75], [-14.25, 4], [-13.25, 4.25], [-12.25, 4.5],
     ];
+    let previous = 2.5;
+    for (let z = -23.5; z <= -12.25; z += 0.125) {
+      const y = getFloorElevationAt(pearlB, 7.25, z, previous);
+      expect(y - previous, 'ramp rise at z=' + z).toBeGreaterThanOrEqual(0);
+      expect(y - previous, 'ramp rise at z=' + z).toBeLessThanOrEqual(0.25);
+      previous = y;
+    }
     for (const [z, y] of profile) {
       expect(getFloorElevationAt(pearlB, 7.25, z, y), 'ramp at z=' + z).toBe(y);
     }
+    expect(walkPreaimPath(pearlB, [7.25, 2.5, -23.5], [[7.25, -12.25]]).y).toBeCloseTo(4.5);
   });
 
   it('places the sunken Pearl A Dugout below the plant floor', () => {

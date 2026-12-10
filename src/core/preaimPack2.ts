@@ -390,7 +390,7 @@ const SITE_SPLIT_A = decodeSite3D(
     "1,-30.25,6.75,-9.5,0.5,3.5,1;0,-29.75,7.25,-9.75,0.5,4.5,0.5;0,-10.75,3.25,-8.75,0.5,4.5,0.5;" +
     "1,-30,7,-8,1,3,1;0,-11.25,3.25,-8,0.5,4.5,1;1,-10.75,2.5,-8.25,0.5,3,0.5;" +
     "0,-3.5,3.25,-8.25,4,4.5,0.5;0,-0.75,2.75,-8.25,1.5,4.5,0.5;" +
-    "0,1.75,2.25,-8.25,3.5,4.5,0.5,A区 Back|A Back;1,-29,7.25,-7.75,1,2.5,0.5;1,-27,7.5,-7.75,2,2,0.5;" +
+    "0,1.75,2.25,-8.25,3.5,4.5,0.5,A 后点|A Back;1,-29,7.25,-7.75,1,2.5,0.5;1,-27,7.5,-7.75,2,2,0.5;" +
     "1,-24.5,7.5,-7.75,2,2,0.5;1,-22,7.5,-7.75,2,2,0.5;1,-19.5,7.5,-7.75,2,2,0.5;" +
     "1,-17.75,7.5,-4.25,0.5,2,7.5;0,-12.75,3.25,-7.75,2.5,4.5,0.5;0,-5.25,3.25,-4.5,0.5,4.5,7;" +
     "0,3.25,2.25,-3.5,0.5,4.5,9;0,-13.75,3.25,-7,0.5,4.5,1;0,7.5,2.25,-6.5,2,4.5,1;" +
@@ -520,7 +520,7 @@ const SITE_SPLIT_B = decodeSite3D(
     "0,16.75,3.25,-13,0.5,4.5,6;0,-13.75,1.25,-15.25,0.5,4.5,0.5;0,-10,1.25,-15.25,2,4.5,0.5;" +
     "0,-6.75,1.25,-15.25,0.5,4.5,0.5;1,-13.5,0.5,-14.25,1,3,1.5;1,-7.25,0,-14,0.5,2,2;" +
     "2,-6.75,-0.25,-14.75,0.5,1.5,0.5;0,5.75,2.25,-14.25,1.5,4.5,0.5;" +
-    "0,11,2.25,-14.25,3,4.5,0.5,B 后巷|B Alley;2,-6.75,-0.38,-13.75,0.5,1.25,0.5,B区 Back|B Back;" +
+    "0,11,2.25,-14.25,3,4.5,0.5,B 后巷|B Alley;2,-6.75,-0.38,-13.75,0.5,1.25,0.5,B 后点|B Back;" +
     "1,5.25,1.5,-13.75,1.5,3,0.5;0,6.25,2.25,-10.75,0.5,4.5,6.5;0,10,2.25,-13.75,1,4.5,0.5;" +
     "1,25.5,2,-13.75,1,2,0.5;0,27.25,3.25,-13.75,1.5,4.5,0.5;1,-13.5,0.25,-13,1,2.5,1;" +
     "1,-6.5,0,-13.25,1,2,0.5;1,5.75,1.5,-13.25,0.5,3,0.5;0,9.75,2.25,-12.75,0.5,4.5,1.5;" +
@@ -704,7 +704,7 @@ const SITE_ICEBOX_A = decodeSite3D(
     "0,3.75,2.25,-12.25,0.5,4.5,0.5;1,4.25,1.25,-12.25,0.5,2.5,0.5;0,5,2.25,-12.25,1,4.5,0.5;" +
     "1,5.75,1.5,-12.25,0.5,3,0.5;0,6.25,2.25,-12.25,0.5,4.5,0.5;1,6.75,1.5,-12.25,0.5,3,0.5;" +
     "0,12.75,2.25,-12.25,11.5,4.5,0.5;1,19.25,1.25,-12.25,0.5,2.5,0.5;2,-15.25,-0.25,-11.5,0.5,1.5,1;" +
-    "1,0.75,1.25,-11,0.5,2.5,2,A 二楼栈桥|A Rafters;1,2.75,1.25,-11,0.5,2.5,2;2,-15.75,-0.25,-11,0.5,1.5,1;" +
+    "1,0.75,1.25,-11,0.5,2.5,2,A 后点|A Back;1,2.75,1.25,-11,0.5,2.5,2;2,-15.75,-0.25,-11,0.5,1.5,1;" +
     "2,-14.75,-0.25,-11.25,0.5,1.5,0.5;2,-15.25,-0.63,-10.75,0.5,0.75,0.5;" +
     "0,-16.25,1.25,-9.75,0.5,4.5,1.5;2,-15.75,-0.38,-10.25,0.5,1.25,0.5;2,-15.25,-0.5,-10,0.5,1,1;" +
     "1,1.75,1.25,-10.25,1.5,2.5,0.5;2,-15.75,-0.5,-9.75,0.5,1,0.5;0,-16.25,1.25,-8,0.5,4.5,1;" +
@@ -857,7 +857,7 @@ const SITE_ICEBOX_B = decodeSite3D(
     "1,27.25,4.5,-22.25,0.5,2,0.5;2,-9,1.38,-21.75,1,0.75,0.5;2,-9,1.63,-21.25,1,1.25,0.5;" +
     "2,-9.25,1.63,-20.75,0.5,1.25,0.5;2,-8.75,1.5,-20.75,0.5,1,0.5;0,9.75,2.25,-19.75,0.5,4.5,2.5;" +
     "2,-9.25,1.5,-20.25,0.5,1,0.5;1,-8.75,1.25,-19.75,1.5,1.5,0.5;1,-9.5,1.25,-19,1,1.5,1;" +
-    "0,14,2.25,-18.75,8,4.5,0.5,B区 Back|B Back;0,18.75,2.25,-18.75,0.5,4.5,0.5;" +
+    "0,14,2.25,-18.75,8,4.5,0.5,B 后点|B Back;0,18.75,2.25,-18.75,0.5,4.5,0.5;" +
     "2,-9.75,1.13,-18.25,0.5,1.25,0.5;2,-9.25,1,-18.25,0.5,1,0.5;0,10.25,2.25,-18.25,0.5,4.5,0.5;" +
     "2,-10.75,1,-17.75,0.5,1,0.5;2,-10.25,1.13,-17.5,0.5,1.25,1;2,-9.75,0.88,-17.75,0.5,0.75,0.5;" +
     "2,-11.25,1,-16.75,0.5,1,1.5;2,-9.25,0.38,-17.25,0.5,0.75,0.5;2,-12.25,1,-16.5,0.5,1,1;" +
@@ -865,7 +865,7 @@ const SITE_ICEBOX_B = decodeSite3D(
     "0,26.25,2.25,-14,0.5,4.5,1;1,27,4.5,-14.25,1,2,0.5;2,-12,0.88,-13.75,1,0.75,0.5;" +
     "2,2.75,0.38,-13.75,0.5,0.75,0.5;0,12,2.25,-13.5,1,4.5,1;0,14,2.25,-13.5,1,4.5,1;" +
     "0,16,2.25,-13.5,1,4.5,1;2,-12,0.63,-13,1,1.25,1;0,6.5,2.25,-13.25,10,4.5,0.5;" +
-    "2,13,0.75,-13.25,1,1.5,0.5,B区 Fence|B Fence;2,15,0.75,-13.25,1,1.5,0.5;" +
+    "2,13,0.75,-13.25,1,1.5,0.5,B 围栏|B Fence;2,15,0.75,-13.25,1,1.5,0.5;" +
     "0,21.25,2.25,-13.25,9.5,4.5,0.5;0,27,6.25,-13.25,2,4.5,0.5;0,1.75,2.25,-12.25,0.5,4.5,1.5;" +
     "0,26,6.25,-11.75,1,4.5,2.5;2,26.75,4.38,-12.75,0.5,0.75,0.5;2,-12.25,0.38,-12.25,1.5,0.75,0.5;" +
     "0,25.25,6.25,-11.75,0.5,4.5,1.5;2,-13,0.38,-11.75,1,0.75,0.5;0,-13,2.25,-11.25,1,4.5,0.5;" +
@@ -1096,7 +1096,7 @@ const SITE_BREEZE_A = decodeSite3D(
     "0,14.75,3.25,5.25,4.5,4.5,0.5;0,18,3.25,5.25,1,4.5,0.5;0,-22.25,3.25,6.5,0.5,4.5,1;" +
     "0,-22.75,3.25,7.25,0.5,4.5,1.5;0,-23.25,3.25,8,0.5,4.5,1;0,-23.75,3.25,8.5,0.5,4.5,1;" +
     "1,-3,1.25,8.25,1,2.5,0.5;2,-6.75,0.63,8.75,3.5,1.25,0.5;" +
-    "2,-2,0.63,8.75,4,1.25,0.5,A区 Pyramids|A Pyramids;2,-5.25,0.5,10.25,0.5,1,2.5;" +
+    "2,-2,0.63,8.75,4,1.25,0.5,A 双金字塔|A Pyramids;2,-5.25,0.5,10.25,0.5,1,2.5;" +
     "2,-3.5,0.5,9.75,1,1,1.5;2,-4.75,0.5,10.5,0.5,1,2;2,-3.25,0.5,11,0.5,1,1;" +
     "0,16.25,3.25,11.25,4.5,4.5,0.5;2,-8.25,0.75,14,0.5,1.5,5;1,-6.5,1,11.75,3,2,0.5;" +
     "1,-1.5,1,11.75,3,2,0.5;0,14.25,3.25,15,0.5,4.5,7;0,16.25,3.25,17.25,0.5,4.5,11.5;" +
@@ -1277,7 +1277,7 @@ const SITE_BREEZE_B = decodeSite3D(
     "1,-4.25,0.5,-5.5,0.5,3,3;2,-2.25,0.5,-5,0.5,1,4;0,4,2.25,-6.5,1,4.5,1;0,8.5,2.25,-6.75,1,4.5,0.5;" +
     "0,3.25,2.25,-5.25,0.5,4.5,2.5;0,8.75,2.25,-6.25,0.5,4.5,0.5;0,9.25,2.25,-5,0.5,4.5,2;" +
     "2,-5.5,-0.5,-4.25,1,1,0.5;0,8.75,2.25,-3.75,0.5,4.5,1.5;0,-10.75,1.25,-3,0.5,4.5,2;" +
-    "2,-5.75,-0.5,-3.75,0.5,1,0.5;1,-4.25,1,-3.25,0.5,2,1.5,B区 Back|B Back;0,4,2.25,-3.5,1,4.5,1;" +
+    "2,-5.75,-0.5,-3.75,0.5,1,0.5;1,-4.25,1,-3.25,0.5,2,1.5,B 后点|B Back;0,4,2.25,-3.5,1,4.5,1;" +
     "1,9.25,1,-3.5,0.5,2,1;1,-5.75,0,-3.25,1.5,2,0.5;1,-4.75,1,-1,0.5,2,5;2,-3.25,0.5,-3.25,1.5,1,0.5;" +
     "0,4.75,2.25,-2.75,0.5,4.5,1.5;0,7.75,2.25,-2.75,0.5,4.5,1.5;1,9.75,1,-3,0.5,2,1;" +
     "1,-6.75,0,0,0.5,2,6;0,4.25,2.25,-2.75,0.5,4.5,0.5;0,8.25,2.25,-2.75,0.5,4.5,0.5;" +
@@ -1544,11 +1544,11 @@ const ROUTE_SPLIT_A_ATTACK = {
     }
   ],
   anchorControlPoints: [
-    { callout: "A Back", position: [3.53, 0, -8.68] },
-    { callout: "A Main", position: [-7.12, 2, 25.03] },
-    { callout: "A Rafters", position: [-15.63, 5.5, 7.38] },
-    { callout: "A Ramps", position: [-26.68, 6, 22.38] },
-    { callout: "A Screens", position: [-13.43, 2, -18.72] }
+    { callout: "A Back", position: [3.5, 0, -9] },
+    { callout: "A Main", position: [-7, 2, 25] },
+    { callout: "A Rafters", position: [-15, 5.5, 7.5] },
+    { callout: "A Ramps", position: [-26.5, 6, 22.5] },
+    { callout: "A Screens", position: [-13.5, 2, -18.75] }
   ],
 } as const satisfies RouteMeta;
 
@@ -1558,9 +1558,9 @@ const ROUTE_SPLIT_B_DEFENSE = {
   side: "defense",
   nameZh: "小巷回防 B 点",
   nameEn: "B Alley Retake",
-  calloutZh: "B 外围走廊 → B 二楼栈桥 → B 包点 → B 高台 → B 车库 → B 高台侧翼",
+  calloutZh: "B 外围走廊 → B 二楼栈桥 → B 包点 → B 高塔 → B 车库 → B 高塔侧翼",
   calloutEn: "B Perimeter -> B Rafters -> B Site -> B Tower -> B Garage -> B Tower Flank",
-  summaryZh: "回防逐角清点：依次清理 B 外围走廊 → B 二楼栈桥 → B 包点 → B 高台 → B 车库 → B 高台侧翼。",
+  summaryZh: "回防逐角清点：依次清理 B 外围走廊 → B 二楼栈桥 → B 包点 → B 高塔 → B 车库 → B 高塔侧翼。",
   summaryEn: "Defense retake progressive slicing: clear B Perimeter -> B Rafters -> B Site -> B Tower -> B Garage -> B Tower Flank in tight sequential slices.",
   accentHex: "#A855F7",
   angles: [
@@ -1615,9 +1615,9 @@ const ROUTE_SPLIT_B_DEFENSE = {
     {
       id: "split-b-defense-ang-4",
       order: 4,
-      nameZh: "B 高台架点",
+      nameZh: "B 高塔架点",
       nameEn: "B Tower Hold",
-      calloutZh: "B 高台",
+      calloutZh: "B 高塔",
       calloutEn: "B Tower",
       stance: "head_glitch",
       waypointIndex: 3,
@@ -1625,7 +1625,7 @@ const ROUTE_SPLIT_B_DEFENSE = {
       facingYawRad: -1.6296,
       safePos: [-0.75, -1, 6.25],
       peekPos: [-0.75, -1, 7.25],
-      tipZh: "B 高台 受前方半高掩体保护仅露头部，务必锁死水平头线精准爆头。",
+      tipZh: "B 高塔 受前方半高掩体保护仅露头部，务必锁死水平头线精准爆头。",
       tipEn: "B Tower is protected behind waist-high cover exposing only the head; hold crisp head-level elevation before peeking."
     },
     {
@@ -1647,9 +1647,9 @@ const ROUTE_SPLIT_B_DEFENSE = {
     {
       id: "split-b-defense-ang-6",
       order: 6,
-      nameZh: "B 高台侧翼架点",
+      nameZh: "B 高塔侧翼架点",
       nameEn: "B Tower Flank Hold",
-      calloutZh: "B 高台侧翼",
+      calloutZh: "B 高塔侧翼",
       calloutEn: "B Tower Flank",
       stance: "crouch",
       waypointIndex: 5,
@@ -1657,7 +1657,7 @@ const ROUTE_SPLIT_B_DEFENSE = {
       facingYawRad: -0.9025,
       safePos: [2.75, -1, 22.75],
       peekPos: [1.75, -1, 22.75],
-      tipZh: "注意 B 高台侧翼 常见蹲姿反架，切角时提前预判低头线并控制拉出宽度，避免过拉暴露。",
+      tipZh: "注意 B 高塔侧翼 常见蹲姿反架，切角时提前预判低头线并控制拉出宽度，避免过拉暴露。",
       tipEn: "Watch for an off-angle crouch hold at B Tower Flank; keep your slice narrow so deeper sightlines stay occluded."
     }
   ],
@@ -1697,7 +1697,7 @@ const ROUTE_SPLIT_B_DEFENSE = {
     {
       index: 3,
       id: "split-b-defense-wp-4",
-      nameZh: "切角点 4 · B 高台",
+      nameZh: "切角点 4 · B 高塔",
       nameEn: "Slice 4 · B Tower",
       position: [-0.75, -1, 6.25],
       radius: 1.35,
@@ -1717,7 +1717,7 @@ const ROUTE_SPLIT_B_DEFENSE = {
     {
       index: 5,
       id: "split-b-defense-wp-6",
-      nameZh: "切角点 6 · B 高台侧翼",
+      nameZh: "切角点 6 · B 高塔侧翼",
       nameEn: "Slice 6 · B Tower Flank",
       position: [2.75, -1, 22.75],
       radius: 1.35,
@@ -1742,11 +1742,11 @@ const ROUTE_SPLIT_B_DEFENSE = {
     }
   ],
   anchorControlPoints: [
-    { callout: "B Alley", position: [10.21, 0, -17.26] },
-    { callout: "B Back", position: [-9.28, -1, -10.77] },
-    { callout: "B Garage", position: [-0.12, -1, 24.92] },
-    { callout: "B Rafters", position: [15.38, 5.25, 2.7] },
-    { callout: "B Site", position: [0.13, 0, 0.32] }
+    { callout: "B Alley", position: [10.25, 0, -17.25] },
+    { callout: "B Back", position: [-9.25, -1, -10.75] },
+    { callout: "B Garage", position: [0, -1, 25] },
+    { callout: "B Rafters", position: [15, 5.25, 2.75] },
+    { callout: "B Site", position: [0, 0, 0] }
   ],
 } as const satisfies RouteMeta;
 
@@ -1966,11 +1966,11 @@ const ROUTE_ICEBOX_A_ATTACK = {
     }
   ],
   anchorControlPoints: [
-    { callout: "A Pipes", position: [-2.82, -1, 27.27] },
-    { callout: "A Screen", position: [-13.34, -1, -1.48] },
-    { callout: "A Site", position: [-0.34, 0, -0.23] },
-    { callout: "Mid Pallet", position: [-19.84, -0.75, 14.02] },
-    { callout: "A Back", position: [-0.13, 0, -11] }
+    { callout: "A Pipes", position: [-2.75, -1, 27.25] },
+    { callout: "A Screen", position: [-13.25, -1, -1.5] },
+    { callout: "A Site", position: [-0.25, 0, -0.25] },
+    { callout: "Mid Pallet", position: [-19.75, -0.75, 14] },
+    { callout: "A Back", position: [0, 0, -11] }
   ],
 } as const satisfies RouteMeta;
 
@@ -1980,10 +1980,10 @@ const ROUTE_ICEBOX_B_DEFENSE = {
   side: "defense",
   nameZh: "雪人回防 B 点",
   nameEn: "Snowman Retake",
-  calloutZh: "B 后厅 → B 包点 → B 后点 → B 包点侧翼 → B 后厅侧翼 → B 黄箱 → B 黄箱侧翼",
-  calloutEn: "B Hall -> B Site -> B Back -> B Site Flank -> B Hall Flank -> B Yellow -> B Yellow Flank",
-  summaryZh: "回防逐角清点：依次清理 B 后厅 → B 包点 → B 后点 → B 包点侧翼 → B 后厅侧翼 → B 黄箱 → B 黄箱侧翼。",
-  summaryEn: "Defense retake progressive slicing: clear B Hall -> B Site -> B Back -> B Site Flank -> B Hall Flank -> B Yellow -> B Yellow Flank in tight sequential slices.",
+  calloutZh: "B 后厅 → B 包点 → B 围栏 → B 包点侧翼 → B 后厅侧翼 → B 黄箱 → B 黄箱侧翼",
+  calloutEn: "B Hall -> B Site -> B Fence -> B Site Flank -> B Hall Flank -> B Yellow -> B Yellow Flank",
+  summaryZh: "回防逐角清点：依次清理 B 后厅 → B 包点 → B 围栏 → B 包点侧翼 → B 后厅侧翼 → B 黄箱 → B 黄箱侧翼。",
+  summaryEn: "Defense retake progressive slicing: clear B Hall -> B Site -> B Fence -> B Site Flank -> B Hall Flank -> B Yellow -> B Yellow Flank in tight sequential slices.",
   accentHex: "#22D3EE",
   angles: [
     {
@@ -2021,18 +2021,18 @@ const ROUTE_ICEBOX_B_DEFENSE = {
     {
       id: "icebox-b-defense-ang-3",
       order: 3,
-      nameZh: "B 后点架点",
-      nameEn: "B Back Hold",
-      calloutZh: "B 后点",
-      calloutEn: "B Back",
+      nameZh: "B 围栏架点",
+      nameEn: "B Fence Hold",
+      calloutZh: "B 围栏",
+      calloutEn: "B Fence",
       stance: "standing",
       waypointIndex: 2,
       position: [7.75, 0, -15.25],
       facingYawRad: 1.8158,
       safePos: [25.25, 0, -21.5],
       peekPos: [26.75, 0, -20],
-      tipZh: "贴近掩体边缘小身位切出，准星预置 B 后点 站姿头线高度，急停瞬间单发点射。",
-      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Back standing head height and counter-strafe cleanly."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B 围栏 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Fence standing head height and counter-strafe cleanly."
     },
     {
       id: "icebox-b-defense-ang-4",
@@ -2125,8 +2125,8 @@ const ROUTE_ICEBOX_B_DEFENSE = {
     {
       index: 2,
       id: "icebox-b-defense-wp-3",
-      nameZh: "切角点 3 · B 后点",
-      nameEn: "Slice 3 · B Back",
+      nameZh: "切角点 3 · B 围栏",
+      nameEn: "Slice 3 · B Fence",
       position: [25.25, 0, -21.5],
       radius: 1.35,
       guideYawRad: 1.8158,
@@ -2176,25 +2176,25 @@ const ROUTE_ICEBOX_B_DEFENSE = {
   overPeekProbes: [
     {
       id: "icebox-b-defense-overpeek-1",
-      wideFloorPos: [4.25, 0.5, -22.25],
+      wideFloorPos: [-5.5, 0, 4.75],
       unclearedStartIndex: 0,
       descriptionZh: "大拉过宽会同时暴露给多个未清架枪位，应贴掩体小身位逐个切角。",
       descriptionEn: "Swinging too wide exposes multiple uncleared angles at once; slice tightly past cover."
     },
     {
       id: "icebox-b-defense-overpeek-2",
-      wideFloorPos: [4.25, 0.5, -22.25],
+      wideFloorPos: [-7, 0, 5.25],
       unclearedStartIndex: 1,
       descriptionZh: "大拉过宽会同时暴露给多个未清架枪位，应贴掩体小身位逐个切角。",
       descriptionEn: "Swinging too wide exposes multiple uncleared angles at once; slice tightly past cover."
     }
   ],
   anchorControlPoints: [
-    { callout: "B Yellow", position: [-2.88, 0, 26.28] },
-    { callout: "B Back", position: [14.82, 0, -16.66] },
-    { callout: "B Green", position: [21.83, 0, 30.82] },
-    { callout: "B Hall", position: [14.33, 3.75, -4.32] },
-    { callout: "B Orange", position: [23.65, 0, 9.03] }
+    { callout: "B Yellow", position: [-2.5, 0, 26.25] },
+    { callout: "B Back", position: [14.75, 0, -16.75] },
+    { callout: "B Green", position: [21.75, 0, 30.5] },
+    { callout: "B Hall", position: [14.25, 3.75, -4.5] },
+    { callout: "B Hut", position: [27.5, 0, -18] }
   ],
 } as const satisfies RouteMeta;
 
@@ -2204,18 +2204,18 @@ const ROUTE_BREEZE_A_ATTACK = {
   side: "attack",
   nameZh: "洞窟进双塔水池",
   nameEn: "A Cave to Pyramids",
-  calloutZh: "A区 Right → A区 Right侧翼 → A 包点 → A 双金字塔 → A区 Right内角 → A 商店",
-  calloutEn: "A Right -> A Right Flank -> A Site -> A Pyramids -> A Right Corner -> A Shop",
-  summaryZh: "进攻逐角清点：依次清理 A区 Right → A区 Right侧翼 → A 包点 → A 双金字塔 → A区 Right内角 → A 商店。",
-  summaryEn: "Attack progressive entry slicing: clear A Right -> A Right Flank -> A Site -> A Pyramids -> A Right Corner -> A Shop in tight sequential slices.",
+  calloutZh: "A 右翼 → A 右翼侧翼 → A 右翼内角 → A 双金字塔 → A 右翼掩体位 → A 商店",
+  calloutEn: "A Right -> A Right Flank -> A Right Corner -> A Pyramids -> A Right Cover -> A Shop",
+  summaryZh: "进攻逐角清点：依次清理 A 右翼 → A 右翼侧翼 → A 右翼内角 → A 双金字塔 → A 右翼掩体位 → A 商店。",
+  summaryEn: "Attack progressive entry slicing: clear A Right -> A Right Flank -> A Right Corner -> A Pyramids -> A Right Cover -> A Shop in tight sequential slices.",
   accentHex: "#34D399",
   angles: [
     {
       id: "breeze-a-attack-ang-1",
       order: 1,
-      nameZh: "A区 Right架点",
+      nameZh: "A 右翼架点",
       nameEn: "A Right Hold",
-      calloutZh: "A区 Right",
+      calloutZh: "A 右翼",
       calloutEn: "A Right",
       stance: "crouch",
       waypointIndex: 0,
@@ -2223,15 +2223,15 @@ const ROUTE_BREEZE_A_ATTACK = {
       facingYawRad: -1.088,
       safePos: [-10.3, 0, 14],
       peekPos: [-10.3, 0, 14.8],
-      tipZh: "注意 A区 Right 常见蹲姿反架，切角时提前预判低头线并控制拉出宽度，避免过拉暴露。",
+      tipZh: "注意 A 右翼 常见蹲姿反架，切角时提前预判低头线并控制拉出宽度，避免过拉暴露。",
       tipEn: "Watch for an off-angle crouch hold at A Right; keep your slice narrow so deeper sightlines stay occluded."
     },
     {
       id: "breeze-a-attack-ang-2",
       order: 2,
-      nameZh: "A区 Right侧翼架点",
+      nameZh: "A 右翼侧翼架点",
       nameEn: "A Right Flank Hold",
-      calloutZh: "A区 Right侧翼",
+      calloutZh: "A 右翼侧翼",
       calloutEn: "A Right Flank",
       stance: "standing",
       waypointIndex: 1,
@@ -2239,24 +2239,24 @@ const ROUTE_BREEZE_A_ATTACK = {
       facingYawRad: -1.192,
       safePos: [-10.4, 0, 14],
       peekPos: [-9.9, 0, 14],
-      tipZh: "贴近掩体边缘小身位切出，准星预置 A区 Right侧翼 站姿头线高度，急停瞬间单发点射。",
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 右翼侧翼 站姿头线高度，急停瞬间单发点射。",
       tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Right Flank standing head height and counter-strafe cleanly."
     },
     {
       id: "breeze-a-attack-ang-3",
       order: 3,
-      nameZh: "A 包点架点",
-      nameEn: "A Site Hold",
-      calloutZh: "A 包点",
-      calloutEn: "A Site",
+      nameZh: "A 右翼内角架点",
+      nameEn: "A Right Corner Hold",
+      calloutZh: "A 右翼内角",
+      calloutEn: "A Right Corner",
       stance: "standing",
       waypointIndex: 2,
       position: [4.2, 1, 0],
       facingYawRad: -1.6447,
       safePos: [-9.3, 0, 0.6],
       peekPos: [-9.3, 0, -1],
-      tipZh: "贴近掩体边缘小身位切出，准星预置 A 包点 站姿头线高度，急停瞬间单发点射。",
-      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Site standing head height and counter-strafe cleanly."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 右翼内角 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Right Corner standing head height and counter-strafe cleanly."
     },
     {
       id: "breeze-a-attack-ang-4",
@@ -2277,18 +2277,18 @@ const ROUTE_BREEZE_A_ATTACK = {
     {
       id: "breeze-a-attack-ang-5",
       order: 5,
-      nameZh: "A区 Right内角架点",
-      nameEn: "A Right Corner Hold",
-      calloutZh: "A区 Right内角",
-      calloutEn: "A Right Corner",
+      nameZh: "A 右翼掩体位架点",
+      nameEn: "A Right Cover Hold",
+      calloutZh: "A 右翼掩体位",
+      calloutEn: "A Right Cover",
       stance: "standing",
       waypointIndex: 4,
       position: [6.6, 1, 5],
       facingYawRad: -2.055,
       safePos: [-8.8, 0, -1.9],
       peekPos: [-8.8, 0, -3.1],
-      tipZh: "贴近掩体边缘小身位切出，准星预置 A区 Right内角 站姿头线高度，急停瞬间单发点射。",
-      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Right Corner standing head height and counter-strafe cleanly."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 右翼掩体位 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Right Cover standing head height and counter-strafe cleanly."
     },
     {
       id: "breeze-a-attack-ang-6",
@@ -2308,12 +2308,12 @@ const ROUTE_BREEZE_A_ATTACK = {
     }
   ],
   siteKey: "breeze_a",
-  playerSpawn: [-9.3, 0, 14.1, 1.4711],
+  playerSpawn: [-10.5, 0, 17.5, -0.0571],
   waypoints: [
     {
       index: 0,
       id: "breeze-a-attack-wp-1",
-      nameZh: "切角点 1 · A区 Right",
+      nameZh: "切角点 1 · A 右翼",
       nameEn: "Slice 1 · A Right",
       position: [-10.3, 0, 14],
       radius: 1.35,
@@ -2323,7 +2323,7 @@ const ROUTE_BREEZE_A_ATTACK = {
     {
       index: 1,
       id: "breeze-a-attack-wp-2",
-      nameZh: "切角点 2 · A区 Right侧翼",
+      nameZh: "切角点 2 · A 右翼侧翼",
       nameEn: "Slice 2 · A Right Flank",
       position: [-10.4, 0, 14],
       radius: 1.35,
@@ -2333,8 +2333,8 @@ const ROUTE_BREEZE_A_ATTACK = {
     {
       index: 2,
       id: "breeze-a-attack-wp-3",
-      nameZh: "切角点 3 · A 包点",
-      nameEn: "Slice 3 · A Site",
+      nameZh: "切角点 3 · A 右翼内角",
+      nameEn: "Slice 3 · A Right Corner",
       position: [-9.3, 0, 0.6],
       radius: 1.35,
       guideYawRad: -1.6447,
@@ -2353,8 +2353,8 @@ const ROUTE_BREEZE_A_ATTACK = {
     {
       index: 4,
       id: "breeze-a-attack-wp-5",
-      nameZh: "切角点 5 · A区 Right内角",
-      nameEn: "Slice 5 · A Right Corner",
+      nameZh: "切角点 5 · A 右翼掩体位",
+      nameEn: "Slice 5 · A Right Cover",
       position: [-8.8, 0, -1.9],
       radius: 1.35,
       guideYawRad: -2.055,
@@ -2388,11 +2388,11 @@ const ROUTE_BREEZE_A_ATTACK = {
     }
   ],
   anchorControlPoints: [
-    { callout: "A Shop", position: [27.82, 1, 21.11] },
-    { callout: "A Site", position: [1.18, 0, 0.36] },
-    { callout: "A Pyramids", position: [-2.68, 0, 9.18] },
-    { callout: "A Back", position: [-2.63, 0, -5.82] },
-    { callout: "A Right", position: [10.32, 1, -0.32] }
+    { callout: "A Shop", position: [27.75, 1, 21] },
+    { callout: "A Site", position: [1, 0, 0.25] },
+    { callout: "A Pyramids", position: [-2.5, 0, 9.5] },
+    { callout: "A Back", position: [-6, 0, -7.5] },
+    { callout: "A Right", position: [9.5, 1, 0] }
   ],
 } as const satisfies RouteMeta;
 
@@ -2402,9 +2402,9 @@ const ROUTE_BREEZE_B_DEFENSE = {
   side: "defense",
   nameZh: "双拱门回防 B 点",
   nameEn: "Twin Arches Retake",
-  calloutZh: "B 包点 → B 包点侧翼 → B区 Right → B 后点 → B 低位区 → B 低位区侧翼",
+  calloutZh: "B 包点 → B 包点侧翼 → B 右翼 → B 后点 → B 低位区 → B 低位区侧翼",
   calloutEn: "B Site -> B Site Flank -> B Right -> B Back -> B Low Ground -> B Low Ground Flank",
-  summaryZh: "回防逐角清点：依次清理 B 包点 → B 包点侧翼 → B区 Right → B 后点 → B 低位区 → B 低位区侧翼。",
+  summaryZh: "回防逐角清点：依次清理 B 包点 → B 包点侧翼 → B 右翼 → B 后点 → B 低位区 → B 低位区侧翼。",
   summaryEn: "Defense retake progressive slicing: clear B Site -> B Site Flank -> B Right -> B Back -> B Low Ground -> B Low Ground Flank in tight sequential slices.",
   accentHex: "#34D399",
   angles: [
@@ -2443,9 +2443,9 @@ const ROUTE_BREEZE_B_DEFENSE = {
     {
       id: "breeze-b-defense-ang-3",
       order: 3,
-      nameZh: "B区 Right架点",
+      nameZh: "B 右翼架点",
       nameEn: "B Right Hold",
-      calloutZh: "B区 Right",
+      calloutZh: "B 右翼",
       calloutEn: "B Right",
       stance: "standing",
       waypointIndex: 2,
@@ -2453,7 +2453,7 @@ const ROUTE_BREEZE_B_DEFENSE = {
       facingYawRad: 0.369,
       safePos: [12, -0.25, 3],
       peekPos: [13, 0, 3],
-      tipZh: "贴近掩体边缘小身位切出，准星预置 B区 Right 站姿头线高度，急停瞬间单发点射。",
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B 右翼 站姿头线高度，急停瞬间单发点射。",
       tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Right standing head height and counter-strafe cleanly."
     },
     {
@@ -2531,7 +2531,7 @@ const ROUTE_BREEZE_B_DEFENSE = {
     {
       index: 2,
       id: "breeze-b-defense-wp-3",
-      nameZh: "切角点 3 · B区 Right",
+      nameZh: "切角点 3 · B 右翼",
       nameEn: "Slice 3 · B Right",
       position: [12, -0.25, 3],
       radius: 1.35,
@@ -2572,25 +2572,25 @@ const ROUTE_BREEZE_B_DEFENSE = {
   overPeekProbes: [
     {
       id: "breeze-b-defense-overpeek-1",
-      wideFloorPos: [16.75, 0, -23.75],
+      wideFloorPos: [17.25, 0, -23.25],
       unclearedStartIndex: 0,
       descriptionZh: "大拉过宽会同时暴露给多个未清架枪位，应贴掩体小身位逐个切角。",
       descriptionEn: "Swinging too wide exposes multiple uncleared angles at once; slice tightly past cover."
     },
     {
       id: "breeze-b-defense-overpeek-2",
-      wideFloorPos: [16.75, 0, -23.75],
+      wideFloorPos: [18.5, 0, -22.25],
       unclearedStartIndex: 1,
       descriptionZh: "大拉过宽会同时暴露给多个未清架枪位，应贴掩体小身位逐个切角。",
       descriptionEn: "Swinging too wide exposes multiple uncleared angles at once; slice tightly past cover."
     }
   ],
   anchorControlPoints: [
-    { callout: "B Elbow", position: [23.19, -2.5, 25.18] },
-    { callout: "B Site", position: [-4.31, -1, 7.37] },
-    { callout: "B Back", position: [-5.13, -1, -4.18] },
-    { callout: "B Wall", position: [22.19, 0, -13.63] },
-    { callout: "B Right", position: [13.13, 0, -6] }
+    { callout: "B Elbow", position: [23, -2, 24.75] },
+    { callout: "B Site", position: [-4.25, -1, 7.25] },
+    { callout: "B Back", position: [-5.5, -1, -5] },
+    { callout: "B Wall", position: [22.25, 0, -13.75] },
+    { callout: "B Right", position: [13, 0, -6] }
   ],
 } as const satisfies RouteMeta;
 

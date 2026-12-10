@@ -830,10 +830,8 @@ function visitEdges(route: PreaimMapRoute, neighbors: ReturnType<typeof boundedS
           const slope = elevation(neighbor, px + tx, pz + tz) - y - edgeSlope;
           if (Math.abs(slope) > 1e-8) {
             const diff = y - elevation(surface, ex, ez);
-            for (const limit of [-0.52, PREAIM_STEP_UP_HEIGHT]) {
-              const t = (limit - diff) / slope;
-              if (lo < t && t < hi) cutAt(t);
-            }
+            const t = (PREAIM_STEP_UP_HEIGHT - diff) / slope;
+            if (lo < t && t < hi) cutAt(t);
           }
         }
       }
@@ -893,11 +891,16 @@ export function getPreaimVoidBarriers(route: PreaimMapRoute): readonly VoidBarri
     for (const { surface } of neighbors) {
       if (!walkable(surface)) continue;
       visitEdges(route, neighbors, surface, 0.06, ([x, y, z], w, d, outside, heightSpan) => {
+        const bottom = y - 0.25 - heightSpan / 2;
+        let top = y + 2.55 + heightSpan / 2;
         for (const other of layerSurfaces(route, outside.x, outside.z).values()) {
-          const dy = elevation(other, outside.x, outside.z) - y;
-          if (walkable(other) && dy >= -0.52 && dy <= PREAIM_STEP_UP_HEIGHT) return;
+          if (!walkable(other)) continue;
+          const otherY = elevation(other, outside.x, outside.z);
+          if (otherY - y <= PREAIM_STEP_UP_HEIGHT) return;
+          // Guard the rise from below while leaving the upper landing clear for descent.
+          top = Math.min(top, otherY);
         }
-        rims.push({ ...coverBox([x, y + 1.15, z], [w, 2.8 + heightSpan, d], surface.yawRad),
+        rims.push({ ...coverBox([x, (bottom + top) / 2, z], [w, top - bottom, d], surface.yawRad),
           ...(heightSpan > 1e-8 && 'slopeAxis' in surface && { ramp: surface }) });
       });
     }

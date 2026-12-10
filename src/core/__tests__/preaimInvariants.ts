@@ -1,20 +1,49 @@
 import { expect } from 'vitest';
+import { Vector3 } from 'three';
+import { AimEngine } from '../../engine/AimEngine';
 import { buildPreaimMapScene } from '../../engine/PreaimMapBuilder';
 import { DEFAULT_SETTINGS } from '../defaults';
 import {
   coverFootprintDistance, computeRouteCoverBoxes, evaluateOverPeekExposure, getDefenderHeadPosition,
-  getFloorElevationAt, getPlayerEyeAt, hasWalkableFloorAt, hasLineOfSight, PREAIM_TORSO_PROBE_OFFSET,
+  getFloorElevationAt, getPreaimFloorSurface, getPreaimVoidBarriers, getPlayerEyeAt, hasWalkableFloorAt, hasLineOfSight, PREAIM_TORSO_PROBE_OFFSET,
   PREAIM_BOT_STANDING_HEAD_OFFSET, type PreaimMapRoute, type AabbLike, type Vec3Like, toVec3Obj,
 } from '../preaimMaps';
 
 const cjk = /[\u3000-\u303F\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/;
 function bilingual(zh: string, en: string) {
   expect(zh).toMatch(/[\u3400-\u9FFF]/);
+  expect(zh).not.toMatch(/[A-Za-z]{2,}/);
   expect(en.trim().length).toBeGreaterThan(0);
   expect(en).not.toMatch(cjk);
 }
 
 type Point = { x: number; y: number; z: number };
+
+/** Drive the engine's walking physics against the rendered scene's cover without starting WebGL. */
+export function walkPreaimPath(route: PreaimMapRoute, start: readonly number[], path: readonly (readonly [number, number])[]) {
+  const scene = buildPreaimMapScene(route, DEFAULT_SETTINGS.scene);
+  const position = new Vector3(start[0], start[1], start[2]);
+  const binds = DEFAULT_SETTINGS.controls.keybinds;
+  const pressedKeys = new Set([binds.forward, binds.walk]);
+  const engine = Object.assign(Object.create(AimEngine.prototype), {
+    settings: DEFAULT_SETTINGS, scenario: { allowPlayerMove: true, arena: 'preaim_corridor' },
+    sceneBuilder: { getCoverBoxes: () => scene.coverBoxes, getActivePreaimRoute: () => route },
+    playerPos: position, playerVel: new Vector3(), playerGrounded: true, pressedKeys,
+    currentEyeY: 1.58, footprintNormal: { x: 0, z: 0 }, footstepAccumDist: 0,
+  });
+  try {
+    for (const [x, z] of path) {
+      for (let frame = 0; frame < 1200 && Math.hypot(x - position.x, z - position.z) > 0.05; frame++) {
+        engine.yawRad = Math.atan2(position.x - x, position.z - z);
+        engine.updatePlayerMovement(1 / 60);
+      }
+      expect(Math.hypot(x - position.x, z - position.z), route.id + ' walk to ' + [x, z]).toBeLessThanOrEqual(0.05);
+    }
+    pressedKeys.clear();
+    for (let frame = 0; frame < 60; frame++) engine.updatePlayerMovement(1 / 60);
+    return position;
+  } finally { scene.dispose(); }
+}
 
 // Intersect the segment with each face half-space independently of the runtime slab code.
 export function verifySegmentHitsCover(from: Vec3Like, to: Vec3Like, box: AabbLike): boolean {
@@ -78,19 +107,35 @@ export function assertAuthenticRouteInvariants(route: PreaimMapRoute, minClearan
     expect(box.center[1] - box.size[1] / 2 - floor + 1e-8, box.id).toBeGreaterThanOrEqual(2.35);
   }
   const boxes = computeRouteCoverBoxes(route);
-  const checkFloor = ([x, y, z]: readonly number[]) => {
-    expect(y).toBeCloseTo(getFloorElevationAt(route, x, z, y), 4);
-    for (const box of boxes) {
+  const obstacles = [...boxes, ...getPreaimVoidBarriers(route)];
+  const checkClearance = ([x, y, z]: readonly number[], radius: number) => {
+    for (const box of obstacles) {
       if (box.max.y <= y + 0.36 || box.min.y >= y + 1.72) continue;
-      expect(coverFootprintDistance(box, x, z) + 1e-8, route.id + ' clearance at ' + [x, y, z]).toBeGreaterThanOrEqual(minClearance);
+      expect(coverFootprintDistance(box, x, z) + 1e-8, route.id + ' clearance at ' + [x, y, z]).toBeGreaterThanOrEqual(radius);
     }
   };
+  const checkFloor = (position: readonly number[]) => {
+    const [x, y, z] = position;
+    expect(y).toBeCloseTo(getFloorElevationAt(route, x, z, y), 4);
+    checkClearance(position, minClearance);
+  };
+  if (route.side === 'attack') {
+    const [x, y, z] = route.playerSpawn;
+    const surface = getPreaimFloorSurface(route, x, z, y);
+    expect(Boolean(surface && 'plantZone' in surface && surface.plantZone), route.id + ' attack spawn outside plantZone').toBe(false);
+  }
   for (const anchor of route.anchorControlPoints ?? []) {
     const [x, y, z] = anchor.position;
     const label = route.id + ' anchor ' + anchor.callout;
     expect(hasWalkableFloorAt(route, x, z), label + ' walkable').toBe(true);
     expect(Math.abs(getFloorElevationAt(route, x, z, y) - y), label + ' elevation').toBeLessThanOrEqual(0.25);
+    checkClearance(anchor.position, 0.44);
     const name = anchor.callout.toLowerCase();
+    for (const box of route.boxes) {
+      if (box.labelEn?.toLowerCase() !== name) continue;
+      expect(Math.hypot(box.center[0] - x, box.center[2] - z), box.id + ' distance to ' + name).toBeLessThanOrEqual(16);
+      expect(Math.abs(box.center[1] - box.size[1] / 2 - y), box.id + ' elevation above ' + name).toBeLessThanOrEqual(2.2);
+    }
     for (const angle of route.angles) {
       const callout = angle.calloutEn.toLowerCase();
       if (callout !== name && !callout.startsWith(name + ' ')) continue;
