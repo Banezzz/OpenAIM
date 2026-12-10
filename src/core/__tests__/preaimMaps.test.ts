@@ -401,7 +401,8 @@ describe('decomposePreaimError & getFloorElevationAt Math', () => {
         expect(label.userData.placardText).toBe('Door');
         expect(placards.userData.placardTexts.join(' ')).not.toMatch(CJK_REGEX);
         scene.updateSceneColors({ ...DEFAULT_SETTINGS.scene, floorColor: '#FFFFFF', wallColor: '#FFFFFF' });
-        expect(wall.material.color.getHexString()).toBe('dce3ec');
+        expect(wall.material.color.getHexString()).toBe(PREAIM_BIOMES[route.mapId].wallHex.slice(1).toLowerCase());
+        expect(wall.material.bumpMap).toBeTruthy();
       } finally { scene.dispose(); }
       expect(disposed).not.toHaveBeenCalled();
       const next = buildPreaimMapScene(route, DEFAULT_SETTINGS.scene);

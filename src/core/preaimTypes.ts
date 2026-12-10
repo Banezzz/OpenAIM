@@ -51,6 +51,8 @@ export type PreaimStance = 'standing' | 'crouch' | 'head_glitch';
 
 export type PreaimPracticeMode = 'teaching' | 'exam';
 
+export type PreaimSpawnMode = 'full' | 'random';
+
 export type Vec3Tuple = readonly [number, number, number];
 
 /** Player spawn tuple: [x, y, z, yawRad] where yawRad = 0 faces -Z. */
@@ -66,6 +68,8 @@ export interface AabbLike {
   readonly center?: { readonly x: number; readonly y: number; readonly z: number };
   readonly halfSize?: { readonly x: number; readonly y: number; readonly z: number };
   readonly yawRad?: number;
+  /** True when the box top acts as a walkable crate/ledge support surface. */
+  readonly walkableTop?: boolean;
   readonly min: { readonly x: number; readonly y: number; readonly z: number };
   readonly max: { readonly x: number; readonly y: number; readonly z: number };
 }
@@ -475,9 +479,69 @@ const studio: PreaimBiomeProfile = {
   wallSurface: 'concrete', floorSurface: 'concrete',
 };
 
+function makeDaylightBiome(overrides: Partial<PreaimBiomeProfile>): PreaimBiomeProfile {
+  return { ...studio, ...overrides, environment: 'open_sky' };
+}
+
 export const PREAIM_BIOMES: Record<PreaimMapId, PreaimBiomeProfile> = {
-  ascent: studio, bind: studio, haven: studio, split: studio, icebox: studio, breeze: studio,
-  fracture: studio, pearl: studio, lotus: studio, sunset: studio, abyss: studio, corrode: studio,
+  ascent: makeDaylightBiome({
+    skyHex: '#DCE8F5', fogHex: '#DCE8F5', hemiGroundHex: '#C2B9AD',
+    wallHex: '#EBE4D8', secondaryWallHex: '#D8CFC2', floorHex: '#9A948C', pitFloorHex: '#857F77',
+    crateHex: '#3E7894', wallSurface: 'plaster', floorSurface: 'stone_tile',
+  }),
+  bind: makeDaylightBiome({
+    skyHex: '#E5ECF5', fogHex: '#E5ECF5', hemiGroundHex: '#C9B9A6',
+    wallHex: '#E9DBC7', secondaryWallHex: '#D7C6AF', floorHex: '#A69682', pitFloorHex: '#8E7F6D',
+    crateHex: '#437A92', wallSurface: 'sandstone', floorSurface: 'sandstone',
+  }),
+  haven: makeDaylightBiome({
+    skyHex: '#DDE7F2', fogHex: '#DDE7F2', hemiGroundHex: '#BFC0BE',
+    wallHex: '#E6E0D6', secondaryWallHex: '#D2CCC2', floorHex: '#8E949B', pitFloorHex: '#7B8188',
+    crateHex: '#3F7996', wallSurface: 'plaster', floorSurface: 'stone_tile',
+  }),
+  split: makeDaylightBiome({
+    skyHex: '#DAE5F0', fogHex: '#DAE5F0', hemiGroundHex: '#B4BEC9',
+    wallHex: '#DCE2E8', secondaryWallHex: '#C7D0D9', floorHex: '#89939F', pitFloorHex: '#76808C',
+    crateHex: '#467D9B', wallSurface: 'concrete', floorSurface: 'concrete',
+  }),
+  icebox: makeDaylightBiome({
+    skyHex: '#D8E6F4', fogHex: '#D8E6F4', hemiGroundHex: '#B9C8D6',
+    wallHex: '#E0EAF3', secondaryWallHex: '#CBD8E5', floorHex: '#8D9DAC', pitFloorHex: '#798998',
+    crateHex: '#3A7494', wallSurface: 'metal', floorSurface: 'concrete',
+  }),
+  breeze: makeDaylightBiome({
+    skyHex: '#D8EAF6', fogHex: '#D8EAF6', hemiGroundHex: '#C4C0B4',
+    wallHex: '#EAE7DF', secondaryWallHex: '#D6D2C8', floorHex: '#A29D91', pitFloorHex: '#8C877C',
+    crateHex: '#3E7C98', wallSurface: 'brick', floorSurface: 'sandstone',
+  }),
+  fracture: makeDaylightBiome({
+    skyHex: '#DEE7F1', fogHex: '#DEE7F1', hemiGroundHex: '#BEB9B1',
+    wallHex: '#E0E3E6', secondaryWallHex: '#CCD1D6', floorHex: '#938F88', pitFloorHex: '#7E7B74',
+    crateHex: '#447B97', wallSurface: 'concrete', floorSurface: 'stone_tile',
+  }),
+  pearl: makeDaylightBiome({
+    skyHex: '#D7E5F2', fogHex: '#D7E5F2', hemiGroundHex: '#B5C2CE',
+    wallHex: '#DEE6EE', secondaryWallHex: '#C9D4DF', floorHex: '#8895A2', pitFloorHex: '#75828F',
+    crateHex: '#427A99', wallSurface: 'brick', floorSurface: 'stone_tile',
+  }),
+  lotus: makeDaylightBiome({
+    skyHex: '#DFE9F2', fogHex: '#DFE9F2', hemiGroundHex: '#BEBDB4',
+    wallHex: '#E5DACB', secondaryWallHex: '#D3C6B5', floorHex: '#8B948F', pitFloorHex: '#77807B',
+    crateHex: '#3E7991', wallSurface: 'brick', floorSurface: 'stone_tile',
+  }),
+  sunset: makeDaylightBiome({
+    skyHex: '#E2E9F3', fogHex: '#E2E9F3', hemiGroundHex: '#C2BABA',
+    wallHex: '#E8E0D7', secondaryWallHex: '#D4CBC1', floorHex: '#909399', pitFloorHex: '#7C7F85',
+    crateHex: '#477C9A', wallSurface: 'plaster', floorSurface: 'concrete',
+  }),
+  abyss: makeDaylightBiome({
+    wallSurface: 'concrete', floorSurface: 'metal',
+  }),
+  corrode: makeDaylightBiome({
+    skyHex: '#DCE5EF', fogHex: '#DCE5EF', hemiGroundHex: '#BBB9B4',
+    wallHex: '#E2DFD8', secondaryWallHex: '#CFCBC2', floorHex: '#8E8D8A', pitFloorHex: '#7A7976',
+    crateHex: '#457A96', wallSurface: 'salt_crust', floorSurface: 'stone_tile',
+  }),
 };
 
 // The origin is the footprint center at floor level. With axis 'x', the
@@ -603,6 +667,19 @@ export function isSolidCoverBox(spec: PreaimBoxSpec): boolean {
     return spec.solidCover;
   }
   return spec.kind !== 'trim' && spec.kind !== 'railing';
+}
+
+export function isWalkableTopBoxSpec(spec: PreaimBoxSpec): boolean {
+  if (!isSolidCoverBox(spec)) return false;
+  if (spec.minimapRole === 'roof' || spec.id.endsWith('-lintel') || spec.visualArchetype === 'roof_slab') {
+    return false;
+  }
+  return (
+    spec.kind === 'crate' ||
+    spec.kind === 'radianite' ||
+    spec.kind === 'head_glitch' ||
+    spec.kind === 'platform'
+  );
 }
 
 type FloorTerrain = Pick<PreaimMapRoute, 'baseFloorY' | 'floorZones' | 'ramps' | 'carvedFloorOnly'>;
@@ -735,7 +812,7 @@ function legacyVoidBarriers(route: PreaimMapRoute): AabbBox[] {
   return barriers;
 }
 
-function coverBox(center: Vec3Tuple, size: Vec3Tuple, yawRad = 0, cut?: number): AabbBox {
+function coverBox(center: Vec3Tuple, size: Vec3Tuple, yawRad = 0, cut?: number, walkableTop?: boolean): AabbBox {
   const [x, y, z] = center;
   const hx = size[0] / 2, hy = size[1] / 2, hz = size[2] / 2;
   const rotated = Math.abs(yawRad) > 1e-6;
@@ -745,6 +822,7 @@ function coverBox(center: Vec3Tuple, size: Vec3Tuple, yawRad = 0, cut?: number):
     min: { x: x - ex, y: y - hy, z: z - ez }, max: { x: x + ex, y: y + hy, z: z + ez },
     ...(rotated && { center: { x, y, z }, halfSize: { x: hx, y: hy, z: hz }, yawRad }),
     ...(cut && { octagonalCut: cut }),
+    ...(walkableTop && { walkableTop: true }),
   };
 }
 
@@ -799,7 +877,7 @@ export function clipFloorEdge(rect: Rect, x: number, z: number, tx: number, tz: 
 // This preserves narrow openings and rotated seams without a fixed spatial sampling grid.
 function visitEdges(route: PreaimMapRoute, neighbors: ReturnType<typeof boundedSurfaces>, surface: FloorSurface, probe: number, visit: (
   center: Vec3Tuple, width: number, depth: number, outside: { x: number; z: number }, heightSpan: number
-) => void) {
+) => void, extraCutRects: ReadonlyArray<Rect & { minX: number; maxX: number; minZ: number; maxZ: number }> = []) {
   const yaw = surface.yawRad ?? 0, c = Math.cos(yaw), s = Math.sin(yaw);
   const cx = (surface.xRange[1] + surface.xRange[0]) / 2, cz = (surface.zRange[1] + surface.zRange[0]) / 2;
   const hx = surface.xRange[1] - cx, hz = surface.zRange[1] - cz;
@@ -815,6 +893,13 @@ function visitEdges(route: PreaimMapRoute, neighbors: ReturnType<typeof boundedS
       const edgeSlope = elevation(surface, ex + tx, ez + tz) - elevation(surface, ex, ez);
       const extentX = Math.abs(tx) * half + margin, extentZ = Math.abs(tz) * half + margin;
       const minX = ex - extentX, maxX = ex + extentX, minZ = ez - extentZ, maxZ = ez + extentZ;
+      for (const rect of extraCutRects) {
+        if (rect.maxX < minX || rect.minX > maxX || rect.maxZ < minZ || rect.minZ > maxZ) continue;
+        for (const gap of [probe, -0.0001]) {
+          const interval = clipFloorEdge(rect, ex + nx * gap, ez + nz * gap, tx, tz, half);
+          if (interval) { cutAt(interval[0]); cutAt(interval[1]); }
+        }
+      }
       for (const bounds of neighbors) {
         if (bounds.maxX < minX || bounds.minX > maxX || bounds.maxZ < minZ || bounds.minZ > maxZ) continue;
         const neighbor = bounds.surface;
@@ -888,6 +973,22 @@ export function getPreaimVoidBarriers(route: PreaimMapRoute): readonly VoidBarri
   const rims: VoidBarrier[] = route.carvedFloorOnly ? [] : legacyVoidBarriers(route);
   if (route.carvedFloorOnly && !route.hasOpenChasm) {
     const neighbors = boundedSurfaces(route);
+    const walkableBoxes = route.boxes.filter(isWalkableTopBoxSpec).map(b => {
+      const aabb = coverBox(b.center, b.size, b.yawRad,
+        b.visualArchetype === 'octagonal_column' ? octagonalCut(b.size[0], b.size[2]) : undefined, true);
+      const [cx, , cz] = b.center;
+      const [w, , d] = b.size;
+      return {
+        aabb,
+        rect: {
+          xRange: [cx - w / 2, cx + w / 2] as const,
+          zRange: [cz - d / 2, cz + d / 2] as const,
+          yawRad: b.yawRad,
+          minX: aabb.min.x, maxX: aabb.max.x, minZ: aabb.min.z, maxZ: aabb.max.z,
+        },
+      };
+    });
+    const boxCutRects = walkableBoxes.map(b => b.rect);
     for (const { surface } of neighbors) {
       if (!walkable(surface)) continue;
       visitEdges(route, neighbors, surface, 0.06, ([x, y, z], w, d, outside, heightSpan) => {
@@ -900,9 +1001,17 @@ export function getPreaimVoidBarriers(route: PreaimMapRoute): readonly VoidBarri
           // Guard the rise from below while leaving the upper landing clear for descent.
           top = Math.min(top, otherY);
         }
+        for (const { aabb: box } of walkableBoxes) {
+          if (box.min.y > y + PREAIM_STEP_UP_HEIGHT + 0.1 || box.max.y <= y) continue;
+          if (coverFootprintDistance(box, outside.x, outside.z) <= 0.04) {
+            if (box.max.y - y <= PREAIM_STEP_UP_HEIGHT) return;
+            top = Math.min(top, box.max.y);
+          }
+        }
+        if (top <= bottom + 0.05 || top <= y + 0.02) return;
         rims.push({ ...coverBox([x, (bottom + top) / 2, z], [w, top - bottom, d], surface.yawRad),
           ...(heightSpan > 1e-8 && 'slopeAxis' in surface && { ramp: surface }) });
-      });
+      }, boxCutRects);
     }
   }
   routeRims.set(route, rims);
@@ -911,12 +1020,53 @@ export function getPreaimVoidBarriers(route: PreaimMapRoute): readonly VoidBarri
 
 export function computeBoxAndFloorSlabs(route: PreaimMapRoute): AabbBox[] {
   const boxes = route.boxes.filter(isSolidCoverBox).map(b => coverBox(b.center, b.size, b.yawRad,
-    b.visualArchetype === 'octagonal_column' ? octagonalCut(b.size[0], b.size[2]) : undefined));
+    b.visualArchetype === 'octagonal_column' ? octagonalCut(b.size[0], b.size[2]) : undefined,
+    isWalkableTopBoxSpec(b)));
   for (const zone of route.floorZones) {
     const bottom = floorSlabBottom(route, zone);
     if (bottom !== undefined) boxes.push(slabBox(zone, bottom, zone.elevationY));
   }
   return boxes;
+}
+
+/**
+ * Resolves the highest standable support Y at `(x, z)` combining walkable floorZones/ramps
+ * with walkable crate, platform, and low-cover box tops that have clear vertical headroom.
+ */
+export function getPreaimSupportElevationAt(
+  route: PreaimMapRoute,
+  x: number,
+  z: number,
+  refFootY?: number,
+  clearanceHeight = 1.66,
+  climbAllowance = PREAIM_STEP_UP_HEIGHT + 0.04,
+  coverBoxes?: readonly AabbLike[],
+  supportMargin = PREAIM_PLAYER_RADIUS - 0.07,
+): number {
+  let bestY = getFloorElevationAt(route, x, z, refFootY);
+  const boxes = coverBoxes ?? computeRouteCoverBoxes(route);
+  const ceilingY = route.arenaBounds.ceilingY;
+  for (let i = 0; i < boxes.length; i++) {
+    const box = boxes[i];
+    if (!box.walkableTop) continue;
+    const topY = box.max.y;
+    if (topY <= bestY) continue;
+    if (refFootY !== undefined && topY > refFootY + climbAllowance) continue;
+    if (topY + clearanceHeight > ceilingY + 1e-4) continue;
+    if (coverFootprintDistance(box, x, z) > supportMargin) continue;
+    let blockedAbove = false;
+    for (let j = 0; j < boxes.length; j++) {
+      if (i === j) continue;
+      const other = boxes[j];
+      if (other.max.y <= topY + 0.06 || other.min.y >= topY + clearanceHeight) continue;
+      if (coverFootprintDistance(other, x, z) < 0.2) {
+        blockedAbove = true;
+        break;
+      }
+    }
+    if (!blockedAbove) bestY = topY;
+  }
+  return Math.abs(bestY) < 1e-12 ? 0 : bestY;
 }
 
 const routeCover = new WeakMap<PreaimMapRoute, readonly AabbBox[]>();
