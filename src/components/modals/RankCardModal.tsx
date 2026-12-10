@@ -4,8 +4,12 @@ import { ModalShell } from '../common/ModalShell';
 import { GAME_PRESETS } from '../../core/defaults';
 import { tr } from '../../core/i18n';
 import {
+  BENCHMARK_TIER_ORDER,
   computeAimRankProfile,
+  evaluateBenchmarkLadder,
+  RANK_TIERS,
   type AimRankProfile,
+  type BenchmarkRankTierId,
   type PillarScoreSummary,
 } from '../../core/rankCard';
 import { calcCmPer360, calcEdpi, getActiveSens, getYawForGame } from '../../core/sensitivity';
@@ -18,6 +22,8 @@ export interface RankCardModalProps {
   settings: AppSettings;
   onClose: () => void;
   onPlayScenario: (scenarioId: string) => void;
+  onStartBenchmarkScenario?: (scenarioId: string) => void;
+  initialTab?: 'overview' | 'benchmarks';
 }
 
 // ---------------------------------------------------------------------------
@@ -724,6 +730,32 @@ function Chip({ children }: { children: React.ReactNode }): React.ReactElement {
   );
 }
 
+function benchmarkTierShortLabel(lang: AppLanguage, tid: BenchmarkRankTierId): string {
+  const tier = RANK_TIERS.find((t) => t.id === tid);
+  if (!tier) return tid;
+  if (lang === 'en-US') {
+    switch (tid) {
+      case 'bronze':
+        return 'BRZ';
+      case 'silver':
+        return 'SLV';
+      case 'gold':
+        return 'GLD';
+      case 'platinum':
+        return 'PLT';
+      case 'diamond':
+        return 'DIA';
+      case 'ascendant':
+        return 'ASC';
+      case 'immortal':
+        return 'IMM';
+      case 'radiant':
+        return 'RAD';
+    }
+  }
+  return tier.nameZh;
+}
+
 function RankCardModalInner({
   open,
   history,
@@ -731,13 +763,21 @@ function RankCardModalInner({
   settings,
   onClose,
   onPlayScenario,
+  onStartBenchmarkScenario,
+  initialTab = 'overview',
 }: RankCardModalProps): React.ReactElement | null {
   const lang: AppLanguage = settings.display.language;
   const profile = useMemo(() => computeAimRankProfile(history, scenarios), [history, scenarios]);
+  const ladder = useMemo(() => evaluateBenchmarkLadder(history), [history]);
   const meta = useMemo(() => getPlayerMeta(settings), [settings]);
+  const [activeTab, setActiveTab] = useState<'overview' | 'benchmarks'>(initialTab);
   const [hoverId, setHoverId] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const copyTimer = useRef<number | null>(null);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab, open]);
 
   useEffect(
     () => () => {
@@ -807,20 +847,115 @@ function RankCardModalInner({
     </div>
   );
 
+  const launchBenchmark = (scenarioId: string): void => {
+    const fn = onStartBenchmarkScenario ?? onPlayScenario;
+    fn(scenarioId);
+  };
+
   return (
     <ModalShell
       open={open}
       onClose={onClose}
+      lang={lang}
       darkHeader
       eyebrow={tr(lang, 'rank.eyebrow')}
       title={tr(lang, 'rank.title')}
       subtitle={tr(lang, 'rank.subtitle')}
-      maxWidthClass="max-w-4xl"
+      maxWidthClass="max-w-5xl"
       bodyClassName="p-4 sm:p-5"
       footer={footer}
     >
       <div className="flex flex-col gap-4">
-        {/* Hero banner */}
+        {/* Segmented Tab Switcher: Overview & Radar vs 6-Pillar Benchmarks */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div
+            role="tablist"
+            aria-label={pick(lang, '段位卡视图切换', 'Rank card view switcher')}
+            className="inline-flex rounded-xl border p-1"
+            style={{
+              backgroundColor: 'var(--bg-subtle)',
+              borderColor: 'var(--border-main)',
+            }}
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'overview'}
+              onClick={() => setActiveTab('overview')}
+              className="cursor-pointer rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors"
+              style={
+                activeTab === 'overview'
+                  ? {
+                      backgroundColor: 'var(--bg-dark)',
+                      color: '#FFFFFF',
+                    }
+                  : {
+                      backgroundColor: 'transparent',
+                      color: 'var(--text-secondary)',
+                    }
+              }
+            >
+              {pick(lang, '段位总览与雷达图', 'Overview & Radar')}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'benchmarks'}
+              data-testid="rank-tab-benchmarks"
+              onClick={() => setActiveTab('benchmarks')}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors"
+              style={
+                activeTab === 'benchmarks'
+                  ? {
+                      backgroundColor: 'var(--bg-dark)',
+                      color: '#FFFFFF',
+                    }
+                  : {
+                      backgroundColor: 'transparent',
+                      color: 'var(--text-secondary)',
+                    }
+              }
+            >
+              <span>{pick(lang, '六维晋级考核表', '6-Pillar Benchmarks')}</span>
+              <span
+                className="rounded-full px-1.5 py-0.5 text-[10px] font-extrabold"
+                style={{
+                  fontFamily: MONO_STACK,
+                  backgroundColor:
+                    activeTab === 'benchmarks'
+                      ? 'rgba(45, 212, 191, 0.22)'
+                      : 'var(--bg-card)',
+                  color: activeTab === 'benchmarks' ? '#5EEAD4' : 'var(--text-muted)',
+                }}
+              >
+                {ladder.completedDrills}/{ladder.totalDrills}
+              </span>
+            </button>
+          </div>
+
+          {activeTab === 'benchmarks' && (
+            <div className="flex flex-wrap items-center gap-2 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+              <span>
+                {pick(lang, '考核综合评级:', 'Benchmark Rank:')}{' '}
+                <strong style={{ color: ladder.overallTier.colorHex }}>
+                  {tierName(lang, ladder.overallTier)}
+                </strong>
+              </span>
+              <span>·</span>
+              <span style={{ fontFamily: MONO_STACK }}>
+                {pick(
+                  lang,
+                  `已达青铜线 ${ladder.rankedDrills}/${ladder.totalDrills} 项 (${ladder.completionPct}% 已测)`,
+                  `Bronze+ ${ladder.rankedDrills}/${ladder.totalDrills} (${ladder.completionPct}% tested)`,
+                )}
+              </span>
+            </div>
+          )}
+        </div>
+
+        {activeTab === 'overview' ? (
+          <>
+            {/* Hero banner */}
         <section
           className="relative overflow-hidden rounded-xl border p-4 sm:p-5"
           style={{
@@ -1021,6 +1156,283 @@ function RankCardModalInner({
             ))}
           </div>
         </section>
+          </>
+        ) : (
+          /* Voltaic-Style 6-Pillar Benchmark Ladder (12 Canonical Drills) */
+          <div className="flex flex-col gap-3" data-testid="rank-benchmark-ladder">
+            {/* Benchmark Summary Header Card */}
+            <section
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3"
+              style={{
+                background: 'linear-gradient(135deg, #070B14 0%, #0F172A 65%, #111B2E 100%)',
+                borderColor: `${ladder.overallTier.colorHex}88`,
+              }}
+            >
+              <div className="flex items-center gap-3">
+                <TierBadge
+                  text={ladder.overallTier.badgeText}
+                  color={ladder.overallTier.colorHex}
+                  glow={ladder.overallTier.glowHex}
+                  size={56}
+                />
+                <div>
+                  <div className="text-[11px] font-bold tracking-wider text-slate-400 uppercase">
+                    {pick(lang, '六维标准考核段位', '6-PILLAR BENCHMARK LADDER')}
+                  </div>
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <span
+                      className="text-lg font-extrabold"
+                      style={{ color: ladder.overallTier.colorHex }}
+                    >
+                      {tierName(lang, ladder.overallTier)}
+                    </span>
+                    <span className="text-xs text-slate-300" style={{ fontFamily: MONO_STACK }}>
+                      {ladder.completedDrills} / {ladder.totalDrills}{' '}
+                      {pick(lang, '项已完成', 'drills completed')}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {BENCHMARK_TIER_ORDER.map((tid) => {
+                  const tInfo = RANK_TIERS.find((t) => t.id === tid)!;
+                  return (
+                    <span
+                      key={tid}
+                      className="rounded border px-2 py-0.5 text-[10px] font-bold"
+                      style={{
+                        borderColor: `${tInfo.colorHex}66`,
+                        backgroundColor: `${tInfo.colorHex}18`,
+                        color: tInfo.colorHex,
+                      }}
+                    >
+                      {tierName(lang, tInfo)}
+                    </span>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* 6 Pillar Groups x 2 Canonical Drills = 12 Rows */}
+            <div className="grid grid-cols-1 gap-3">
+              {ladder.pillars.map((pGroup) => (
+                <section
+                  key={pGroup.pillar}
+                  className="overflow-hidden rounded-xl border"
+                  style={{
+                    backgroundColor: 'var(--bg-card)',
+                    borderColor: 'var(--border-main)',
+                  }}
+                >
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2"
+                    style={{
+                      backgroundColor: 'var(--bg-subtle)',
+                      borderColor: 'var(--border-main)',
+                    }}
+                  >
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="h-2.5 w-2.5 rounded-full"
+                        style={{ backgroundColor: pGroup.meta.colorHex }}
+                      />
+                      <span className="text-xs font-extrabold" style={{ color: 'var(--text-primary)' }}>
+                        {lang === 'en-US' ? pGroup.meta.labelEn : pGroup.meta.labelZh}
+                      </span>
+                      <span
+                        className="rounded px-1.5 py-0.5 text-[10px] font-bold"
+                        style={{
+                          backgroundColor:
+                            pGroup.completedDrills > 0 ? pGroup.tier.colorHex : 'transparent',
+                          color: pGroup.completedDrills > 0 ? '#FFFFFF' : 'var(--text-muted)',
+                          border:
+                            pGroup.completedDrills > 0 ? 'none' : '1px dashed var(--border-strong)',
+                        }}
+                      >
+                        {pGroup.completedDrills > 0
+                          ? tierName(lang, pGroup.tier)
+                          : pick(lang, '未定级', 'Unranked')}
+                      </span>
+                    </div>
+                    <span
+                      className="text-[10.5px] font-semibold"
+                      style={{ color: 'var(--text-muted)', fontFamily: MONO_STACK }}
+                    >
+                      {pGroup.completedDrills}/2 {pick(lang, '已测', 'tested')}
+                    </span>
+                  </div>
+
+                  <div className="divide-y" style={{ borderColor: 'var(--border-main)' }}>
+                    {pGroup.drills.map((d) => {
+                      const localizedScen = scenarioById.get(d.spec.scenarioId);
+                      const displayName =
+                        lang === 'en-US'
+                          ? d.spec.nameEn
+                          : (localizedScen?.name ?? d.spec.nameZh);
+                      const hasRun = d.runCount > 0;
+                      const achievedOrderIdx =
+                        d.achievedBenchmarkTier !== null
+                          ? BENCHMARK_TIER_ORDER.indexOf(d.achievedBenchmarkTier)
+                          : -1;
+
+                      return (
+                        <div
+                          key={d.spec.scenarioId}
+                          className="flex flex-col gap-2 px-3.5 py-2.5 lg:flex-row lg:items-center lg:justify-between"
+                        >
+                          {/* Drill title, PB, current tier & delta */}
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className="truncate text-xs font-bold"
+                                style={{ color: 'var(--text-primary)' }}
+                              >
+                                {displayName}
+                              </span>
+                              <span
+                                className="rounded border px-1.5 py-0.5 text-[9.5px] font-semibold"
+                                style={{
+                                  borderColor: 'var(--border-main)',
+                                  color: 'var(--text-muted)',
+                                  fontFamily: MONO_STACK,
+                                }}
+                              >
+                                {d.spec.durationSec}s
+                              </span>
+                              <span
+                                className="rounded px-1.5 py-0.5 text-[10px] font-bold"
+                                style={{
+                                  backgroundColor: hasRun
+                                    ? `${d.currentTier.colorHex}22`
+                                    : 'var(--bg-subtle)',
+                                  color: hasRun ? d.currentTier.colorHex : 'var(--text-muted)',
+                                  border: `1px solid ${hasRun ? `${d.currentTier.colorHex}66` : 'var(--border-main)'}`,
+                                }}
+                              >
+                                {tierName(lang, d.currentTier)}
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                              <span style={{ color: 'var(--text-secondary)' }}>
+                                PB:{' '}
+                                <strong
+                                  style={{
+                                    color: 'var(--text-primary)',
+                                    fontFamily: MONO_STACK,
+                                  }}
+                                >
+                                  {hasRun ? d.pbScore.toLocaleString('en-US') : '—'}
+                                </strong>
+                              </span>
+                              <span style={{ color: 'var(--text-muted)' }}>·</span>
+                              {d.nextTier && d.nextThreshold !== null ? (
+                                <span style={{ color: 'var(--text-secondary)' }}>
+                                  {pick(
+                                    lang,
+                                    `距 ${tierName(lang, d.nextTier)} (${d.nextThreshold.toLocaleString('en-US')}) 还差 `,
+                                    `To ${tierName(lang, d.nextTier)} (${d.nextThreshold.toLocaleString('en-US')}): `,
+                                  )}
+                                  <strong
+                                    style={{
+                                      color: d.nextTier.colorHex,
+                                      fontFamily: MONO_STACK,
+                                    }}
+                                  >
+                                    +{d.deltaPointsNeeded.toLocaleString('en-US')}
+                                  </strong>
+                                </span>
+                              ) : (
+                                <span className="font-bold text-amber-400">
+                                  {pick(lang, '已通关赋能线!', 'Radiant Threshold Cleared!')}
+                                </span>
+                              )}
+                            </div>
+
+                            {/* Progress bar toward next tier */}
+                            <div
+                              className="h-1.5 w-full max-w-md overflow-hidden rounded-full"
+                              style={{ backgroundColor: 'var(--bg-subtle)' }}
+                            >
+                              <div
+                                className="h-full rounded-full transition-all duration-300"
+                                style={{
+                                  width: `${d.progressToNextPct}%`,
+                                  backgroundColor:
+                                    d.nextTier?.colorHex ?? d.currentTier.colorHex,
+                                }}
+                              />
+                            </div>
+                          </div>
+
+                          {/* 8-Tier Threshold Ladder + Play CTA */}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <div className="grid grid-cols-4 gap-1 sm:grid-cols-8">
+                              {BENCHMARK_TIER_ORDER.map((tid, idx) => {
+                                const tInfo = RANK_TIERS.find((t) => t.id === tid)!;
+                                const cleared = achievedOrderIdx >= idx;
+                                const isNext = achievedOrderIdx + 1 === idx;
+                                return (
+                                  <div
+                                    key={tid}
+                                    className="flex min-w-[48px] flex-col items-center rounded border px-1.5 py-0.5 text-center"
+                                    style={
+                                      cleared
+                                        ? {
+                                            backgroundColor: `${tInfo.colorHex}20`,
+                                            borderColor: tInfo.colorHex,
+                                            color: tInfo.colorHex,
+                                          }
+                                        : isNext
+                                          ? {
+                                              backgroundColor: 'var(--bg-panel)',
+                                              borderColor: `${tInfo.colorHex}88`,
+                                              color: 'var(--text-primary)',
+                                            }
+                                          : {
+                                              backgroundColor: 'var(--bg-panel)',
+                                              borderColor: 'var(--border-main)',
+                                              color: 'var(--text-muted)',
+                                              opacity: 0.72,
+                                            }
+                                    }
+                                  >
+                                    <span className="text-[8.5px] font-bold leading-tight">
+                                      {benchmarkTierShortLabel(lang, tid)}
+                                    </span>
+                                    <span
+                                      className="text-[9.5px] font-extrabold leading-tight"
+                                      style={{ fontFamily: MONO_STACK }}
+                                    >
+                                      {d.spec.thresholds[tid]}
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+
+                            <button
+                              type="button"
+                              data-testid={`benchmark-play-${d.spec.scenarioId}`}
+                              disabled={!scenarioIds.has(d.spec.scenarioId) && !onStartBenchmarkScenario}
+                              onClick={() => launchBenchmark(d.spec.scenarioId)}
+                              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-bold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                              style={{ backgroundColor: pGroup.meta.colorHex }}
+                            >
+                              <Play className="h-3 w-3" fill="currentColor" />
+                              <span>{pick(lang, '去考核', 'Play')}</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </ModalShell>
   );
