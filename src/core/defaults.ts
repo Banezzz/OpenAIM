@@ -363,6 +363,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     tacticalRecoilMode: false,
     preaimRouteId: 'ascent-a-main',
     preaimTeachingMode: true,
+    preaimSpawnMode: 'full',
   },
   scene: {
     floorColor: '#18222B',

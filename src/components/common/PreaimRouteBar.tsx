@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, Crosshair, Eye, MapPin, Shield, Swords } from 'lucide-react';
+import { AlertTriangle, Crosshair, Eye, Layers, MapPin, Shield, Shuffle, Swords } from 'lucide-react';
 import {
   formatPreaimSideLabel,
   formatPreaimStanceLabel,
@@ -12,6 +12,7 @@ import {
   type PreaimErrorDecomposition as PreaimSplitError,
   type PreaimRouteId,
   type PreaimSide,
+  type PreaimSpawnMode,
 } from '../../core/preaimMaps';
 import type { AppLanguage } from '../../core/types';
 
@@ -21,6 +22,13 @@ export interface PreaimRouteBarProps {
   onSelectRoute: (routeId: PreaimRouteId) => void;
   teachingMode: boolean;
   onToggleTeachingMode: (nextTeachingMode: boolean) => void;
+  /** Full dense clear vs randomized ~60% live deployment per pass. */
+  spawnMode?: PreaimSpawnMode;
+  onToggleSpawnMode?: (nextSpawnMode: PreaimSpawnMode) => void;
+  /** Active ordered subset of angle IDs when `spawnMode === 'random'`. */
+  activeAngleIds?: readonly string[];
+  /** Optional explicit total active angles count from live engine snapshot. */
+  totalAnglesOverride?: number;
   /** 0-based active angle index along the selected route. */
   currentAngleIndex?: number;
   /** Optional number of angles cleared so far in this pass. */
@@ -82,6 +90,10 @@ export function PreaimRouteBar({
   onSelectRoute,
   teachingMode,
   onToggleTeachingMode,
+  spawnMode = 'full',
+  onToggleSpawnMode,
+  activeAngleIds,
+  totalAnglesOverride,
   currentAngleIndex = 0,
   clearedCount,
   lastError = null,
@@ -98,9 +110,13 @@ export function PreaimRouteBar({
   const sideRoutes = getPreaimRoutesForMap(route.mapId, activeSide);
   const mapRoutes = sideRoutes.length > 0 ? sideRoutes : getPreaimRoutesForMap(route.mapId);
 
-  const totalAngles = route.angles.length;
-  const clampedIdx = Math.max(0, Math.min(totalAngles - 1, currentAngleIndex));
-  const activeAngle = route.angles[clampedIdx] ?? route.angles[0];
+  const activeAngles = activeAngleIds?.length
+    ? route.angles.filter((a) => activeAngleIds.includes(a.id))
+    : route.angles;
+  const effectiveAngles = activeAngles.length > 0 ? activeAngles : route.angles;
+  const totalAngles = totalAnglesOverride ?? effectiveAngles.length;
+  const clampedIdx = Math.max(0, Math.min(effectiveAngles.length - 1, currentAngleIndex));
+  const activeAngle = effectiveAngles[clampedIdx] ?? effectiveAngles[0];
   const isRouteCleared =
     typeof clearedCount === 'number' && clearedCount >= totalAngles && totalAngles > 0;
   const displayStepNum = isRouteCleared ? totalAngles : clampedIdx + 1;
@@ -403,6 +419,65 @@ export function PreaimRouteBar({
           >
             <Crosshair className="h-3 w-3" />
             <span>{isEn ? 'Exam' : '考核模式'}</span>
+          </button>
+        </div>
+
+        {/* Full Clear vs Random Deployment Toggle */}
+        <div
+          className="inline-flex items-center rounded-lg border border-white/12 bg-white/[0.04] p-0.5"
+          role="group"
+          aria-label={isEn ? 'Defender deployment density' : '靶位布防模式'}
+        >
+          <button
+            type="button"
+            disabled={!interactive || !onToggleSpawnMode}
+            onClick={() => interactive && onToggleSpawnMode?.('full')}
+            title={
+              isEn
+                ? 'Spawn all authored defender angles along this route (including crate-top & tight corners)'
+                : '生成该路线全部高密度预瞄架点（含箱顶高点与近点死角）'
+            }
+            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-semibold leading-tight transition-colors disabled:cursor-default"
+            style={
+              spawnMode !== 'random'
+                ? {
+                    backgroundColor: 'rgba(45, 212, 191, 0.24)',
+                    color: '#CCFBF1',
+                  }
+                : {
+                    backgroundColor: 'transparent',
+                    color: '#94A3B8',
+                  }
+            }
+          >
+            <Layers className="h-3 w-3" />
+            <span>{isEn ? 'Full Clear' : '全点位清点'}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={!interactive || !onToggleSpawnMode}
+            onClick={() => interactive && onToggleSpawnMode?.('random')}
+            title={
+              isEn
+                ? 'Randomly deploy ~60% of defender angles each pass to prevent memorization'
+                : '每轮随机激活约 60% 架点（含箱顶非常规位），模拟真实对局随机站位'
+            }
+            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-semibold leading-tight transition-colors disabled:cursor-default"
+            style={
+              spawnMode === 'random'
+                ? {
+                    backgroundColor: 'rgba(245, 158, 11, 0.26)',
+                    color: '#FEF3C7',
+                  }
+                : {
+                    backgroundColor: 'transparent',
+                    color: '#94A3B8',
+                  }
+            }
+          >
+            <Shuffle className="h-3 w-3" />
+            <span>{isEn ? 'Random Hold' : '实战随机布防'}</span>
           </button>
         </div>
 

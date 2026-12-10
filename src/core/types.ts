@@ -1,4 +1,4 @@
-import type { PreaimErrorDecomposition, PreaimRouteId } from './preaimTypes';
+import type { PreaimErrorDecomposition, PreaimRouteId, PreaimSpawnMode } from './preaimTypes';
 import type { ScopeInputMode } from './sniperScope';
 
 export type GameId = 'valorant' | 'cs2' | 'apex' | 'delta' | 'ow2' | 'custom';
@@ -169,6 +169,7 @@ export interface TrainingSettings {
   tacticalRecoilMode: boolean;
   preaimRouteId: PreaimRouteId;
   preaimTeachingMode: boolean;
+  preaimSpawnMode?: PreaimSpawnMode;
 }
 
 export interface SceneSettings {
@@ -489,6 +490,8 @@ export interface LivePreaimHudState {
   playerZ?: number;
   playerYawRad?: number;
   clearedAngleIds?: readonly string[];
+  activeAngleIds?: readonly string[];
+  spawnMode?: PreaimSpawnMode;
   routeId: PreaimRouteId;
   teachingMode: boolean;
   currentAngleIndex: number;

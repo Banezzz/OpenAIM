@@ -22,7 +22,7 @@ import {
   getDailyChallengeSeed,
   normalizeSeedCode,
 } from '../../core/prng';
-import { getPreaimRouteById, type PreaimRouteId } from '../../core/preaimMaps';
+import { getPreaimRouteById, type PreaimRouteId, type PreaimSpawnMode } from '../../core/preaimMaps';
 import {
   normalizePrimaryScopeMode,
   type PrimaryScopeInputMode,
@@ -83,6 +83,7 @@ export interface ViewportHudProps {
   onToggle3dScatter?: () => void;
   onSelectPreaimRoute?: (routeId: PreaimRouteId) => void;
   onTogglePreaimTeaching?: (teachingMode: boolean) => void;
+  onTogglePreaimSpawnMode?: (spawnMode: PreaimSpawnMode) => void;
   onChangeAdsMode?: (mode: ScopeInputMode) => void;
   isFullscreen: boolean;
   comprehensive: ComprehensiveSessionState;
@@ -113,6 +114,7 @@ export function ViewportHud({
   onToggle3dScatter,
   onSelectPreaimRoute,
   onTogglePreaimTeaching,
+  onTogglePreaimSpawnMode,
   onChangeAdsMode,
   isFullscreen,
   comprehensive,
@@ -342,6 +344,8 @@ export function ViewportHud({
   const activePreaimRouteId = preaimState?.routeId ?? settings.training.preaimRouteId;
   const activePreaimTeaching =
     preaimState?.teachingMode ?? Boolean(settings.training.preaimTeachingMode);
+  const activePreaimSpawnMode: PreaimSpawnMode =
+    preaimState?.spawnMode ?? (settings.training.preaimSpawnMode === 'random' ? 'random' : 'full');
   const showRunningPreaimBar =
     isPreaimCorridor && (hud.phase === 'running' || hud.phase === 'countdown');
 
@@ -965,6 +969,10 @@ export function ViewportHud({
                 onSelectRoute={(nextId) => onSelectPreaimRoute?.(nextId)}
                 teachingMode={activePreaimTeaching}
                 onToggleTeachingMode={(nextMode) => onTogglePreaimTeaching?.(nextMode)}
+                spawnMode={activePreaimSpawnMode}
+                onToggleSpawnMode={onTogglePreaimSpawnMode}
+                activeAngleIds={preaimState?.activeAngleIds}
+                totalAnglesOverride={preaimState?.totalAngles}
                 currentAngleIndex={preaimState?.currentAngleIndex ?? 0}
                 clearedCount={preaimState?.clearedCount}
                 lastError={preaimState?.lastError ?? null}
@@ -1563,6 +1571,10 @@ export function ViewportHud({
                     onSelectRoute={(nextId) => onSelectPreaimRoute?.(nextId)}
                     teachingMode={activePreaimTeaching}
                     onToggleTeachingMode={(nextMode) => onTogglePreaimTeaching?.(nextMode)}
+                    spawnMode={activePreaimSpawnMode}
+                    onToggleSpawnMode={onTogglePreaimSpawnMode}
+                    activeAngleIds={preaimState?.activeAngleIds}
+                    totalAnglesOverride={preaimState?.totalAngles}
                     currentAngleIndex={preaimState?.currentAngleIndex ?? 0}
                     clearedCount={preaimState?.clearedCount}
                     lastError={preaimState?.lastError ?? null}
@@ -1646,6 +1658,10 @@ export function ViewportHud({
                     onSelectRoute={(nextId) => onSelectPreaimRoute?.(nextId)}
                     teachingMode={activePreaimTeaching}
                     onToggleTeachingMode={(nextMode) => onTogglePreaimTeaching?.(nextMode)}
+                    spawnMode={activePreaimSpawnMode}
+                    onToggleSpawnMode={onTogglePreaimSpawnMode}
+                    activeAngleIds={preaimState?.activeAngleIds}
+                    totalAnglesOverride={preaimState?.totalAngles}
                     currentAngleIndex={preaimState?.currentAngleIndex ?? 0}
                     clearedCount={preaimState?.clearedCount}
                     lastError={preaimState?.lastError ?? null}
@@ -1739,6 +1755,10 @@ export function ViewportHud({
                     onSelectRoute={(nextId) => onSelectPreaimRoute?.(nextId)}
                     teachingMode={activePreaimTeaching}
                     onToggleTeachingMode={(nextMode) => onTogglePreaimTeaching?.(nextMode)}
+                    spawnMode={activePreaimSpawnMode}
+                    onToggleSpawnMode={onTogglePreaimSpawnMode}
+                    activeAngleIds={preaimState?.activeAngleIds}
+                    totalAnglesOverride={preaimState?.totalAngles}
                     currentAngleIndex={preaimState?.currentAngleIndex ?? 0}
                     clearedCount={preaimState?.clearedCount}
                     lastError={preaimState?.lastError ?? null}
@@ -1850,6 +1870,10 @@ export function ViewportHud({
                 onSelectRoute={(nextId) => onSelectPreaimRoute?.(nextId)}
                 teachingMode={activePreaimTeaching}
                 onToggleTeachingMode={(nextMode) => onTogglePreaimTeaching?.(nextMode)}
+                spawnMode={activePreaimSpawnMode}
+                onToggleSpawnMode={onTogglePreaimSpawnMode}
+                activeAngleIds={preaimState?.activeAngleIds}
+                totalAnglesOverride={preaimState?.totalAngles}
                 currentAngleIndex={preaimState?.currentAngleIndex ?? 0}
                 clearedCount={preaimState?.clearedCount}
                 lastError={preaimState?.lastError ?? null}
