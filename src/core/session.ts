@@ -124,6 +124,17 @@ export function createPlaylistRun(
         scenarioId: scen.id,
         durationSec: item.durationSec,
         label: reps > 1 ? `${scen.name} (${r}/${reps})` : scen.name,
+        ...(item.preaimRouteId ? { preaimRouteId: item.preaimRouteId } : {}),
+        ...(item.preaimSpawnMode ? { preaimSpawnMode: item.preaimSpawnMode } : {}),
+        ...(item.preaimThreatLevel ? { preaimThreatLevel: item.preaimThreatLevel } : {}),
+        ...(item.weaponOverride ? { weaponOverride: item.weaponOverride } : {}),
+        ...(item.flashEnabledOverride !== undefined
+          ? { flashEnabledOverride: item.flashEnabledOverride }
+          : {}),
+        ...(item.goalReps ? { goalReps: item.goalReps } : {}),
+        ...(item.goalKills ? { goalKills: item.goalKills } : {}),
+        ...(item.noteZh ? { noteZh: item.noteZh } : {}),
+        ...(item.noteEn ? { noteEn: item.noteEn } : {}),
       });
     }
   }

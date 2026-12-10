@@ -7,6 +7,7 @@ import {
   Download,
   Eye,
   FileSpreadsheet,
+  Flame,
   Layers,
   MapPin,
   PencilLine,
@@ -15,6 +16,7 @@ import {
   Shield,
   Shuffle,
   Swords,
+  Target,
   TrendingUp,
   Upload,
   X,
@@ -23,14 +25,18 @@ import { tr } from '../../core/i18n';
 import {
   formatPreaimSideLabel,
   getPreaimMapById,
-  getPreaimRouteById,
+  getPreaimRandomSlotCount,
   getPreaimRoutesForMap,
   PREAIM_MAPS,
+  PREAIM_THREAT_REACTION_MS,
+  resolveEffectivePreaimRoute,
   type PreaimMapId,
   type PreaimRouteId,
   type PreaimSide,
   type PreaimSpawnMode,
+  type PreaimThreatLevel,
 } from '../../core/preaimMaps';
+import type { CustomPreaimAngleInput } from '../../core/preaimTypes';
 import {
   buildSeedChallengeUrl,
   generateRandomSeedCode,
@@ -72,6 +78,13 @@ export interface RightSidebarProps {
   onSelectPreaimRoute?: (routeId: PreaimRouteId) => void;
   onTogglePreaimTeaching?: (teachingMode: boolean) => void;
   onTogglePreaimSpawnMode?: (spawnMode: PreaimSpawnMode) => void;
+  threatLevel?: PreaimThreatLevel;
+  onChangePreaimThreatLevel?: (level: PreaimThreatLevel) => void;
+  preaimCheckpointIndex?: number | null;
+  preaimFocusAngleIds?: readonly string[] | null;
+  customPreaimAngles?: readonly CustomPreaimAngleInput[] | null;
+  onSelectPreaimCheckpoint?: (idx: number | null) => void;
+  onClearPreaimFocus?: () => void;
 }
 
 function getRankStyle(index: number): { bg: string; color: string } {
@@ -107,6 +120,13 @@ export const RightSidebar = React.memo(function RightSidebar({
   onSelectPreaimRoute,
   onTogglePreaimTeaching,
   onTogglePreaimSpawnMode,
+  threatLevel,
+  onChangePreaimThreatLevel,
+  preaimCheckpointIndex = null,
+  preaimFocusAngleIds = null,
+  customPreaimAngles = null,
+  onSelectPreaimCheckpoint,
+  onClearPreaimFocus,
 }: RightSidebarProps): React.ReactElement {
   const lang = settings.display.language;
   const isEn = lang === 'en-US';
@@ -161,7 +181,10 @@ export const RightSidebar = React.memo(function RightSidebar({
   };
 
   const isPreaimCorridor = activeScenario.arena === 'preaim_corridor';
-  const preaimRoute = getPreaimRouteById(settings.training.preaimRouteId);
+  const preaimRoute = resolveEffectivePreaimRoute(
+    settings.training.preaimRouteId,
+    customPreaimAngles,
+  );
   const preaimMap = getPreaimMapById(preaimRoute.mapId);
   const preaimSideRoutes = getPreaimRoutesForMap(preaimMap.id, preaimRoute.side);
   const preaimMapRoutes =
@@ -169,6 +192,36 @@ export const RightSidebar = React.memo(function RightSidebar({
   const preaimTeaching = Boolean(settings.training.preaimTeachingMode);
   const preaimSpawnMode: PreaimSpawnMode =
     settings.training.preaimSpawnMode === 'random' ? 'random' : 'full';
+  const checkpointOptionList = useMemo(() => {
+    if (preaimFocusAngleIds && preaimFocusAngleIds.length > 0) {
+      const focused = preaimRoute.angles.filter((a) => preaimFocusAngleIds.includes(a.id));
+      if (focused.length > 0) {
+        return focused.map((a, idx) => ({
+          idx,
+          label: `#${idx + 1} ${isEn ? a.calloutEn : a.calloutZh}`,
+        }));
+      }
+    }
+    if (preaimSpawnMode === 'random' && preaimRoute.angles.length > 6) {
+      const slotCount = getPreaimRandomSlotCount(preaimRoute.angles.length);
+      return Array.from({ length: slotCount }, (_, idx) => ({
+        idx,
+        label: isEn ? `Active Slot #${idx + 1} (Random)` : `随机布防第 #${idx + 1} 点`,
+      }));
+    }
+    return preaimRoute.angles.map((a, idx) => ({
+      idx,
+      label: `#${idx + 1} ${isEn ? a.calloutEn : a.calloutZh}`,
+    }));
+  }, [isEn, preaimFocusAngleIds, preaimRoute.angles, preaimSpawnMode]);
+  const effectiveCheckpointIdx =
+    typeof preaimCheckpointIndex === 'number' &&
+    preaimCheckpointIndex >= 0 &&
+    checkpointOptionList.length > 0
+      ? Math.min(preaimCheckpointIndex, checkpointOptionList.length - 1)
+      : null;
+  const activeThreatLevel: PreaimThreatLevel =
+    threatLevel ?? settings.training.preaimThreatLevel ?? 'off';
 
   const handleSelectSidebarMap = (nextMapId: PreaimMapId): void => {
     if (!onSelectPreaimRoute || nextMapId === preaimMap.id) return;
@@ -576,6 +629,151 @@ export const RightSidebar = React.memo(function RightSidebar({
               <span>{isEn ? 'Random Hold' : '实战随机布防'}</span>
             </button>
           </div>
+
+          {/* v6.0 Counter-Fire Threat Level Selector */}
+          <div className="flex flex-col gap-1 pt-0.5">
+            <div className="flex items-center justify-between text-[10.5px]">
+              <span
+                className="inline-flex items-center gap-1 font-medium"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                <Flame className="h-3 w-3" style={{ color: 'var(--accent-red)' }} />
+                <span>{isEn ? 'Counter-Fire Threat' : '反制反击压力'}</span>
+              </span>
+              <span className="font-mono-num text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
+                {activeThreatLevel === 'off'
+                  ? isEn
+                    ? 'Passive'
+                    : '静态无反击'
+                  : `${PREAIM_THREAT_REACTION_MS[activeThreatLevel]}ms`}
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-1">
+              {(
+                [
+                  { id: 'off', zh: '无反制', en: 'Off' },
+                  { id: 'normal', zh: '黄金', en: 'Gold' },
+                  { id: 'hard', zh: '神话', en: 'Immortal' },
+                  { id: 'radiant', zh: '赋能', en: 'Radiant' },
+                ] as const
+              ).map((lvl) => {
+                const selected = activeThreatLevel === lvl.id;
+                return (
+                  <button
+                    key={lvl.id}
+                    type="button"
+                    disabled={!onChangePreaimThreatLevel}
+                    onClick={() => onChangePreaimThreatLevel?.(lvl.id)}
+                    className="h-7 cursor-pointer rounded-md border text-[10px] font-bold transition-colors disabled:cursor-default disabled:opacity-70"
+                    style={
+                      selected
+                        ? lvl.id === 'off'
+                          ? {
+                              backgroundColor: 'var(--bg-subtle)',
+                              borderColor: 'var(--border-strong)',
+                              color: 'var(--text-primary)',
+                            }
+                          : {
+                              backgroundColor: 'var(--accent-red-soft)',
+                              borderColor: 'var(--accent-red)',
+                              color: 'var(--accent-red)',
+                            }
+                        : {
+                            backgroundColor: 'var(--bg-panel)',
+                            borderColor: 'var(--border-main)',
+                            color: 'var(--text-secondary)',
+                          }
+                    }
+                  >
+                    {isEn ? lvl.en : lvl.zh}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* v6.0 Checkpoint / Weak-Angle Focus Status & Selector */}
+          {(onSelectPreaimCheckpoint ||
+            onClearPreaimFocus ||
+            (preaimFocusAngleIds && preaimFocusAngleIds.length > 0) ||
+            effectiveCheckpointIdx !== null) && (
+            <div className="flex flex-col gap-1.5 pt-0.5">
+              {((preaimFocusAngleIds && preaimFocusAngleIds.length > 0) ||
+                effectiveCheckpointIdx !== null) && (
+                <div
+                  className="flex items-center justify-between gap-1.5 rounded-lg border px-2 py-1 text-[10.5px] font-bold"
+                  style={{
+                    backgroundColor: 'var(--accent-teal-soft)',
+                    borderColor: 'var(--accent-teal)',
+                    color: 'var(--accent-teal)',
+                  }}
+                >
+                  <span className="inline-flex items-center gap-1 truncate">
+                    <Target className="h-3 w-3 shrink-0" />
+                    <span>
+                      {preaimFocusAngleIds && preaimFocusAngleIds.length > 0
+                        ? isEn
+                          ? `Weak-Angle Focus (${preaimFocusAngleIds.length})`
+                          : `弱项特训 (${preaimFocusAngleIds.length} 点)`
+                        : isEn
+                          ? `Checkpoint #${(effectiveCheckpointIdx ?? 0) + 1}`
+                          : `定点起练 #${(effectiveCheckpointIdx ?? 0) + 1}`}
+                    </span>
+                  </span>
+                  {(onClearPreaimFocus || onSelectPreaimCheckpoint) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (preaimFocusAngleIds && preaimFocusAngleIds.length > 0 && onClearPreaimFocus) {
+                          onClearPreaimFocus();
+                        } else {
+                          onSelectPreaimCheckpoint?.(null);
+                          onClearPreaimFocus?.();
+                        }
+                      }}
+                      className="inline-flex cursor-pointer items-center gap-0.5 rounded px-1.5 py-0.5 text-[9.5px] font-bold"
+                      style={{
+                        backgroundColor: 'var(--bg-card)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      <X className="h-2.5 w-2.5" />
+                      <span>{isEn ? 'Reset' : '重置'}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {onSelectPreaimCheckpoint && (
+                <label className="flex items-center justify-between gap-2 text-[10.5px]">
+                  <span style={{ color: 'var(--text-secondary)' }}>
+                    {isEn ? 'Start Checkpoint' : '定点起练'}
+                  </span>
+                  <select
+                    value={effectiveCheckpointIdx !== null ? String(effectiveCheckpointIdx) : ''}
+                    onChange={(e) =>
+                      onSelectPreaimCheckpoint(
+                        e.target.value === '' ? null : Number(e.target.value),
+                      )
+                    }
+                    className="h-7 max-w-[156px] cursor-pointer rounded-md border px-1.5 text-[10.5px] font-semibold outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-panel)',
+                      borderColor: 'var(--border-main)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    <option value="">{isEn ? 'Full Pass (#1)' : '全程清点 (#1)'}</option>
+                    {checkpointOptionList.map((opt) => (
+                      <option key={opt.idx} value={String(opt.idx)}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+          )}
         </section>
       )}
 

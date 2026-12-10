@@ -364,6 +364,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     preaimRouteId: 'ascent-a-main',
     preaimTeachingMode: true,
     preaimSpawnMode: 'full',
+    preaimThreatLevel: 'off',
   },
   scene: {
     floorColor: '#18222B',

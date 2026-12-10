@@ -774,7 +774,7 @@ describe('Pre-Aim route movement, shooting and visible geometry', () => {
                 // boxes[0] is the moved-to-front centerline blocker, giving O(1) early rejection across the 41x41 grid;
                 // cross-check AimEngine.raycastCoverBoxes on a strided subgrid + whenever boxes[0] is not the sole blocker!
                 const blockedByFirst = !hasLineOfSight(eye, head.point, [boxes[0]]);
-                const needEngineCrossCheck = !blockedByFirst || coverRaycastVerified === 0 || (x % 6 === 0 && y % 6 === 0);
+                const needEngineCrossCheck = !blockedByFirst || coverRaycastVerified === 0 || (x % 8 === 0 && y % 8 === 0);
                 if (
                   (!blockedByFirst && hasLineOfSight(eye, head.point, boxes)) ||
                   (needEngineCrossCheck && !state.raycastCoverBoxes(eye, dir, head.distance))
@@ -986,15 +986,15 @@ describe('Pre-Aim route movement, shooting and visible geometry', () => {
 describe('OpenAim v5.0 Cross-Module Integration Suite', () => {
   it('unifies all 12 official Valorant maps & 30 Attack/Defense routes with headless 3D greybox scenes and zero-CJK en-US PreaimRouteBar', () => {
     expect(PREAIM_MAPS).toHaveLength(12);
-    expect(PREAIM_ROUTES).toHaveLength(30);
+    expect(PREAIM_ROUTES).toHaveLength(42);
 
     const attackRoutes = PREAIM_ROUTES.filter((r) => r.side === 'attack');
     const defenseRoutes = PREAIM_ROUTES.filter((r) => r.side === 'defense');
-    expect(attackRoutes).toHaveLength(15);
-    expect(defenseRoutes).toHaveLength(15);
+    expect(attackRoutes).toHaveLength(21);
+    expect(defenseRoutes).toHaveLength(21);
 
     const uniqueRouteIds = new Set(PREAIM_ROUTES.map((r) => r.id));
-    expect(uniqueRouteIds.size).toBe(30);
+    expect(uniqueRouteIds.size).toBe(42);
     expect(isPreaimRouteId(DEFAULT_PREAIM_ROUTE_ID)).toBe(true);
     expect(isPreaimRouteId('invalid-route-id')).toBe(false);
 

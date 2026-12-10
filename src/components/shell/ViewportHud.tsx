@@ -3,26 +3,41 @@ import {
   ArrowRight,
   Check,
   Copy,
+  Crosshair,
+  Download,
+  Flame,
   Home,
   Maximize2,
   Minimize2,
+  MapPin,
   Play,
   RotateCcw,
   Settings,
+  ShieldAlert,
   SkipForward,
   Target,
+  Trash2,
+  Upload,
   X,
 } from 'lucide-react';
+import { localizeScenarioName } from '../../core/catalogI18n';
 import { GAME_PRESETS, WEAPON_SPECS } from '../../core/defaults';
 import type { HudStore } from '../../core/hudStore';
 import { formatTag, tr } from '../../core/i18n';
 import { formatDurationClock, formatKeyCode } from '../../core/keyLabels';
+import { resolvePlaylistLocale } from '../../core/playlists';
 import {
   buildSeedChallengeUrl,
   getDailyChallengeSeed,
   normalizeSeedCode,
 } from '../../core/prng';
-import { getPreaimRouteById, type PreaimRouteId, type PreaimSpawnMode } from '../../core/preaimMaps';
+import {
+  resolveEffectivePreaimRoute,
+  type PreaimRouteId,
+  type PreaimSpawnMode,
+  type PreaimThreatLevel,
+} from '../../core/preaimMaps';
+import type { CustomPreaimAngleInput } from '../../core/preaimTypes';
 import {
   normalizePrimaryScopeMode,
   type PrimaryScopeInputMode,
@@ -84,6 +99,16 @@ export interface ViewportHudProps {
   onSelectPreaimRoute?: (routeId: PreaimRouteId) => void;
   onTogglePreaimTeaching?: (teachingMode: boolean) => void;
   onTogglePreaimSpawnMode?: (spawnMode: PreaimSpawnMode) => void;
+  threatLevel?: PreaimThreatLevel;
+  customPreaimAngles?: readonly CustomPreaimAngleInput[] | null;
+  onChangePreaimThreatLevel?: (level: PreaimThreatLevel) => void;
+  onSelectPreaimCheckpoint?: (idx: number | null) => void;
+  onClearPreaimFocus?: () => void;
+  onTogglePreaimRecorder?: () => void;
+  onRecordPreaimStep?: (step: 'bot' | 'safe' | 'peek') => void;
+  onClearCustomPreaim?: () => void;
+  onExportCustomPreaimCode?: () => string | null;
+  onImportCustomPreaimCode?: (code: string) => { ok: boolean; error?: string };
   onChangeAdsMode?: (mode: ScopeInputMode) => void;
   isFullscreen: boolean;
   comprehensive: ComprehensiveSessionState;
@@ -115,6 +140,16 @@ export function ViewportHud({
   onSelectPreaimRoute,
   onTogglePreaimTeaching,
   onTogglePreaimSpawnMode,
+  threatLevel,
+  customPreaimAngles = null,
+  onChangePreaimThreatLevel,
+  onSelectPreaimCheckpoint,
+  onClearPreaimFocus,
+  onTogglePreaimRecorder,
+  onRecordPreaimStep,
+  onClearCustomPreaim,
+  onExportCustomPreaimCode,
+  onImportCustomPreaimCode,
   onChangeAdsMode,
   isFullscreen,
   comprehensive,
@@ -267,6 +302,35 @@ export function ViewportHud({
         )
       : null;
 
+  const activePlaylistDisplay = activePlaylist
+    ? resolvePlaylistLocale(activePlaylist.playlist, lang)
+    : null;
+  const resolvePlaylistStepLabel = (
+    step: ActivePlaylistRun['expandedQueue'][number] | undefined,
+    fallback: string,
+  ): string => {
+    if (!step) return fallback;
+    const raw = step.label;
+    if (
+      lang === 'en-US' &&
+      raw &&
+      /[\u3000-\u303F\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/.test(raw)
+    ) {
+      const loc = localizeScenarioName(step.scenarioId, fallback, 'en-US');
+      return /[\u3000-\u303F\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/.test(loc)
+        ? (step.scenarioId || 'Drill')
+        : loc;
+    }
+    return raw || fallback;
+  };
+  const activePlaylistStepLabel =
+    isPlaylistActive && activePlaylist
+      ? resolvePlaylistStepLabel(
+          activePlaylist.expandedQueue[activePlaylist.currentIndex],
+          scenario.name,
+        )
+      : scenario.name;
+
   const tunerWhichLabel = tunerSession?.stage === 'trial_b' ? 'B' : 'A';
   const sessionBannerText = isTunerTrial
     ? pick(
@@ -286,14 +350,14 @@ export function ViewportHud({
             `综合测试 · ${comprehensive.currentIndex + 1}/${comprehensive.scenarioIds.length} ${scenario.name}`,
             `Benchmark · ${comprehensive.currentIndex + 1}/${comprehensive.scenarioIds.length} ${scenario.name}`,
           )
-      : isPlaylistActive
+      : isPlaylistActive && activePlaylistDisplay
         ? isPlaylistPending
           ? pick(
               lang,
-              `${activePlaylist.playlist.name} · 待继续 ${playlistNextNum}/${activePlaylist.expandedQueue.length}`,
-              `${activePlaylist.playlist.name} · Up Next ${playlistNextNum}/${activePlaylist.expandedQueue.length}`,
+              `${activePlaylistDisplay.name} · 待继续 ${playlistNextNum}/${activePlaylist.expandedQueue.length}`,
+              `${activePlaylistDisplay.name} · Up Next ${playlistNextNum}/${activePlaylist.expandedQueue.length}`,
             )
-          : `${activePlaylist.playlist.name} · ${activePlaylist.currentIndex + 1}/${activePlaylist.expandedQueue.length} ${activePlaylist.expandedQueue[activePlaylist.currentIndex]?.label ?? scenario.name}`
+          : `${activePlaylistDisplay.name} · ${activePlaylist.currentIndex + 1}/${activePlaylist.expandedQueue.length} ${activePlaylistStepLabel}`
         : null;
 
   const showPointerLockRecovery =
@@ -337,18 +401,58 @@ export function ViewportHud({
     hud.phase === 'running';
   const isPreaimCorridor = scenario.arena === 'preaim_corridor';
   const [preaimTerrainPreview, setPreaimTerrainPreview] = useState(false);
+  const [preaimShareOpen, setPreaimShareOpen] = useState(false);
+  const [preaimShareInput, setPreaimShareInput] = useState('');
+  const [preaimRecorderFeedback, setPreaimRecorderFeedback] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
+
   useEffect(() => {
-    if (!isPreaimCorridor || hud.phase !== 'idle') setPreaimTerrainPreview(false);
+    if (!isPreaimCorridor || hud.phase !== 'idle') {
+      setPreaimTerrainPreview(false);
+      setPreaimShareOpen(false);
+      setPreaimRecorderFeedback(null);
+    }
   }, [isPreaimCorridor, hud.phase]);
+
   const preaimState = hud.preaimState;
   const activePreaimRouteId = preaimState?.routeId ?? settings.training.preaimRouteId;
-  const activePreaimRoute = getPreaimRouteById(activePreaimRouteId);
+  const activePreaimRoute = resolveEffectivePreaimRoute(activePreaimRouteId, customPreaimAngles);
   const activePreaimTeaching =
     preaimState?.teachingMode ?? Boolean(settings.training.preaimTeachingMode);
   const activePreaimSpawnMode: PreaimSpawnMode =
     preaimState?.spawnMode ?? (settings.training.preaimSpawnMode === 'random' ? 'random' : 'full');
+  const activePreaimThreatLevel: PreaimThreatLevel =
+    threatLevel ?? preaimState?.threatLevel ?? settings.training.preaimThreatLevel ?? 'off';
+  const recorderDraft = preaimState?.recorderDraft ?? null;
+  const isRecorderActive = Boolean(recorderDraft?.active);
+  const customAngleCount = preaimState?.customAngleCount ?? 0;
+
+  // Screen-edge red counter-fire hit pulse whenever counterFireCount / counterFireSeq increments
+  const prevCounterFireRef = useRef<number>(0);
+  const [counterFirePulse, setCounterFirePulse] = useState<boolean>(false);
+  useEffect(() => {
+    const count = preaimState?.counterFireCount ?? 0;
+    if (hud.phase !== 'running') {
+      prevCounterFireRef.current = count;
+      setCounterFirePulse(false);
+      return;
+    }
+    if (count > prevCounterFireRef.current) {
+      prevCounterFireRef.current = count;
+      setCounterFirePulse(true);
+      const timer = window.setTimeout(() => setCounterFirePulse(false), 820);
+      return () => window.clearTimeout(timer);
+    }
+    prevCounterFireRef.current = count;
+  }, [hud.phase, preaimState?.counterFireCount, preaimState?.counterFireSeq]);
+
   const minimapPreaimState = preaimState
-    ? hud.phase === 'idle'
+    ? hud.phase === 'idle' &&
+      !isRecorderActive &&
+      preaimState.checkpointIndex == null &&
+      !(preaimState.focusAngleIds && preaimState.focusAngleIds.length > 0)
       ? {
           ...preaimState,
           playerX: activePreaimRoute.playerSpawn[0],
@@ -679,21 +783,298 @@ export function ViewportHud({
       </div>
     ) : null;
 
-  if (hud.phase === 'idle' && !hud.scatterCloudVisible && isPreaimCorridor && preaimTerrainPreview) {
-    const previewRoute = getPreaimRouteById(activePreaimRouteId);
+  if (
+    hud.phase === 'idle' &&
+    !hud.scatterCloudVisible &&
+    isPreaimCorridor &&
+    (preaimTerrainPreview || isRecorderActive)
+  ) {
+    const previewRoute = activePreaimRoute;
+    const handleExportOa6p = () => {
+      const code = onExportCustomPreaimCode?.();
+      if (!code) {
+        setPreaimRecorderFeedback({
+          ok: false,
+          text: isEn
+            ? 'Record at least 1 custom angle before exporting OA6P share code.'
+            : '请先录制至少 1 个自定义架点再导出 OA6P 分享码',
+        });
+        return;
+      }
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(code).catch(() => {});
+      }
+      setPreaimShareInput(code);
+      setPreaimRecorderFeedback({
+        ok: true,
+        text: isEn ? 'Copied OA6P share code to clipboard!' : '已复制 OA6P 自定义预瞄分享码！',
+      });
+    };
+
+    const handleImportOa6p = () => {
+      if (!onImportCustomPreaimCode) return;
+      const trimmed = preaimShareInput.trim();
+      if (!trimmed) {
+        setPreaimRecorderFeedback({
+          ok: false,
+          text: isEn ? 'Paste an OA6P-... code first.' : '请先粘贴 OA6P-... 分享码',
+        });
+        return;
+      }
+      const res = onImportCustomPreaimCode(trimmed);
+      if (res.ok) {
+        setPreaimShareOpen(false);
+        setPreaimRecorderFeedback({
+          ok: true,
+          text: isEn ? 'Imported custom Pre-Aim angles!' : '已成功导入自定义预瞄架点！',
+        });
+      } else {
+        const hasCjk = res.error ? /[\u4e00-\u9fff]/.test(res.error) : false;
+        setPreaimRecorderFeedback({
+          ok: false,
+          text:
+            isEn && (!res.error || hasCjk)
+              ? 'Invalid OA6P custom Pre-Aim share code.'
+              : (res.error ?? '导入失败'),
+        });
+      }
+    };
+
     return (
       <div ref={rootRef} className="pointer-events-none absolute inset-0">
         <div className="absolute right-4 top-4">
-          <PreaimMinimap route={previewRoute} lang={lang} teachingMode={activePreaimTeaching} state={minimapPreaimState} actualHfovDeg={hud.actualHfovDeg} />
+          <PreaimMinimap
+            route={previewRoute}
+            lang={lang}
+            teachingMode={activePreaimTeaching}
+            state={minimapPreaimState}
+            actualHfovDeg={hud.actualHfovDeg}
+            onSelectCheckpoint={
+              onSelectPreaimCheckpoint ? (idx) => onSelectPreaimCheckpoint(idx) : undefined
+            }
+          />
         </div>
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex justify-center">
-          <div className="pointer-events-auto mb-3 flex items-center gap-3 self-center rounded-xl border border-white/15 bg-[#0B1118]/86 px-3.5 py-2 text-sm text-white shadow-xl backdrop-blur-md">
-            <span>{isEn ? previewRoute.nameEn : previewRoute.nameZh}</span>
-            <button type="button" data-testid="preaim-exit-preview-btn" onClick={() => setPreaimTerrainPreview(false)}>
+
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex flex-col items-center gap-2 px-3 pb-3">
+          {preaimRecorderFeedback && (
+            <div
+              className="pointer-events-auto rounded-full border px-3.5 py-1 text-xs font-semibold shadow-lg backdrop-blur-md"
+              style={
+                preaimRecorderFeedback.ok
+                  ? {
+                      backgroundColor: 'rgba(0, 185, 170, 0.25)',
+                      borderColor: 'rgba(45, 212, 191, 0.75)',
+                      color: '#CCFBF1',
+                    }
+                  : {
+                      backgroundColor: 'rgba(255, 70, 85, 0.26)',
+                      borderColor: 'rgba(255, 70, 85, 0.78)',
+                      color: '#FFE4E6',
+                    }
+              }
+            >
+              {preaimRecorderFeedback.text}
+            </div>
+          )}
+
+          {preaimShareOpen && (
+            <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-xl border border-white/18 bg-[#0B1118]/92 px-3 py-2 text-xs text-white shadow-xl backdrop-blur-md">
+              <input
+                type="text"
+                value={preaimShareInput}
+                onChange={(e) => setPreaimShareInput(e.target.value)}
+                placeholder="OA6P-..."
+                className="font-mono-num h-7 w-56 rounded-lg border border-white/20 bg-black/40 px-2.5 text-xs text-white outline-none focus:border-teal-400"
+              />
+              <button
+                type="button"
+                disabled={!onImportCustomPreaimCode}
+                onClick={handleImportOa6p}
+                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg bg-teal-500/28 px-2.5 text-xs font-bold text-teal-100 hover:bg-teal-500/40 disabled:opacity-50"
+              >
+                <Upload className="h-3 w-3" />
+                <span>{isEn ? 'Apply Code' : '应用分享码'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreaimShareOpen(false)}
+                className="cursor-pointer rounded p-1 text-slate-400 hover:text-white"
+                aria-label={isEn ? 'Close import bar' : '关闭导入栏'}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Custom Angle Recorder & Terrain Preview Toolbar */}
+          <div
+            data-testid="preaim-recorder-toolbar"
+            className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-2 self-center rounded-xl border border-white/15 bg-[#0B1118]/88 px-3.5 py-2 text-xs text-white shadow-xl backdrop-blur-md"
+          >
+            <span className="font-bold text-slate-100">
+              {isEn ? previewRoute.nameEn : previewRoute.nameZh}
+            </span>
+
+            <span className="h-4 w-[1px] bg-white/15" />
+
+            {/* Free-Roam Recorder Toggle */}
+            <button
+              type="button"
+              onClick={() => onTogglePreaimRecorder?.()}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors"
+              style={
+                isRecorderActive
+                  ? {
+                      backgroundColor: 'rgba(0, 185, 170, 0.28)',
+                      borderColor: 'rgba(45, 212, 191, 0.85)',
+                      color: '#CCFBF1',
+                    }
+                  : {
+                      backgroundColor: 'rgba(255, 255, 255, 0.07)',
+                      borderColor: 'rgba(255, 255, 255, 0.16)',
+                      color: '#E2E8F0',
+                    }
+              }
+            >
+              <MapPin className="h-3 w-3" />
+              <span>
+                {isRecorderActive
+                  ? isEn
+                    ? 'Recorder ON (WASD)'
+                    : '漫游布点中 (WASD)'
+                  : isEn
+                    ? 'Custom Angles'
+                    : '自由布点'}
+              </span>
+            </button>
+
+            {/* 3-Step Recorder Controls: [B] Bot -> [N] Cover -> [M] Peek */}
+            <div className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-white/12 bg-white/[0.04] p-1">
+              <button
+                type="button"
+                data-testid="preaim-record-bot-btn"
+                disabled={!onRecordPreaimStep}
+                onClick={() => onRecordPreaimStep?.('bot')}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold transition-colors disabled:cursor-default disabled:opacity-55"
+                style={
+                  recorderDraft?.botPos
+                    ? {
+                        backgroundColor: 'rgba(45, 212, 191, 0.24)',
+                        borderColor: 'rgba(45, 212, 191, 0.8)',
+                        color: '#CCFBF1',
+                      }
+                    : {
+                        backgroundColor: 'transparent',
+                        borderColor: 'rgba(255, 255, 255, 0.12)',
+                        color: '#E2E8F0',
+                      }
+                }
+              >
+                <span>{isEn ? '[B] Place Bot' : '[B] 放靶'}</span>
+                {recorderDraft?.botPos && <Check className="h-3 w-3 text-teal-300" />}
+              </button>
+
+              <button
+                type="button"
+                data-testid="preaim-record-safe-btn"
+                disabled={!onRecordPreaimStep}
+                onClick={() => onRecordPreaimStep?.('safe')}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold transition-colors disabled:cursor-default disabled:opacity-55"
+                style={
+                  recorderDraft?.safePos
+                    ? {
+                        backgroundColor: 'rgba(45, 212, 191, 0.24)',
+                        borderColor: 'rgba(45, 212, 191, 0.8)',
+                        color: '#CCFBF1',
+                      }
+                    : {
+                        backgroundColor: 'transparent',
+                        borderColor: 'rgba(255, 255, 255, 0.12)',
+                        color: '#E2E8F0',
+                      }
+                }
+              >
+                <span>{isEn ? '[N] Set Cover' : '[N] 记掩体'}</span>
+                {recorderDraft?.safePos && <Check className="h-3 w-3 text-teal-300" />}
+              </button>
+
+              <button
+                type="button"
+                data-testid="preaim-record-peek-btn"
+                disabled={!onRecordPreaimStep}
+                onClick={() => onRecordPreaimStep?.('peek')}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-rose-400/55 bg-rose-500/22 px-2 py-0.5 text-[11px] font-bold text-rose-100 transition-colors hover:bg-rose-500/34 disabled:cursor-default disabled:opacity-55"
+              >
+                <Crosshair className="h-3 w-3" />
+                <span>{isEn ? '[M] Set Peek' : '[M] 记拉枪点'}</span>
+              </button>
+            </div>
+
+            {customAngleCount > 0 && (
+              <span className="font-mono-num rounded-full border border-teal-400/45 bg-teal-500/18 px-2 py-0.5 text-[10.5px] font-bold text-teal-200">
+                {isEn ? `${customAngleCount} Custom` : `已录 ${customAngleCount} 点`}
+              </span>
+            )}
+
+            {/* OA6P Share Code Export / Import / Clear */}
+            {(onExportCustomPreaimCode || onImportCustomPreaimCode || onClearCustomPreaim) && (
+              <div className="inline-flex items-center gap-1">
+                {onExportCustomPreaimCode && (
+                  <button
+                    type="button"
+                    onClick={handleExportOa6p}
+                    title={isEn ? 'Copy OA6P share code' : '导出并复制 OA6P 分享码'}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/16 bg-white/[0.06] px-2 py-1 text-[10.5px] font-semibold text-slate-200 hover:bg-white/14"
+                  >
+                    <Download className="h-3 w-3" />
+                    <span>{isEn ? 'Export OA6P' : '导出码'}</span>
+                  </button>
+                )}
+                {onImportCustomPreaimCode && (
+                  <button
+                    type="button"
+                    onClick={() => setPreaimShareOpen((v) => !v)}
+                    title={isEn ? 'Import OA6P share code' : '导入 OA6P 分享码'}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/16 bg-white/[0.06] px-2 py-1 text-[10.5px] font-semibold text-slate-200 hover:bg-white/14"
+                  >
+                    <Upload className="h-3 w-3" />
+                    <span>{isEn ? 'Import OA6P' : '导入码'}</span>
+                  </button>
+                )}
+                {onClearCustomPreaim && customAngleCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onClearCustomPreaim()}
+                    title={isEn ? 'Clear custom angles' : '清空自定义布点并恢复官方点位'}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-rose-400/40 bg-rose-500/16 px-2 py-1 text-[10.5px] font-semibold text-rose-200 hover:bg-rose-500/26"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    <span>{isEn ? 'Clear' : '清空'}</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            <span className="h-4 w-[1px] bg-white/15" />
+
+            <button
+              type="button"
+              data-testid="preaim-exit-preview-btn"
+              onClick={() => {
+                if (isRecorderActive) onTogglePreaimRecorder?.();
+                setPreaimTerrainPreview(false);
+              }}
+              className="cursor-pointer rounded-lg border border-white/18 bg-white/[0.06] px-2.5 py-1 text-xs font-semibold text-slate-200 hover:bg-white/14"
+            >
               {isEn ? 'Exit Preview' : '退出预览'}
             </button>
-            <button type="button" className="ms-btn-primary-darkring px-3 py-1"
-              onClick={isComprehensivePending || isPlaylistPending ? handleContinueSession : onStartSingle}>
+            <button
+              type="button"
+              className="ms-btn-primary-darkring px-3.5 py-1 text-xs"
+              onClick={
+                isComprehensivePending || isPlaylistPending ? handleContinueSession : onStartSingle
+              }
+            >
               {isEn ? 'Start' : '开始训练'}
             </button>
           </div>
@@ -703,10 +1084,33 @@ export function ViewportHud({
   }
 
   const terrainPreviewButton = isPreaimCorridor && (
-    <button type="button" data-testid="preaim-terrain-preview-btn" onClick={() => setPreaimTerrainPreview(true)}
-      className="pointer-events-auto rounded-lg border border-white/25 px-4 py-2 text-sm font-semibold text-white hover:bg-white/10">
-      {isEn ? 'Terrain Preview' : '预览地形'}
-    </button>
+    <>
+      <button
+        type="button"
+        data-testid="preaim-terrain-preview-btn"
+        onClick={() => setPreaimTerrainPreview(true)}
+        className="pointer-events-auto cursor-pointer rounded-lg border border-white/25 px-4 py-2 text-sm font-semibold text-white hover:bg-white/10"
+      >
+        {isEn ? 'Terrain Preview' : '预览地形'}
+      </button>
+      <button
+        type="button"
+        data-testid="preaim-custom-recorder-btn"
+        onClick={() => {
+          setPreaimTerrainPreview(true);
+          if (!isRecorderActive) onTogglePreaimRecorder?.();
+        }}
+        className="pointer-events-auto inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-teal-400/45 bg-teal-500/16 px-3.5 py-2 text-xs font-bold text-teal-100 transition-colors hover:bg-teal-500/26"
+      >
+        <MapPin className="h-3.5 w-3.5" />
+        <span>{isEn ? 'Custom Angles' : '自由布点'}</span>
+        {customAngleCount > 0 && (
+          <span className="font-mono-num rounded-full bg-teal-400/25 px-1.5 py-0.5 text-[10px]">
+            {customAngleCount}
+          </span>
+        )}
+      </button>
+    </>
   );
   return (
     <div
@@ -820,6 +1224,84 @@ export function ViewportHud({
           </div>
         </div>
       )}
+
+      {/* v6.0 Counter-Fire Red Screen-Edge Vignette & Toast */}
+      {isPreaimCorridor &&
+        hud.phase === 'running' &&
+        (counterFirePulse || (preaimState?.maxThreatRatio ?? 0) >= 0.78) && (
+          <div
+            className="pointer-events-none absolute inset-0 z-[22] transition-opacity duration-150"
+            style={{
+              boxShadow: counterFirePulse
+                ? 'inset 0 0 88px rgba(255, 46, 76, 0.65)'
+                : 'inset 0 0 46px rgba(255, 70, 85, 0.28)',
+            }}
+          />
+        )}
+
+      {isPreaimCorridor &&
+        hud.phase === 'running' &&
+        (preaimState?.counterFireCount ?? 0) > 0 && (
+          <div
+            data-testid="preaim-counter-fire-toast"
+            className="pointer-events-none absolute left-1/2 top-28 z-[35] -translate-x-1/2"
+          >
+            <div
+              className={`inline-flex items-center gap-1.5 rounded-full border border-rose-400/80 bg-[#1B0910]/88 px-3.5 py-1 text-xs font-extrabold tracking-wide text-rose-100 shadow-lg backdrop-blur-sm ${
+                counterFirePulse ? 'animate-pulse' : ''
+              }`}
+              style={{ boxShadow: '0 0 18px rgba(255, 70, 85, 0.45)' }}
+            >
+              <ShieldAlert className="h-3.5 w-3.5 text-rose-400" />
+              <span>
+                {(() => {
+                  const rawCallout = preaimState?.counterFireCallout?.trim() || '';
+                  const safeCallout =
+                    rawCallout && !(isEn && /[\u4e00-\u9fff]/.test(rawCallout))
+                      ? ` · ${rawCallout}`
+                      : '';
+                  return isEn
+                    ? `COUNTER-FIRED ×${preaimState?.counterFireCount}${safeCallout}`
+                    : `暴露被反击 ×${preaimState?.counterFireCount}${safeCallout}`;
+                })()}
+              </span>
+            </div>
+          </div>
+        )}
+
+      {/* v6.0 Rising Counter-Fire Threat Exposure Progress Bar */}
+      {isPreaimCorridor &&
+        hud.phase === 'running' &&
+        (preaimState?.maxThreatRatio ?? 0) > 0.08 && (
+          <div
+            data-testid="preaim-threat-meter"
+            className="pointer-events-none absolute left-1/2 top-1/2 z-[29] flex -translate-x-1/2 flex-col items-center gap-1"
+            style={{ marginTop: isCounterStrafeEnabled ? '54px' : '36px' }}
+          >
+            <div className="relative h-[5px] w-28 overflow-hidden rounded-full border border-white/20 bg-[#0A0F15]/82">
+              <div
+                className="h-full rounded-full transition-[width,background-color] duration-75"
+                style={{
+                  width: `${Math.round(clamp((preaimState?.maxThreatRatio ?? 0) * 100, 8, 100))}%`,
+                  backgroundColor:
+                    (preaimState?.maxThreatRatio ?? 0) >= 0.72 ? '#FF4655' : '#F59E0B',
+                  boxShadow:
+                    (preaimState?.maxThreatRatio ?? 0) >= 0.72
+                      ? '0 0 10px rgba(255, 70, 85, 0.9)'
+                      : 'none',
+                }}
+              />
+            </div>
+            <span className="font-mono-num inline-flex items-center gap-1 text-[9.5px] font-bold tracking-wider text-rose-200/95">
+              <Flame className="h-2.5 w-2.5 text-rose-400" />
+              <span>
+                {isEn
+                  ? `THREAT ${Math.round(clamp((preaimState?.maxThreatRatio ?? 0) * 100, 0, 100))}%`
+                  : `反制预警 ${Math.round(clamp((preaimState?.maxThreatRatio ?? 0) * 100, 0, 100))}%`}
+              </span>
+            </span>
+          </div>
+        )}
 
       {/* Top HUD bar */}
       <div className={`absolute inset-x-4 top-4 z-30 items-start justify-between gap-3 ${showRunningPreaimBar ? 'grid grid-cols-2 @min-[48rem]:grid-cols-[1fr_minmax(0,calc(100%-26rem))_1fr]' : 'flex'}`}>
@@ -983,6 +1465,14 @@ export function ViewportHud({
                 onToggleTeachingMode={(nextMode) => onTogglePreaimTeaching?.(nextMode)}
                 spawnMode={activePreaimSpawnMode}
                 onToggleSpawnMode={onTogglePreaimSpawnMode}
+                threatLevel={activePreaimThreatLevel}
+                onChangePreaimThreatLevel={onChangePreaimThreatLevel}
+                checkpointIndex={preaimState?.checkpointIndex ?? null}
+                focusAngleIds={preaimState?.focusAngleIds ?? null}
+                customAngleCount={customAngleCount}
+                customPreaimAngles={customPreaimAngles}
+                onSelectPreaimCheckpoint={onSelectPreaimCheckpoint}
+                onClearPreaimFocus={onClearPreaimFocus}
                 activeAngleIds={preaimState?.activeAngleIds}
                 totalAnglesOverride={preaimState?.totalAngles}
                 currentAngleIndex={preaimState?.currentAngleIndex ?? 0}
@@ -1167,8 +1657,18 @@ export function ViewportHud({
             )}
           </button>
           {isPreaimCorridor && hud.phase !== 'finished' && (
-            <PreaimMinimap route={activePreaimRoute} lang={lang}
-              teachingMode={activePreaimTeaching} state={minimapPreaimState} actualHfovDeg={hud.actualHfovDeg} />
+            <PreaimMinimap
+              route={activePreaimRoute}
+              lang={lang}
+              teachingMode={activePreaimTeaching}
+              state={minimapPreaimState}
+              actualHfovDeg={hud.actualHfovDeg}
+              onSelectCheckpoint={
+                hud.phase !== 'running' && onSelectPreaimCheckpoint
+                  ? (idx) => onSelectPreaimCheckpoint(idx)
+                  : undefined
+              }
+            />
           )}
         </div>
       </div>
@@ -1585,13 +2085,26 @@ export function ViewportHud({
                     onToggleTeachingMode={(nextMode) => onTogglePreaimTeaching?.(nextMode)}
                     spawnMode={activePreaimSpawnMode}
                     onToggleSpawnMode={onTogglePreaimSpawnMode}
+                    threatLevel={activePreaimThreatLevel}
+                    onChangePreaimThreatLevel={onChangePreaimThreatLevel}
+                    checkpointIndex={preaimState?.checkpointIndex ?? null}
+                    focusAngleIds={preaimState?.focusAngleIds ?? null}
+                    customAngleCount={customAngleCount}
+                    customPreaimAngles={customPreaimAngles}
+                    onSelectPreaimCheckpoint={onSelectPreaimCheckpoint}
+                    onClearPreaimFocus={onClearPreaimFocus}
                     activeAngleIds={preaimState?.activeAngleIds}
                     totalAnglesOverride={preaimState?.totalAngles}
                     currentAngleIndex={preaimState?.currentAngleIndex ?? 0}
                     clearedCount={preaimState?.clearedCount}
                     lastError={preaimState?.lastError ?? null}
                     isOverPeek={false}
-                    interactive={Boolean(onSelectPreaimRoute || onTogglePreaimTeaching)}
+                    interactive={Boolean(
+                      onSelectPreaimRoute ||
+                        onTogglePreaimTeaching ||
+                        onChangePreaimThreatLevel ||
+                        onSelectPreaimCheckpoint,
+                    )}
                     compact={false}
                     className="mt-2.5"
                   />
@@ -1638,28 +2151,29 @@ export function ViewportHud({
                   {isPlaylistPending
                     ? pick(
                         lang,
-                        `训练清单 · ${activePlaylist.playlist.name} (${playlistNextNum}/${activePlaylist.expandedQueue.length})`,
-                        `PLAYLIST · ${activePlaylist.playlist.name} (${playlistNextNum}/${activePlaylist.expandedQueue.length})`,
+                        `训练清单 · ${activePlaylistDisplay?.name ?? activePlaylist.playlist.name} (${playlistNextNum}/${activePlaylist.expandedQueue.length})`,
+                        `PLAYLIST · ${activePlaylistDisplay?.name ?? activePlaylist.playlist.name} (${playlistNextNum}/${activePlaylist.expandedQueue.length})`,
                       )
                     : pick(
                         lang,
-                        `训练清单 · ${activePlaylist.playlist.name} (${activePlaylist.currentIndex + 1}/${activePlaylist.expandedQueue.length})`,
-                        `PLAYLIST · ${activePlaylist.playlist.name} (${activePlaylist.currentIndex + 1}/${activePlaylist.expandedQueue.length})`,
+                        `训练清单 · ${activePlaylistDisplay?.name ?? activePlaylist.playlist.name} (${activePlaylist.currentIndex + 1}/${activePlaylist.expandedQueue.length})`,
+                        `PLAYLIST · ${activePlaylistDisplay?.name ?? activePlaylist.playlist.name} (${activePlaylist.currentIndex + 1}/${activePlaylist.expandedQueue.length})`,
                       )}
                 </span>
                 <h1 className="mt-2 text-3xl font-extrabold tracking-tight text-white sm:text-[34px]">
                   {isPlaylistPending
-                    ? activePlaylist.expandedQueue[activePlaylist.currentIndex + 1]?.label ??
-                      pick(lang, `准备进入第 ${playlistNextNum} 项`, `Ready for Step ${playlistNextNum}`)
-                    : activePlaylist.expandedQueue[activePlaylist.currentIndex]?.label ??
-                      scenario.name}
+                    ? resolvePlaylistStepLabel(
+                        activePlaylist.expandedQueue[activePlaylist.currentIndex + 1],
+                        pick(lang, `准备进入第 ${playlistNextNum} 项`, `Ready for Step ${playlistNextNum}`),
+                      )
+                    : activePlaylistStepLabel}
                 </h1>
                 <p className="mt-2.5 max-w-md text-xs leading-relaxed text-slate-300 sm:text-[13px]">
                   {isPlaylistPending
                     ? pick(
                         lang,
-                        `上一项「${activePlaylist.expandedQueue[activePlaylist.currentIndex]?.label ?? scenario.name}」已完成，点击下方按钮继续下一项训练。`,
-                        `Completed "${activePlaylist.expandedQueue[activePlaylist.currentIndex]?.label ?? scenario.name}". Click below to start the next playlist step.`,
+                        `上一项「${activePlaylistStepLabel}」已完成，点击下方按钮继续下一项训练。`,
+                        `Completed "${activePlaylistStepLabel}". Click below to start the next playlist step.`,
                       )
                     : scenario.description}
                 </p>
@@ -1672,13 +2186,26 @@ export function ViewportHud({
                     onToggleTeachingMode={(nextMode) => onTogglePreaimTeaching?.(nextMode)}
                     spawnMode={activePreaimSpawnMode}
                     onToggleSpawnMode={onTogglePreaimSpawnMode}
+                    threatLevel={activePreaimThreatLevel}
+                    onChangePreaimThreatLevel={onChangePreaimThreatLevel}
+                    checkpointIndex={preaimState?.checkpointIndex ?? null}
+                    focusAngleIds={preaimState?.focusAngleIds ?? null}
+                    customAngleCount={customAngleCount}
+                    customPreaimAngles={customPreaimAngles}
+                    onSelectPreaimCheckpoint={onSelectPreaimCheckpoint}
+                    onClearPreaimFocus={onClearPreaimFocus}
                     activeAngleIds={preaimState?.activeAngleIds}
                     totalAnglesOverride={preaimState?.totalAngles}
                     currentAngleIndex={preaimState?.currentAngleIndex ?? 0}
                     clearedCount={preaimState?.clearedCount}
                     lastError={preaimState?.lastError ?? null}
                     isOverPeek={false}
-                    interactive={Boolean(onSelectPreaimRoute || onTogglePreaimTeaching)}
+                    interactive={Boolean(
+                      onSelectPreaimRoute ||
+                        onTogglePreaimTeaching ||
+                        onChangePreaimThreatLevel ||
+                        onSelectPreaimCheckpoint,
+                    )}
                     compact={false}
                     className="mt-2.5"
                   />
@@ -1769,13 +2296,26 @@ export function ViewportHud({
                     onToggleTeachingMode={(nextMode) => onTogglePreaimTeaching?.(nextMode)}
                     spawnMode={activePreaimSpawnMode}
                     onToggleSpawnMode={onTogglePreaimSpawnMode}
+                    threatLevel={activePreaimThreatLevel}
+                    onChangePreaimThreatLevel={onChangePreaimThreatLevel}
+                    checkpointIndex={preaimState?.checkpointIndex ?? null}
+                    focusAngleIds={preaimState?.focusAngleIds ?? null}
+                    customAngleCount={customAngleCount}
+                    customPreaimAngles={customPreaimAngles}
+                    onSelectPreaimCheckpoint={onSelectPreaimCheckpoint}
+                    onClearPreaimFocus={onClearPreaimFocus}
                     activeAngleIds={preaimState?.activeAngleIds}
                     totalAnglesOverride={preaimState?.totalAngles}
                     currentAngleIndex={preaimState?.currentAngleIndex ?? 0}
                     clearedCount={preaimState?.clearedCount}
                     lastError={preaimState?.lastError ?? null}
                     isOverPeek={false}
-                    interactive={Boolean(onSelectPreaimRoute || onTogglePreaimTeaching)}
+                    interactive={Boolean(
+                      onSelectPreaimRoute ||
+                        onTogglePreaimTeaching ||
+                        onChangePreaimThreatLevel ||
+                        onSelectPreaimCheckpoint,
+                    )}
                     compact={false}
                     className="mt-2.5"
                   />
@@ -1884,6 +2424,14 @@ export function ViewportHud({
                 onToggleTeachingMode={(nextMode) => onTogglePreaimTeaching?.(nextMode)}
                 spawnMode={activePreaimSpawnMode}
                 onToggleSpawnMode={onTogglePreaimSpawnMode}
+                threatLevel={activePreaimThreatLevel}
+                onChangePreaimThreatLevel={onChangePreaimThreatLevel}
+                checkpointIndex={preaimState?.checkpointIndex ?? null}
+                focusAngleIds={preaimState?.focusAngleIds ?? null}
+                customAngleCount={customAngleCount}
+                customPreaimAngles={customPreaimAngles}
+                onSelectPreaimCheckpoint={onSelectPreaimCheckpoint}
+                onClearPreaimFocus={onClearPreaimFocus}
                 activeAngleIds={preaimState?.activeAngleIds}
                 totalAnglesOverride={preaimState?.totalAngles}
                 currentAngleIndex={preaimState?.currentAngleIndex ?? 0}
@@ -1891,7 +2439,12 @@ export function ViewportHud({
                 lastError={preaimState?.lastError ?? null}
                 isOverPeek={Boolean(preaimState?.isOverPeek)}
                 overPeekCount={preaimState?.overPeekCount ?? 2}
-                interactive={Boolean(onSelectPreaimRoute || onTogglePreaimTeaching)}
+                interactive={Boolean(
+                  onSelectPreaimRoute ||
+                    onTogglePreaimTeaching ||
+                    onChangePreaimThreatLevel ||
+                    onSelectPreaimCheckpoint,
+                )}
                 compact={false}
               />
             )}

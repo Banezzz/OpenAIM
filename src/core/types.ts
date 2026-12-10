@@ -1,4 +1,11 @@
-import type { PreaimErrorDecomposition, PreaimRouteId, PreaimSpawnMode } from './preaimTypes';
+import type {
+  CustomPreaimAngleInput,
+  PreaimAngleTelemetry,
+  PreaimErrorDecomposition,
+  PreaimRouteId,
+  PreaimSpawnMode,
+  PreaimThreatLevel,
+} from './preaimTypes';
 import type { ScopeInputMode } from './sniperScope';
 
 export type GameId = 'valorant' | 'cs2' | 'apex' | 'delta' | 'ow2' | 'custom';
@@ -170,6 +177,7 @@ export interface TrainingSettings {
   preaimRouteId: PreaimRouteId;
   preaimTeachingMode: boolean;
   preaimSpawnMode?: PreaimSpawnMode;
+  preaimThreatLevel?: PreaimThreatLevel;
 }
 
 export interface SceneSettings {
@@ -330,6 +338,13 @@ export type SpawnStyle =
   | 'head_glitch'
   | 'slope_ramp';
 
+export type CombatScenarioMechanic =
+  | 'entry_dash'
+  | 'spray_transfer'
+  | 'double_swing'
+  | 'audio_hold'
+  | 'smoke_edge';
+
 export interface ScenarioConfig {
   id: string;
   name: string;
@@ -350,6 +365,7 @@ export interface ScenarioConfig {
   decisionMode?: boolean;
   detectionMode?: boolean;
   lineTraceGuide?: boolean;
+  combatMechanic?: CombatScenarioMechanic;
   recommendedBpm?: number;
   targetShape: TargetShape;
   targetCount: number;
@@ -392,6 +408,7 @@ export interface MissOffset {
   dyDeg: number;
   hit: boolean;
   headshot?: boolean;
+  moving?: boolean;
 }
 
 /**
@@ -466,6 +483,9 @@ export interface RunTelemetry {
   peripheralTag?: string;
   seedCode?: string;
   adaptiveScalePct?: number;
+  preaimRouteId?: PreaimRouteId;
+  preaimAngles?: PreaimAngleTelemetry[];
+  preaimCounterFired?: number;
 }
 
 export type PointerLockStatus =
@@ -482,6 +502,22 @@ export interface EngineRunOverrides {
   requireScope?: boolean;
   disableFreeplay?: boolean;
   pbTargetScore?: number | null;
+  preaimRouteId?: PreaimRouteId | null;
+  preaimSpawnMode?: PreaimSpawnMode | null;
+  preaimThreatLevel?: PreaimThreatLevel | null;
+  preaimCheckpointIndex?: number | null;
+  preaimFocusAngleIds?: readonly string[] | null;
+  customPreaimAngles?: readonly CustomPreaimAngleInput[] | null;
+  flashEnabledOverride?: boolean | null;
+  goalReps?: number | null;
+  goalKills?: number | null;
+}
+
+export interface PreaimRecorderDraftState {
+  active: boolean;
+  botPos?: [number, number, number] | null;
+  stance: 'standing' | 'crouch';
+  safePos?: [number, number, number] | null;
 }
 
 export interface LivePreaimHudState {
@@ -491,7 +527,17 @@ export interface LivePreaimHudState {
   playerYawRad?: number;
   clearedAngleIds?: readonly string[];
   activeAngleIds?: readonly string[];
+  overPeekAngleIds?: readonly string[];
   spawnMode?: PreaimSpawnMode;
+  threatLevel?: PreaimThreatLevel;
+  maxThreatRatio?: number;
+  counterFireCount?: number;
+  counterFireSeq?: number;
+  counterFireCallout?: string | null;
+  checkpointIndex?: number | null;
+  focusAngleIds?: readonly string[] | null;
+  customAngleCount?: number;
+  recorderDraft?: PreaimRecorderDraftState | null;
   routeId: PreaimRouteId;
   teachingMode: boolean;
   currentAngleIndex: number;
@@ -570,6 +616,15 @@ export interface PlaylistItem {
   scenarioId: string;
   durationSec: number;
   reps: number;
+  preaimRouteId?: PreaimRouteId;
+  preaimSpawnMode?: PreaimSpawnMode;
+  preaimThreatLevel?: PreaimThreatLevel;
+  weaponOverride?: WeaponId;
+  flashEnabledOverride?: boolean;
+  goalReps?: number;
+  goalKills?: number;
+  noteZh?: string;
+  noteEn?: string;
 }
 
 export type PlaylistTier = 'beginner' | 'intermediate' | 'advanced' | 'aimlab' | 'specialty';
@@ -641,9 +696,24 @@ export interface ComprehensiveSessionState {
   completed: boolean;
 }
 
+export interface ActivePlaylistStep {
+  scenarioId: string;
+  durationSec: number;
+  label: string;
+  preaimRouteId?: PreaimRouteId;
+  preaimSpawnMode?: PreaimSpawnMode;
+  preaimThreatLevel?: PreaimThreatLevel;
+  weaponOverride?: WeaponId;
+  flashEnabledOverride?: boolean;
+  goalReps?: number;
+  goalKills?: number;
+  noteZh?: string;
+  noteEn?: string;
+}
+
 export interface ActivePlaylistRun {
   playlist: TrainingPlaylist;
-  expandedQueue: Array<{ scenarioId: string; durationSec: number; label: string }>;
+  expandedQueue: ActivePlaylistStep[];
   currentIndex: number;
   loadedScenarioId?: string;
   pendingAdvance?: boolean;

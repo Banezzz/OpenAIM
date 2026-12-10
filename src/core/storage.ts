@@ -1,5 +1,10 @@
 import { DEFAULT_SETTINGS } from './defaults';
-import { DEFAULT_PREAIM_ROUTE_ID, isPreaimRouteId } from './preaimMaps';
+import {
+  DEFAULT_PREAIM_ROUTE_ID,
+  isPreaimRouteId,
+  type CustomPreaimRouteOverlay,
+  type PreaimRouteId,
+} from './preaimMaps';
 import type {
   AppSettings,
   CustomAudioMap,
@@ -18,6 +23,7 @@ const KEYS = {
   recent: 'mslab_local_recent_v1',
   scenarioTweaks: 'mslab_local_scenario_tweaks_v1',
   customAudio: 'mslab_local_custom_audio_v1',
+  customPreaim: 'mslab_local_custom_preaim_v1',
 } as const;
 
 export const MAX_HISTORY_RUNS = 300;
@@ -125,6 +131,10 @@ function sanitizeMergedSettings(settings: AppSettings): AppSettings {
   }
   if (settings.training.preaimSpawnMode !== 'full' && settings.training.preaimSpawnMode !== 'random') {
     settings.training.preaimSpawnMode = 'full';
+  }
+  const threat = settings.training.preaimThreatLevel;
+  if (threat !== 'off' && threat !== 'normal' && threat !== 'hard' && threat !== 'radiant') {
+    settings.training.preaimThreatLevel = 'off';
   }
   const ads = settings.controls.adsMode;
   if (ads !== 'hold' && ads !== 'toggle' && ads !== 'toggle_cycle') {
@@ -435,6 +445,24 @@ export function validateAndParseFullBackup(raw: string): BackupParseResult {
 
 export function parseFullBackup(raw: string): FullBackupBundle | null {
   return validateAndParseFullBackup(raw).bundle;
+}
+
+export function loadCustomPreaimOverlays(): Partial<Record<PreaimRouteId, CustomPreaimRouteOverlay>> {
+  const raw = readJson<unknown>(KEYS.customPreaim, {});
+  if (!isPlainObject(raw)) return {};
+  const out: Partial<Record<PreaimRouteId, CustomPreaimRouteOverlay>> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (!isPreaimRouteId(k) || !isPlainObject(v) || !Array.isArray(v.angles)) continue;
+    if (v.angles.length === 0) continue;
+    out[k] = v as unknown as CustomPreaimRouteOverlay;
+  }
+  return out;
+}
+
+export function saveCustomPreaimOverlays(
+  map: Partial<Record<PreaimRouteId, CustomPreaimRouteOverlay>>,
+): StorageWriteResult {
+  return writeJson(KEYS.customPreaim, map);
 }
 
 export function clearAllLocalData(): void {

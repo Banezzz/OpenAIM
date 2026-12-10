@@ -53,7 +53,7 @@ const HAS_HAN_REGEX = /[\u4E00-\u9FFF]/;
 const classicRoutes = PREAIM_ROUTES.filter(r => ['ascent', 'bind', 'haven'].includes(r.mapId));
 
 describe('Valorant Multi-Map Pre-Aim Registry & Bilingual Metadata', () => {
-  it('ships all 12 official Valorant maps and 30 Attack/Defense routes (15 Attack + 15 Defense)', () => {
+  it('ships all 12 official Valorant maps and 42 Attack/Defense routes (21 Attack + 21 Defense)', () => {
     expect(PREAIM_MAPS).toHaveLength(12);
     expect(PREAIM_MAPS.map((m) => m.id)).toEqual([
       'ascent',
@@ -69,9 +69,9 @@ describe('Valorant Multi-Map Pre-Aim Registry & Bilingual Metadata', () => {
       'abyss',
       'corrode',
     ]);
-    expect(PREAIM_ROUTES).toHaveLength(30);
-    expect(PREAIM_ROUTES.filter((r) => r.side === 'attack')).toHaveLength(15);
-    expect(PREAIM_ROUTES.filter((r) => r.side === 'defense')).toHaveLength(15);
+    expect(PREAIM_ROUTES).toHaveLength(42);
+    expect(PREAIM_ROUTES.filter((r) => r.side === 'attack')).toHaveLength(21);
+    expect(PREAIM_ROUTES.filter((r) => r.side === 'defense')).toHaveLength(21);
 
     for (const map of PREAIM_MAPS) {
       const mapRoutes = getPreaimRoutesForMap(map.id);

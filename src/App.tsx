@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BENCHMARK_DRILLS,
   BUILTIN_PLAYLISTS,
   BUILTIN_SCENARIOS,
   DEFAULT_SETTINGS,
@@ -12,7 +13,9 @@ import {
   createHudStore,
   createPlaylistRun,
   createTunerSession,
+  decodeCustomPreaimOverlay,
   decodeScenarioShareCode,
+  encodeCustomPreaimOverlay,
   exportFullBackup,
   exportRunsToCsv,
   getScenarioGameplaySyncKey,
@@ -20,6 +23,7 @@ import {
   hasScenarioShareHash,
   loadCustomAudio,
   loadCustomPlaylists,
+  loadCustomPreaimOverlays,
   loadCustomScenarios,
   loadFavorites,
   loadHistory,
@@ -36,6 +40,7 @@ import {
   recordTunerTrial,
   saveCustomAudio,
   saveCustomPlaylists,
+  saveCustomPreaimOverlays,
   saveCustomScenarios,
   saveFavorites,
   saveHistory,
@@ -49,11 +54,14 @@ import {
 import type {
   ActiveModal,
   ActivePlaylistRun,
+  ActivePlaylistStep,
   AppSettings,
   AudioSettings,
   ComprehensiveSessionState,
   CustomAudioMap,
   CustomAudioSlot,
+  CustomPreaimAngleInput,
+  CustomPreaimRouteOverlay,
   DisplaySettings,
   EngineRunOverrides,
   FlashAgentType,
@@ -63,6 +71,7 @@ import type {
   HitSoundPreset,
   MeleeWeaponStyle,
   PeripheralProfile,
+  PreaimThreatLevel,
   QuickTweak,
   RunTelemetry,
   ScenarioConfig,
@@ -177,6 +186,11 @@ export default function App(): React.ReactElement {
     loadScenarioTweaks(),
   );
   const [customAudio, setCustomAudio] = useState<CustomAudioMap>(() => loadCustomAudio());
+  const [customPreaimOverlays, setCustomPreaimOverlays] = useState<
+    Record<string, CustomPreaimRouteOverlay>
+  >(() => loadCustomPreaimOverlays());
+  const [preaimCheckpointIndex, setPreaimCheckpointIndex] = useState<number | null>(null);
+  const [preaimFocusAngleIds, setPreaimFocusAngleIds] = useState<string[] | null>(null);
 
   const [sidebarFilter, setSidebarFilter] = useState<SidebarFilter>('recent');
   const [activeScenarioId, setActiveScenarioId] = useState<string>('four-target');
@@ -314,6 +328,18 @@ export default function App(): React.ReactElement {
   }, [customAudio, showToast]);
 
   useEffect(() => {
+    if (initialMountRef.current) return;
+    const res = saveCustomPreaimOverlays(customPreaimOverlays);
+    if (!res.ok && res.error) {
+      showToast(
+        settingsRef.current.display.language === 'en-US'
+          ? `Failed to save custom Pre-Aim angles: ${res.error}`
+          : `自定义预瞄点位保存失败：${res.error}`,
+      );
+    }
+  }, [customPreaimOverlays, showToast]);
+
+  useEffect(() => {
     initialMountRef.current = false;
   }, []);
 
@@ -395,6 +421,9 @@ export default function App(): React.ReactElement {
   const activeScenarioRef = useRef(activeScenario);
   const quickTweakRef = useRef(quickTweak);
   const scenarioTweaksRef = useRef(scenarioTweaks);
+  const customPreaimOverlaysRef = useRef(customPreaimOverlays);
+  const preaimCheckpointRef = useRef(preaimCheckpointIndex);
+  const preaimFocusRef = useRef(preaimFocusAngleIds);
   settingsRef.current = settings;
   historyRef.current = history;
   comprehensiveRef.current = comprehensive;
@@ -403,6 +432,9 @@ export default function App(): React.ReactElement {
   activeScenarioRef.current = activeScenario;
   quickTweakRef.current = quickTweak;
   scenarioTweaksRef.current = scenarioTweaks;
+  customPreaimOverlaysRef.current = customPreaimOverlays;
+  preaimCheckpointRef.current = preaimCheckpointIndex;
+  preaimFocusRef.current = preaimFocusAngleIds;
 
   const viewportFrameRef = useRef<HTMLDivElement | null>(null);
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
@@ -416,18 +448,55 @@ export default function App(): React.ReactElement {
     engineRef.current?.setScenario(scen, tw);
   }, []);
 
-  const applyStandardOverrides = useCallback((scenarioId: string, disableFreeplay: boolean) => {
-    const pb = getBestScoreForScenario(historyRef.current, scenarioId);
-    const ov: EngineRunOverrides = {
-      baseSens: null,
-      sniperMult: null,
-      forcedWeapon: null,
-      requireScope: false,
-      disableFreeplay,
-      pbTargetScore: pb,
-    };
-    engineRef.current?.setRunOverrides(ov);
-  }, []);
+  const applyStandardOverrides = useCallback(
+    (
+      scenarioId: string,
+      disableFreeplay: boolean,
+      stepOverride?: ActivePlaylistStep | null,
+      extra?: Partial<EngineRunOverrides>,
+    ) => {
+      const pb = getBestScoreForScenario(historyRef.current, scenarioId);
+      const activePl = playlistRef.current;
+      const step =
+        stepOverride !== undefined
+          ? stepOverride
+          : activePl && !activePl.completed
+            ? (activePl.expandedQueue[activePl.currentIndex] ?? null)
+            : null;
+      const inPlaylistStep = Boolean(step && step.scenarioId === scenarioId);
+      const effectiveRouteId =
+        extra?.preaimRouteId ??
+        (inPlaylistStep ? (step?.preaimRouteId ?? null) : null) ??
+        settingsRef.current.training.preaimRouteId;
+      const savedCustomAngles = inPlaylistStep
+        ? null
+        : (customPreaimOverlaysRef.current[effectiveRouteId]?.angles ?? null);
+      const ov: EngineRunOverrides = {
+        baseSens: null,
+        sniperMult: null,
+        forcedWeapon: inPlaylistStep ? (step?.weaponOverride ?? null) : null,
+        requireScope: false,
+        disableFreeplay,
+        pbTargetScore: pb,
+        preaimRouteId: inPlaylistStep ? (step?.preaimRouteId ?? null) : null,
+        preaimSpawnMode: inPlaylistStep ? (step?.preaimSpawnMode ?? null) : null,
+        preaimThreatLevel: inPlaylistStep ? (step?.preaimThreatLevel ?? null) : null,
+        preaimCheckpointIndex: inPlaylistStep ? null : preaimCheckpointRef.current,
+        preaimFocusAngleIds: inPlaylistStep ? null : preaimFocusRef.current,
+        customPreaimAngles:
+          savedCustomAngles && savedCustomAngles.length > 0 ? savedCustomAngles : null,
+        flashEnabledOverride:
+          inPlaylistStep && typeof step?.flashEnabledOverride === 'boolean'
+            ? step.flashEnabledOverride
+            : null,
+        goalReps: inPlaylistStep ? (step?.goalReps ?? null) : null,
+        goalKills: inPlaylistStep ? (step?.goalKills ?? null) : null,
+        ...extra,
+      };
+      engineRef.current?.setRunOverrides(ov);
+    },
+    [],
+  );
 
   const pushRecent = useCallback((id: string) => {
     setRecentIds((prev) => [id, ...prev.filter((x) => x !== id)].slice(0, 12));
@@ -505,10 +574,32 @@ export default function App(): React.ReactElement {
       {
         onHudUpdate: (snapshot) => hudStore.setSnapshot(snapshot),
         onRunComplete: handleRunComplete,
+        onCustomPreaimAnglesChange: (
+          routeId: PreaimRouteId,
+          angles: CustomPreaimAngleInput[],
+        ) => {
+          setCustomPreaimOverlays((prev) => {
+            const next: Record<string, CustomPreaimRouteOverlay> = {
+              ...prev,
+              [routeId]: {
+                routeId,
+                name: prev[routeId]?.name ?? `${routeId} Custom`,
+                updatedAt: Date.now(),
+                angles,
+              },
+            };
+            customPreaimOverlaysRef.current = next;
+            return next;
+          });
+        },
       },
     );
+    const initialCustomAngles =
+      customPreaimOverlaysRef.current[settingsRef.current.training.preaimRouteId]?.angles ?? null;
     engine.setRunOverrides({
       pbTargetScore: getBestScoreForScenario(historyRef.current, activeScenarioRef.current.id),
+      customPreaimAngles:
+        initialCustomAngles && initialCustomAngles.length > 0 ? initialCustomAngles : null,
     });
     engine.setCustomAudio(customAudio);
     engineRef.current = engine;
@@ -519,9 +610,17 @@ export default function App(): React.ReactElement {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Sync settings into live engine
+  // Sync settings into live engine (and restore saved custom overlay when switching Pre-Aim routes)
+  const lastSyncedRouteRef = useRef<PreaimRouteId>(settings.training.preaimRouteId);
   useEffect(() => {
+    const routeChanged = lastSyncedRouteRef.current !== settings.training.preaimRouteId;
+    lastSyncedRouteRef.current = settings.training.preaimRouteId;
     engineRef.current?.updateSettings(settings);
+    if (routeChanged && !(playlistRef.current && !playlistRef.current.completed)) {
+      const saved =
+        customPreaimOverlaysRef.current[settings.training.preaimRouteId]?.angles ?? null;
+      engineRef.current?.setCustomPreaimAngles(saved && saved.length > 0 ? saved : null);
+    }
   }, [settings]);
 
   // Sync scenario changes ONLY when gameplay config changed (ignores pure localized display strings!)
@@ -633,14 +732,21 @@ export default function App(): React.ReactElement {
       inspectedRun &&
       pl.runs[pl.currentIndex]?.id === inspectedRun.id
     ) {
-      setActivePlaylist(markPlaylistRetry(pl));
-      applyStandardOverrides(activeScenarioRef.current.id, true);
+      const retried = markPlaylistRetry(pl);
+      playlistRef.current = retried;
+      setActivePlaylist(retried);
+      applyStandardOverrides(
+        activeScenarioRef.current.id,
+        true,
+        retried.expandedQueue[retried.currentIndex] ?? null,
+      );
       engineRef.current?.start();
       return;
     }
     // Retrying any historical run (even with the same scenarioId) must exit active continuous/tuner sessions
     // so the replay cannot overwrite the active session step or be hijacked into blind tuning.
     setComprehensive(IDLE_COMPREHENSIVE_STATE);
+    playlistRef.current = null;
     setActivePlaylist(null);
     setTunerSession(null);
     if (inspectedRun && inspectedRun.scenarioId !== activeScenarioRef.current.id) {
@@ -699,9 +805,10 @@ export default function App(): React.ReactElement {
       if (!target) return;
       if (resetSession) {
         setComprehensive(IDLE_COMPREHENSIVE_STATE);
+        playlistRef.current = null;
         setActivePlaylist(null);
         setTunerSession(null);
-        applyStandardOverrides(target.id, false);
+        applyStandardOverrides(target.id, false, null);
       }
       setActiveScenarioId(target.id);
       pushRecent(target.id);
@@ -753,6 +860,7 @@ export default function App(): React.ReactElement {
     const pl = playlistRef.current;
     if (pl && !pl.completed) {
       const { next, nextStep } = advancePlaylistSession(pl);
+      playlistRef.current = next;
       setActivePlaylist(next);
       if (!nextStep) return;
       const scen = allScenarios.find((s) => s.id === nextStep.scenarioId);
@@ -767,7 +875,7 @@ export default function App(): React.ReactElement {
       setQuickTweak(tw);
       setActiveModal(null);
       syncEngineScenarioNow(scen, tw);
-      applyStandardOverrides(scen.id, true);
+      applyStandardOverrides(scen.id, true, nextStep);
       engineRef.current?.start();
     }
   }, [allScenarios, applyStandardOverrides, pushRecent, syncEngineScenarioNow]);
@@ -845,6 +953,7 @@ export default function App(): React.ReactElement {
       }
       setComprehensive(IDLE_COMPREHENSIVE_STATE);
       setTunerSession(null);
+      playlistRef.current = nextRun;
       setActivePlaylist(nextRun);
       const first = nextRun.expandedQueue[0];
       const firstScen = allScenarios.find((s) => s.id === first.scenarioId) ?? BUILTIN_SCENARIOS[0];
@@ -858,7 +967,7 @@ export default function App(): React.ReactElement {
       setQuickTweak(nextTweak);
       setActiveModal(null);
       syncEngineScenarioNow(firstScen, nextTweak);
-      applyStandardOverrides(firstScen.id, true);
+      applyStandardOverrides(firstScen.id, true, first);
       engineRef.current?.start();
     },
     [allScenarios, applyStandardOverrides, pushRecent, showToast, startComprehensive, syncEngineScenarioNow],
@@ -866,6 +975,7 @@ export default function App(): React.ReactElement {
 
   // Next step label for RunResultModal (only shown when viewing the active session's just-completed step)
   const nextStepLabel = useMemo(() => {
+    const isEn = settings.display.language === 'en-US';
     if (
       isInspectingActiveCompRun &&
       comprehensive.currentIndex + 1 < comprehensive.scenarioIds.length
@@ -873,7 +983,10 @@ export default function App(): React.ReactElement {
       const nextIdx = comprehensive.currentIndex + 1;
       const nextId = comprehensive.scenarioIds[nextIdx];
       const scen = allScenarios.find((s) => s.id === nextId);
-      return `下一项：${scen?.name ?? nextId} (${nextIdx + 1}/${comprehensive.scenarioIds.length})`;
+      const title = scen?.name ?? nextId;
+      return isEn
+        ? `Next: ${title} (${nextIdx + 1}/${comprehensive.scenarioIds.length})`
+        : `下一项：${title} (${nextIdx + 1}/${comprehensive.scenarioIds.length})`;
     }
     if (
       isInspectingActivePlaylistRun &&
@@ -882,7 +995,9 @@ export default function App(): React.ReactElement {
     ) {
       const nextIdx = activePlaylist.currentIndex + 1;
       const step = activePlaylist.expandedQueue[nextIdx];
-      return `下一项：${step.label} (${nextIdx + 1}/${activePlaylist.expandedQueue.length})`;
+      return isEn
+        ? `Next: ${step.label} (${nextIdx + 1}/${activePlaylist.expandedQueue.length})`
+        : `下一项：${step.label} (${nextIdx + 1}/${activePlaylist.expandedQueue.length})`;
     }
     return null;
   }, [
@@ -891,13 +1006,15 @@ export default function App(): React.ReactElement {
     comprehensive,
     isInspectingActiveCompRun,
     isInspectingActivePlaylistRun,
+    settings.display.language,
   ]);
 
   const cancelSession = useCallback(() => {
     setComprehensive(IDLE_COMPREHENSIVE_STATE);
+    playlistRef.current = null;
     setActivePlaylist(null);
     setTunerSession(null);
-    applyStandardOverrides(activeScenarioRef.current.id, false);
+    applyStandardOverrides(activeScenarioRef.current.id, false, null);
     engineRef.current?.stopToIdle();
     showToast(
       settingsRef.current.display.language === 'en-US'
@@ -1187,12 +1304,19 @@ export default function App(): React.ReactElement {
     setActiveScenarioId('four-target');
     setScenarioTweaks({});
     setCustomAudio({});
+    customPreaimOverlaysRef.current = {};
+    setCustomPreaimOverlays({});
+    preaimCheckpointRef.current = null;
+    setPreaimCheckpointIndex(null);
+    preaimFocusRef.current = null;
+    setPreaimFocusAngleIds(null);
     setQuickTweak({
       sizeMultiplier: 1,
       speedMultiplier: 1,
       durationSec: fresh.training.defaultDurationSec,
     });
     engineRef.current?.setCustomAudio({});
+    engineRef.current?.setCustomPreaimAngles(null);
     engineRef.current?.setRunOverrides(null);
     setActiveModal(null);
     showToast('已初始化全部本地设置与记录');
@@ -1280,11 +1404,15 @@ export default function App(): React.ReactElement {
     selectScenario('preaim-peek');
     showToast(
       settingsRef.current.display.language === 'en-US'
-        ? 'Switched to Tactical Map Pre-Aim · Pick any of 12 Valorant maps & slice with A/D'
-        : '已切换至「预瞄挑战」· 支持全 12 图 30 条攻防路线，使用 A/D 切角排点',
+        ? 'Switched to Tactical Map Pre-Aim · 12 Valorant maps, 42 Attack/Defense/Mid routes · Slice with A/D'
+        : '已切换至「预瞄挑战」· 支持全 12 图 42 条攻防与中路路线，使用 A/D 切角排点',
     );
   }, [selectScenario, showToast]);
   const selectPreaimRoute = useCallback((routeId: PreaimRouteId) => {
+    preaimCheckpointRef.current = null;
+    setPreaimCheckpointIndex(null);
+    preaimFocusRef.current = null;
+    setPreaimFocusAngleIds(null);
     setSettings((prev) => ({
       ...prev,
       training: { ...prev.training, preaimRouteId: routeId },
@@ -1298,12 +1426,145 @@ export default function App(): React.ReactElement {
   }, []);
   const togglePreaimSpawnMode = useCallback(
     (spawnMode: 'full' | 'random') => {
+      preaimCheckpointRef.current = null;
+      setPreaimCheckpointIndex(null);
       setSettings((prev) => ({
         ...prev,
         training: { ...prev.training, preaimSpawnMode: spawnMode },
       }));
     },
     [],
+  );
+  const changePreaimThreatLevel = useCallback((threatLevel: PreaimThreatLevel) => {
+    setSettings((prev) => ({
+      ...prev,
+      training: { ...prev.training, preaimThreatLevel: threatLevel },
+    }));
+  }, []);
+  const handleSelectPreaimCheckpoint = useCallback((idx: number | null) => {
+    const clean =
+      typeof idx === 'number' && Number.isFinite(idx) && idx >= 0 ? Math.floor(idx) : null;
+    preaimCheckpointRef.current = clean;
+    setPreaimCheckpointIndex(clean);
+    engineRef.current?.setPreaimCheckpoint(clean);
+  }, []);
+  const handleClearPreaimFocus = useCallback(() => {
+    preaimFocusRef.current = null;
+    setPreaimFocusAngleIds(null);
+    engineRef.current?.setPreaimFocusAngles(null);
+  }, []);
+  const handleDrillWeakPreaimAngles = useCallback(
+    (routeId: PreaimRouteId, angleIds: string[]) => {
+      if (!angleIds || angleIds.length === 0) return;
+      const targetScen = allScenarios.find((s) => s.id === 'preaim-peek') ?? activeScenarioRef.current;
+      setComprehensive(IDLE_COMPREHENSIVE_STATE);
+      playlistRef.current = null;
+      setActivePlaylist(null);
+      setTunerSession(null);
+      preaimCheckpointRef.current = null;
+      setPreaimCheckpointIndex(null);
+      preaimFocusRef.current = [...angleIds];
+      setPreaimFocusAngleIds([...angleIds]);
+      lastSyncedRouteRef.current = routeId;
+      setSettings((prev) => ({
+        ...prev,
+        training: { ...prev.training, preaimRouteId: routeId },
+      }));
+      const remembered = scenarioTweaksRef.current[targetScen.id];
+      const nextTweak: QuickTweak = remembered ?? {
+        sizeMultiplier: 1,
+        speedMultiplier: 1,
+        durationSec:
+          targetScen.defaultDurationSec ?? settingsRef.current.training.defaultDurationSec,
+      };
+      setActiveScenarioId(targetScen.id);
+      pushRecent(targetScen.id);
+      setQuickTweak(nextTweak);
+      setActiveModal(null);
+      syncEngineScenarioNow(targetScen, nextTweak);
+      applyStandardOverrides(targetScen.id, false, null, {
+        preaimRouteId: routeId,
+        preaimCheckpointIndex: null,
+        preaimFocusAngleIds: [...angleIds],
+      });
+      engineRef.current?.start();
+      showToast(
+        settingsRef.current.display.language === 'en-US'
+          ? `Focused Weak-Angle Drill · ${angleIds.length} priority angles loaded`
+          : `已开启弱点特训 · 仅针对本轮偏差最大的 ${angleIds.length} 个点位循环排点`,
+      );
+    },
+    [allScenarios, applyStandardOverrides, pushRecent, showToast, syncEngineScenarioNow],
+  );
+  const handleTogglePreaimRecorder = useCallback(() => {
+    engineRef.current?.togglePreaimRecorder();
+  }, []);
+  const handleRecordPreaimStep = useCallback((step: 'bot' | 'safe' | 'peek') => {
+    engineRef.current?.recordCustomPreaimStep(step);
+  }, []);
+  const handleClearCustomPreaim = useCallback(() => {
+    const routeId = settingsRef.current.training.preaimRouteId;
+    setCustomPreaimOverlays((prev) => {
+      const next = { ...prev };
+      delete next[routeId];
+      customPreaimOverlaysRef.current = next;
+      return next;
+    });
+    engineRef.current?.setCustomPreaimAngles(null);
+    showToast(
+      settingsRef.current.display.language === 'en-US'
+        ? 'Cleared custom Pre-Aim angles and restored official route holds'
+        : '已清空当前路线自定义架点，恢复官方标准点位',
+    );
+  }, [showToast]);
+  const handleExportCustomPreaimCode = useCallback((): string | null => {
+    const routeId = settingsRef.current.training.preaimRouteId;
+    const overlay = customPreaimOverlaysRef.current[routeId];
+    if (!overlay || overlay.angles.length === 0) return null;
+    return encodeCustomPreaimOverlay(overlay);
+  }, []);
+  const handleImportCustomPreaimCode = useCallback(
+    (code: string): { ok: boolean; error?: string } => {
+      const isEn = settingsRef.current.display.language === 'en-US';
+      const { overlay, error } = decodeCustomPreaimOverlay(code);
+      if (!overlay || overlay.angles.length === 0) {
+        return {
+          ok: false,
+          error:
+            error ??
+            (isEn
+              ? 'Invalid or corrupted OA6P Pre-Aim share code.'
+              : 'OA6P 预瞄分享码格式无效或已损坏'),
+        };
+      }
+      setCustomPreaimOverlays((prev) => {
+        const next: Record<string, CustomPreaimRouteOverlay> = {
+          ...prev,
+          [overlay.routeId]: overlay,
+        };
+        customPreaimOverlaysRef.current = next;
+        return next;
+      });
+      preaimCheckpointRef.current = null;
+      setPreaimCheckpointIndex(null);
+      preaimFocusRef.current = null;
+      setPreaimFocusAngleIds(null);
+      lastSyncedRouteRef.current = overlay.routeId;
+      setSettings((prev) => ({
+        ...prev,
+        training: { ...prev.training, preaimRouteId: overlay.routeId },
+      }));
+      window.setTimeout(() => {
+        engineRef.current?.setCustomPreaimAngles(overlay.angles);
+      }, 0);
+      showToast(
+        isEn
+          ? `Imported ${overlay.angles.length} custom Pre-Aim angles for ${overlay.routeId}`
+          : `已导入 ${overlay.angles.length} 个自定义预瞄架点（${overlay.routeId}）`,
+      );
+      return { ok: true };
+    },
+    [showToast],
   );
   const toggleFlashQuick = useCallback(() => {
     setSettings((prev) => ({
@@ -1435,12 +1696,14 @@ export default function App(): React.ReactElement {
       if (!nextStep) return;
       const scen = allScenarios.find((s) => s.id === nextStep.scenarioId);
       if (!scen) return;
-      setActivePlaylist({
+      const updatedPl: ActivePlaylistRun = {
         ...pl,
         currentIndex: nextIdx,
         loadedScenarioId: nextStep.scenarioId,
         pendingAdvance: false,
-      });
+      };
+      playlistRef.current = updatedPl;
+      setActivePlaylist(updatedPl);
       const tw: QuickTweak = {
         sizeMultiplier: 1,
         speedMultiplier: 1,
@@ -1451,7 +1714,7 @@ export default function App(): React.ReactElement {
       setQuickTweak(tw);
       setActiveModal(null);
       syncEngineScenarioNow(scen, tw);
-      applyStandardOverrides(scen.id, true);
+      applyStandardOverrides(scen.id, true, nextStep);
       engineRef.current?.start();
       return;
     }
@@ -1495,6 +1758,14 @@ export default function App(): React.ReactElement {
     selectScenario,
     syncEngineScenarioNow,
   ]);
+
+  const activeCustomPreaimAngles = useMemo(
+    () =>
+      activePlaylist && !activePlaylist.completed
+        ? null
+        : (customPreaimOverlays[settings.training.preaimRouteId]?.angles ?? null),
+    [activePlaylist, customPreaimOverlays, settings.training.preaimRouteId],
+  );
 
   return (
     <div className="ms-shell-bg flex h-screen w-screen flex-col overflow-hidden select-none">
@@ -1576,6 +1847,16 @@ export default function App(): React.ReactElement {
               onSelectPreaimRoute={selectPreaimRoute}
               onTogglePreaimTeaching={togglePreaimTeaching}
               onTogglePreaimSpawnMode={togglePreaimSpawnMode}
+              threatLevel={settings.training.preaimThreatLevel ?? 'off'}
+              customPreaimAngles={activeCustomPreaimAngles}
+              onChangePreaimThreatLevel={changePreaimThreatLevel}
+              onSelectPreaimCheckpoint={handleSelectPreaimCheckpoint}
+              onClearPreaimFocus={handleClearPreaimFocus}
+              onTogglePreaimRecorder={handleTogglePreaimRecorder}
+              onRecordPreaimStep={handleRecordPreaimStep}
+              onClearCustomPreaim={handleClearCustomPreaim}
+              onExportCustomPreaimCode={handleExportCustomPreaimCode}
+              onImportCustomPreaimCode={handleImportCustomPreaimCode}
               onChangeAdsMode={updateAdsMode}
               onStartComprehensive={startComprehensive}
               onOpenTuner={openTuner}
@@ -1617,6 +1898,13 @@ export default function App(): React.ReactElement {
           onSelectPreaimRoute={selectPreaimRoute}
           onTogglePreaimTeaching={togglePreaimTeaching}
           onTogglePreaimSpawnMode={togglePreaimSpawnMode}
+          threatLevel={settings.training.preaimThreatLevel ?? 'off'}
+          onChangePreaimThreatLevel={changePreaimThreatLevel}
+          preaimCheckpointIndex={preaimCheckpointIndex}
+          preaimFocusAngleIds={preaimFocusAngleIds}
+          customPreaimAngles={activeCustomPreaimAngles}
+          onSelectPreaimCheckpoint={handleSelectPreaimCheckpoint}
+          onClearPreaimFocus={handleClearPreaimFocus}
         />
       </main>
 
@@ -1796,6 +2084,7 @@ export default function App(): React.ReactElement {
             onNextStep={nextStepLabel ? continueActiveSession : undefined}
             onInspect3dScatter={handleInspect3dScatter}
             onApplySuggestedSens={handleApplySuggestedSens}
+            onDrillWeakPreaimAngles={handleDrillWeakPreaimAngles}
           />
         )}
 
@@ -1825,6 +2114,7 @@ export default function App(): React.ReactElement {
             lang={settings.display.language}
             playlists={allPlaylists}
             scenarios={allScenarios}
+            history={history}
             onClose={() => setActiveModal(null)}
             onStartPlaylist={startPlaylist}
             onSaveCustomPlaylist={handleSaveCustomPlaylist}
@@ -1835,6 +2125,7 @@ export default function App(): React.ReactElement {
         {activeModal === 'playlist_result' && (
           <PlaylistResultModal
             open
+            lang={settings.display.language}
             playlist={activePlaylist?.playlist ?? null}
             runs={activePlaylist?.runs ?? []}
             onClose={() => {
@@ -1899,6 +2190,25 @@ export default function App(): React.ReactElement {
             scenarios={allScenarios}
             settings={settings}
             onClose={() => setActiveModal(null)}
+            onStartBenchmarkScenario={(id) => {
+              const scen = allScenarios.find((s) => s.id === id);
+              if (!scen) return;
+              const bench = BENCHMARK_DRILLS.find((b) => b.scenarioId === id);
+              const benchDuration = bench?.durationSec ?? scen.defaultDurationSec;
+              selectScenario(id, benchDuration);
+              setActiveModal(null);
+              const tw: QuickTweak = {
+                sizeMultiplier: 1,
+                speedMultiplier: 1,
+                durationSec: benchDuration,
+                forceCounterStrafe: false,
+                adaptiveSize: false,
+              };
+              setQuickTweak(tw);
+              syncEngineScenarioNow(scen, tw);
+              applyStandardOverrides(scen.id, true, null);
+              engineRef.current?.start();
+            }}
             onPlayScenario={(id) => {
               const scen = allScenarios.find((s) => s.id === id);
               if (!scen) return;
@@ -1911,7 +2221,7 @@ export default function App(): React.ReactElement {
                 durationSec: scen.defaultDurationSec,
               };
               syncEngineScenarioNow(scen, tw);
-              applyStandardOverrides(scen.id, false);
+              applyStandardOverrides(scen.id, false, null);
               engineRef.current?.start();
             }}
           />

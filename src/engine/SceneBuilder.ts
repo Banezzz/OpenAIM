@@ -6,7 +6,7 @@ import {
   getPreaimRouteById,
   type PreaimMapRoute,
 } from '../core/preaimMaps';
-import type { ArenaLayout, SceneSettings } from '../core/types';
+import type { ArenaLayout, CombatScenarioMechanic, SceneSettings } from '../core/types';
 import {
   buildPreaimMapScene,
   type SceneCoverBox,
@@ -16,6 +16,20 @@ import {
 
 export const FIVE_WINDOW_XS = [-6.4, -3.2, 0, 3.2, 6.4] as const;
 export const HEAD_GLITCH_WALL_Y = 1.40;
+export const AUDIO_HOLD_CORNER_EDGE_X = 2.2;
+export const SMOKE_GROUNDED_SPEC = {
+  x: -3.15,
+  y: 1.1,
+  z: -15.2,
+  radius: 2.05,
+} as const;
+export const SMOKE_ONEWAY_SPEC = {
+  x: 3.15,
+  y: 2.15,
+  z: -15.6,
+  radius: 2.05,
+  scaleY: 0.585, // bottom rim sits at 2.15 - 2.05 * 0.585 ≈ 0.95m above floor
+} as const;
 
 /**
  * Computes exact surface elevation Y (meters) on the slope_ramp deck for world X.
@@ -38,9 +52,11 @@ export class SceneBuilder {
   private readonly lightsGroup = new THREE.Group();
 
   private currentLayout: ArenaLayout | null = null;
+  private currentCombatMechanic: CombatScenarioMechanic | undefined = undefined;
   private ownedGeometries: THREE.BufferGeometry[] = [];
   private ownedMaterials: THREE.Material[] = [];
   private ownedTextures: THREE.Texture[] = [];
+  private smokeAnimMeshes: Array<{ mesh: THREE.Mesh; speed: number; baseY: number }> = [];
 
   // Shared live-updatable materials
   private floorMat: THREE.MeshStandardMaterial | null = null;
@@ -108,6 +124,10 @@ export class SceneBuilder {
     return this.currentLayout;
   }
 
+  public getCombatMechanic(): CombatScenarioMechanic | undefined {
+    return this.currentCombatMechanic;
+  }
+
   public getActivePreaimRoute(): PreaimMapRoute {
     return this.activePreaimRoute;
   }
@@ -138,16 +158,24 @@ export class SceneBuilder {
     this.preaimMapHandle?.updateTeachingState(this.preaimTeachingOptions);
   }
 
-  public setArena(layout: ArenaLayout, sceneSettings: SceneSettings): void {
+  public setArena(
+    layout: ArenaLayout,
+    sceneSettings: SceneSettings,
+    combatMechanic?: CombatScenarioMechanic,
+  ): void {
     this.clearArena();
     this.currentLayout = layout;
+    this.currentCombatMechanic = combatMechanic;
 
     switch (layout) {
       case 'range':
-        this.buildRangeArena(sceneSettings, false);
+        this.buildRangeArena(sceneSettings, false, false);
+        if (combatMechanic === 'smoke_edge') {
+          this.buildSmokeEdgeProps();
+        }
         break;
       case 'peek_corner':
-        this.buildRangeArena(sceneSettings, true);
+        this.buildRangeArena(sceneSettings, true, combatMechanic === 'audio_hold');
         break;
       case 'iso_duel':
         this.buildIsoDuelArena();
@@ -278,6 +306,13 @@ export class SceneBuilder {
   }
 
   public update(dt: number, elapsedSec: number): void {
+    if (this.smokeAnimMeshes.length > 0) {
+      for (let i = 0; i < this.smokeAnimMeshes.length; i++) {
+        const entry = this.smokeAnimMeshes[i];
+        entry.mesh.rotation.y += dt * entry.speed;
+        entry.mesh.position.y = entry.baseY + Math.sin(elapsedSec * 1.35 + i * 1.1) * 0.018;
+      }
+    }
     if (this.currentLayout !== 'iso_duel') return;
 
     const pulse = 0.72 + Math.sin(elapsedSec * 2.8) * 0.08;
@@ -348,6 +383,7 @@ export class SceneBuilder {
     this.isoPlayerShieldMesh = null;
     this.isoPlayerShieldFrame = null;
     this.isoDynamicBoxes = [];
+    this.smokeAnimMeshes = [];
   }
 
   private trackGeo<T extends THREE.BufferGeometry>(geo: T): T {
@@ -390,7 +426,11 @@ export class SceneBuilder {
     return mesh;
   }
 
-  private buildRangeArena(sceneSettings: SceneSettings, withPeekCorner: boolean): void {
+  private buildRangeArena(
+    sceneSettings: SceneSettings,
+    withPeekCorner: boolean,
+    dualAudioCorners = false,
+  ): void {
     this.floorMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: sceneSettings.floorColor,
@@ -554,20 +594,13 @@ export class SceneBuilder {
     this.arenaGroup.add(boxFront);
     this.crossLineMeshes.push(boxFront);
 
-    // Optional tactical peek corner wall for `angle-hold`
+    // Optional tactical peek corner wall for `angle-hold` / `val-double-swing` / `val-audio-hold`
     if (withPeekCorner) {
-      // Blocks x in [-11.6, -0.6] at z = -14.5 so bots at z = -16 emerge cleanly past x = -0.6
       const w = 11.0;
       const h = 3.8;
       const d = 0.65;
-      const centerX = -6.1;
       const centerZ = -14.5;
-      this.addBox(w, h, d, this.coverMat, centerX, h * 0.5, centerZ, {
-        raycastEnv: true,
-        coverBox: true,
-      });
 
-      // Top parapet trim + crisp vertical edge strip for high-readability angle holding
       const edgeTrimMat = this.trackMat(
         new THREE.MeshStandardMaterial({
           color: '#E4ECF2',
@@ -577,32 +610,239 @@ export class SceneBuilder {
           emissiveIntensity: 0.16,
         }),
       );
-      this.addBox(0.06, h, d + 0.02, edgeTrimMat, -0.62, h * 0.5, centerZ, { raycastEnv: true });
-      this.addBox(w + 0.08, 0.12, d + 0.1, this.pillarMat, centerX, h + 0.06, centerZ);
-
-      // Subtle eye-level headshot reference tick on the corner edge (y = 1.58m)
       const headTickMat = this.trackMat(
         new THREE.MeshBasicMaterial({ color: '#FF4655', transparent: true, opacity: 0.85 }),
       );
-      this.addBox(0.18, 0.04, d + 0.04, headTickMat, -0.7, 1.58, centerZ);
-
-      // Subtle floor distance & swing lane tape at z = -16.0
       const tapeMat = this.trackMat(
         new THREE.MeshBasicMaterial({ color: '#00E5D0', transparent: true, opacity: 0.34, depthWrite: false }),
       );
-      const tape = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(5.2, 0.12)), tapeMat);
-      tape.rotation.x = -Math.PI / 2;
-      tape.position.set(1.9, 0.015, -16.0);
-      this.arenaGroup.add(tape);
 
-      // Tick notches at tight hold (+0.8m), medium (+1.8m), wide swing (+3.2m)
-      for (const tx of [0.8, 1.8, 3.2]) {
-        const notch = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(0.07, 0.65)), tapeMat);
-        notch.rotation.x = -Math.PI / 2;
-        notch.position.set(tx, 0.016, -16.0);
-        this.arenaGroup.add(notch);
+      if (dualAudioCorners) {
+        // Symmetric left & right cover corners leaving a 4.4m tactical choke [-2.2, +2.2] for stereo audio-hold reads
+        for (const side of [-1, 1] as const) {
+          const innerEdgeX = side * AUDIO_HOLD_CORNER_EDGE_X;
+          const centerX = innerEdgeX + side * (w * 0.5);
+          this.addBox(w, h, d, this.coverMat, centerX, h * 0.5, centerZ, {
+            raycastEnv: true,
+            coverBox: true,
+          });
+          this.addBox(0.06, h, d + 0.02, edgeTrimMat, innerEdgeX - side * 0.02, h * 0.5, centerZ, {
+            raycastEnv: true,
+          });
+          this.addBox(w + 0.08, 0.12, d + 0.1, this.pillarMat, centerX, h + 0.06, centerZ);
+          this.addBox(0.18, 0.04, d + 0.04, headTickMat, innerEdgeX + side * 0.08, 1.58, centerZ);
+
+          // Floor peek-width notches at tight slice (0.42m) & wide sprint swing (1.55m) past corner sightline
+          const sightEdgeAt16 = innerEdgeX * (16.0 / 14.5);
+          for (const offset of [0.42, 1.55]) {
+            const nx = sightEdgeAt16 - side * offset;
+            const notch = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(0.07, 0.62)), tapeMat);
+            notch.rotation.x = -Math.PI / 2;
+            notch.position.set(nx, 0.016, -16.0);
+            this.arenaGroup.add(notch);
+          }
+        }
+        const chokeTape = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(4.8, 0.1)), tapeMat);
+        chokeTape.rotation.x = -Math.PI / 2;
+        chokeTape.position.set(0, 0.015, -16.0);
+        this.arenaGroup.add(chokeTape);
+      } else {
+        // Blocks x in [-11.6, -0.6] at z = -14.5 so bots at z = -16 emerge cleanly past x = -0.6
+        const centerX = -6.1;
+        this.addBox(w, h, d, this.coverMat, centerX, h * 0.5, centerZ, {
+          raycastEnv: true,
+          coverBox: true,
+        });
+
+        // Top parapet trim + crisp vertical edge strip for high-readability angle holding
+        this.addBox(0.06, h, d + 0.02, edgeTrimMat, -0.62, h * 0.5, centerZ, { raycastEnv: true });
+        this.addBox(w + 0.08, 0.12, d + 0.1, this.pillarMat, centerX, h + 0.06, centerZ);
+
+        // Subtle eye-level headshot reference tick on the corner edge (y = 1.58m)
+        this.addBox(0.18, 0.04, d + 0.04, headTickMat, -0.7, 1.58, centerZ);
+
+        // Subtle floor distance & swing lane tape at z = -16.0
+        const tape = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(5.2, 0.12)), tapeMat);
+        tape.rotation.x = -Math.PI / 2;
+        tape.position.set(1.9, 0.015, -16.0);
+        this.arenaGroup.add(tape);
+
+        // Tick notches at tight hold (+0.8m), medium (+1.8m), wide swing (+3.2m)
+        for (const tx of [0.8, 1.8, 3.2]) {
+          const notch = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(0.07, 0.65)), tapeMat);
+          notch.rotation.x = -Math.PI / 2;
+          notch.position.set(tx, 0.016, -16.0);
+          this.arenaGroup.add(notch);
+        }
       }
     }
+  }
+
+  private buildSmokeEdgeProps(): void {
+    const smokeTex = createVolumetricSmokeTexture(256);
+    if (smokeTex) {
+      this.trackTex(smokeTex);
+      smokeTex.wrapS = THREE.RepeatWrapping;
+      smokeTex.wrapT = THREE.RepeatWrapping;
+      smokeTex.repeat.set(2, 1.5);
+    }
+
+    const coreMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#253C46',
+        ...(smokeTex ? { map: smokeTex } : {}),
+        roughness: 0.95,
+        metalness: 0.03,
+        emissive: '#102129',
+        emissiveIntensity: 0.22,
+        transparent: true,
+        opacity: 0.96,
+        depthWrite: true,
+      }),
+    );
+
+    const midShellMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#345462',
+        ...(smokeTex ? { map: smokeTex } : {}),
+        roughness: 0.9,
+        metalness: 0.02,
+        emissive: '#16303B',
+        emissiveIntensity: 0.18,
+        transparent: true,
+        opacity: 0.54,
+        depthWrite: false,
+      }),
+    );
+
+    const rimShellMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#6799A8',
+        transparent: true,
+        opacity: 0.22,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+
+    const ringMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#2DD4BF',
+        transparent: true,
+        opacity: 0.34,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+
+    const headRefMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#FF4655',
+        transparent: true,
+        opacity: 0.78,
+      }),
+    );
+
+    const spawnSmokeDome = (
+      name: string,
+      x: number,
+      y: number,
+      z: number,
+      radius: number,
+      scaleY: number,
+      spinDir: number,
+    ): void => {
+      const domeGroup = new THREE.Group();
+      domeGroup.name = name;
+
+      const coreMesh = new THREE.Mesh(
+        this.trackGeo(new THREE.SphereGeometry(radius * 0.88, 32, 24)),
+        coreMat,
+      );
+      coreMesh.position.set(x, y, z);
+      coreMesh.scale.set(1, scaleY, 1);
+      coreMesh.renderOrder = 3;
+      domeGroup.add(coreMesh);
+      this.smokeAnimMeshes.push({ mesh: coreMesh, speed: 0.11 * spinDir, baseY: y });
+
+      const midMesh = new THREE.Mesh(
+        this.trackGeo(new THREE.SphereGeometry(radius * 0.955, 32, 24)),
+        midShellMat,
+      );
+      midMesh.position.set(x, y, z);
+      midMesh.scale.set(1, scaleY, 1);
+      midMesh.renderOrder = 4;
+      domeGroup.add(midMesh);
+      this.smokeAnimMeshes.push({ mesh: midMesh, speed: -0.16 * spinDir, baseY: y });
+
+      const rimMesh = new THREE.Mesh(
+        this.trackGeo(new THREE.SphereGeometry(radius, 32, 24)),
+        rimShellMat,
+      );
+      rimMesh.position.set(x, y, z);
+      rimMesh.scale.set(1, scaleY, 1);
+      rimMesh.renderOrder = 5;
+      domeGroup.add(rimMesh);
+
+      this.arenaGroup.add(domeGroup);
+    };
+
+    // 1. Grounded corner smoke (left lane, center y = 1.1m, radius = 2.05m)
+    spawnSmokeDome(
+      'tactical-smoke-grounded',
+      SMOKE_GROUNDED_SPEC.x,
+      SMOKE_GROUNDED_SPEC.y,
+      SMOKE_GROUNDED_SPEC.z,
+      SMOKE_GROUNDED_SPEC.radius,
+      1.0,
+      1,
+    );
+    const groundFootprintR = Math.sqrt(
+      Math.max(0.5, SMOKE_GROUNDED_SPEC.radius ** 2 - SMOKE_GROUNDED_SPEC.y ** 2),
+    );
+    const groundRing = new THREE.Mesh(
+      this.trackGeo(new THREE.RingGeometry(groundFootprintR - 0.06, groundFootprintR + 0.05, 48)),
+      ringMat,
+    );
+    groundRing.rotation.x = -Math.PI / 2;
+    groundRing.position.set(SMOKE_GROUNDED_SPEC.x, 0.016, SMOKE_GROUNDED_SPEC.z);
+    this.arenaGroup.add(groundRing);
+
+    // 2. Elevated One-Way Smoke (right lane, center y = 2.15m, bottom rim ~0.95m above floor)
+    spawnSmokeDome(
+      'tactical-smoke-oneway',
+      SMOKE_ONEWAY_SPEC.x,
+      SMOKE_ONEWAY_SPEC.y,
+      SMOKE_ONEWAY_SPEC.z,
+      SMOKE_ONEWAY_SPEC.radius,
+      SMOKE_ONEWAY_SPEC.scaleY,
+      -1,
+    );
+
+    // Architectural doorway lintel & side frame posts anchoring the One-Way Smoke (strictly outside/above shot lines)
+    if (this.pillarMat) {
+      const owX = SMOKE_ONEWAY_SPEC.x;
+      const owZ = SMOKE_ONEWAY_SPEC.z;
+      const frameSpan = 4.5;
+      // Overhead transom beam at y = 2.38m where the one-way orb rests
+      this.addBox(frameSpan, 0.18, 0.34, this.pillarMat, owX, 2.38, owZ);
+      // Outer doorway posts at x = owX ± 2.25m with 1.56m true head-level reference ticks
+      for (const side of [-1, 1] as const) {
+        const postX = owX + side * (frameSpan * 0.5);
+        this.addBox(0.18, 2.48, 0.32, this.pillarMat, postX, 1.24, owZ);
+        this.addBox(0.22, 0.036, 0.36, headRefMat, postX, 1.56, owZ);
+      }
+    }
+
+    const oneWayFloorRing = new THREE.Mesh(
+      this.trackGeo(
+        new THREE.RingGeometry(SMOKE_ONEWAY_SPEC.radius - 0.1, SMOKE_ONEWAY_SPEC.radius, 48),
+      ),
+      ringMat,
+    );
+    oneWayFloorRing.rotation.x = -Math.PI / 2;
+    oneWayFloorRing.position.set(SMOKE_ONEWAY_SPEC.x, 0.016, SMOKE_ONEWAY_SPEC.z - 0.45);
+    this.arenaGroup.add(oneWayFloorRing);
   }
 
   private buildIsoDuelArena(): void {
@@ -1517,6 +1757,41 @@ function createSlopeDeckTexture(width: number, height: number): THREE.CanvasText
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createVolumetricSmokeTexture(size: number): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#3A5864';
+  ctx.fillRect(0, 0, size, size);
+
+  // Deterministic layered cloud puffs for matte Valorant slate-teal tactical smoke
+  for (let i = 0; i < 42; i++) {
+    const u = Math.abs(Math.sin(i * 19.37 + 1.4)) % 1;
+    const v = Math.abs(Math.cos(i * 27.91 + 0.7)) % 1;
+    const r = size * (0.14 + (i % 5) * 0.055);
+    const cx = u * size;
+    const cy = v * size;
+    const light = i % 2 === 0;
+    const grad = ctx.createRadialGradient(cx, cy, r * 0.1, cx, cy, r);
+    grad.addColorStop(
+      0,
+      light ? 'rgba(128, 178, 192, 0.24)' : 'rgba(22, 38, 46, 0.30)',
+    );
+    grad.addColorStop(1, 'rgba(58, 88, 100, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;
 }
