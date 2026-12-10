@@ -1296,6 +1296,15 @@ export default function App(): React.ReactElement {
       training: { ...prev.training, preaimTeachingMode: teachingMode },
     }));
   }, []);
+  const togglePreaimSpawnMode = useCallback(
+    (spawnMode: 'full' | 'random') => {
+      setSettings((prev) => ({
+        ...prev,
+        training: { ...prev.training, preaimSpawnMode: spawnMode },
+      }));
+    },
+    [],
+  );
   const toggleFlashQuick = useCallback(() => {
     setSettings((prev) => ({
       ...prev,
@@ -1566,6 +1575,7 @@ export default function App(): React.ReactElement {
               onToggle3dScatter={handleToggle3dScatter}
               onSelectPreaimRoute={selectPreaimRoute}
               onTogglePreaimTeaching={togglePreaimTeaching}
+              onTogglePreaimSpawnMode={togglePreaimSpawnMode}
               onChangeAdsMode={updateAdsMode}
               onStartComprehensive={startComprehensive}
               onOpenTuner={openTuner}
@@ -1606,6 +1616,7 @@ export default function App(): React.ReactElement {
           onImportBackup={handleImportBackup}
           onSelectPreaimRoute={selectPreaimRoute}
           onTogglePreaimTeaching={togglePreaimTeaching}
+          onTogglePreaimSpawnMode={togglePreaimSpawnMode}
         />
       </main>
 

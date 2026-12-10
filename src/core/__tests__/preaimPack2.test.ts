@@ -71,8 +71,8 @@ describe('Pre-Aim Tactical Sandbox Shard 2 (Split, Icebox, Breeze)', () => {
     }
 
     for (const route of ROUTES_PACK_2) {
-      expect(route.angles.length).toBeGreaterThanOrEqual(6);
-      expect(route.angles.length).toBeLessThanOrEqual(7);
+      expect(route.angles.length).toBeGreaterThanOrEqual(10);
+      expect(route.angles.length).toBeLessThanOrEqual(16);
       expect(route.angles.map(a => a.order)).toEqual(route.angles.map((_, i) => i + 1));
       expect(route.waypoints).toHaveLength(route.angles.length);
       expect(route.carvedFloorOnly).toBe(true);
@@ -171,20 +171,18 @@ describe('Pre-Aim Tactical Sandbox Shard 2 (Split, Icebox, Breeze)', () => {
       // Player spawn bounds, floor elevation & solid cover clearance
       const [sx, sy, sz] = route.playerSpawn;
       expect(inArena(sx, sz), `playerSpawn out of bounds on ${route.id}`).toBe(true);
-      expect(sy).toBeCloseTo(getFloorElevationAt(route, sx, sz), 4);
-      for (const box of coverBoxes) {
-        expect(
-          horizDistToBox(sx, sy, sz, box),
-          `playerSpawn too close to solid cover on ${route.id}`,
-        ).toBeGreaterThanOrEqual(0.43);
-      }
+      expect(sy).toBeCloseTo(getFloorElevationAt(route, sx, sz, sy), 4);
+      expect(
+        Math.min(...coverBoxes.map((box) => horizDistToBox(sx, sy, sz, box))),
+        `playerSpawn too close to solid cover on ${route.id}`,
+      ).toBeGreaterThanOrEqual(0.43);
 
       // Waypoint elevation & clearance
       route.waypoints.forEach((wp, idx) => {
         expect(wp.index).toBe(idx);
         const [wx, wy, wz] = wp.position;
         expect(inArena(wx, wz), `waypoint ${wp.id} out of bounds`).toBe(true);
-        expect(wy).toBeCloseTo(getFloorElevationAt(route, wx, wz), 4);
+        expect(wy).toBeCloseTo(getFloorElevationAt(route, wx, wz, wy), 4);
         const { safePos, peekPos } = route.angles[idx];
         const dx = peekPos[0] - safePos[0];
         const dz = peekPos[2] - safePos[2];
@@ -192,12 +190,10 @@ describe('Pre-Aim Tactical Sandbox Shard 2 (Split, Icebox, Breeze)', () => {
         expect(wp.peekVector[0]).toBeCloseTo(dx / length, 4);
         expect(wp.peekVector[2]).toBeCloseTo(dz / length, 4);
         expect(wp.peekVector[1]).toBe(0);
-        for (const box of coverBoxes) {
-          expect(
-            horizDistToBox(wx, wy, wz, box),
-            `waypoint ${wp.id} collides with solid cover`,
-          ).toBeGreaterThanOrEqual(0.43);
-        }
+        expect(
+          Math.min(...coverBoxes.map((box) => horizDistToBox(wx, wy, wz, box))),
+          `waypoint ${wp.id} collides with solid cover`,
+        ).toBeGreaterThanOrEqual(0.43);
       });
 
       // Target head clearance & safePos/peekPos floor elevation + clearance
@@ -212,43 +208,42 @@ describe('Pre-Aim Tactical Sandbox Shard 2 (Split, Icebox, Breeze)', () => {
         expect(head.y).toBeLessThan(ceilingY - 0.35);
 
         expect(angle.safePos[1]).toBeCloseTo(
-          getFloorElevationAt(route, angle.safePos[0], angle.safePos[2]),
+          getFloorElevationAt(route, angle.safePos[0], angle.safePos[2], angle.safePos[1]),
           4,
         );
         expect(angle.peekPos[1]).toBeCloseTo(
-          getFloorElevationAt(route, angle.peekPos[0], angle.peekPos[2]),
+          getFloorElevationAt(route, angle.peekPos[0], angle.peekPos[2], angle.peekPos[1]),
           4,
         );
 
-        for (const box of coverBoxes) {
-          const torso = { ...head, y: angle.position[1] + 1 };
-          expect(pointInsideExpandedBox(torso, box, 0), angle.id + ' torso').toBe(false);
-          expect(
-            pointInsideExpandedBox(head, box, 0.13),
-            `Target head ${angle.id} embedded inside solid coverBox on ${route.id}`,
-          ).toBe(false);
-          expect(
-            horizDistToBox(...angle.safePos, box),
-            `safePos of ${angle.id} collides with solid cover`,
-          ).toBeGreaterThanOrEqual(0.43);
-          expect(
-            horizDistToBox(...angle.peekPos, box),
-            `peekPos of ${angle.id} collides with solid cover`,
-          ).toBeGreaterThanOrEqual(0.43);
-        }
+        const torso = { ...head, y: angle.position[1] + 1 };
+        expect(
+          coverBoxes.some((box) => pointInsideExpandedBox(torso, box, 0)),
+          angle.id + ' torso',
+        ).toBe(false);
+        expect(
+          coverBoxes.some((box) => pointInsideExpandedBox(head, box, 0.13)),
+          `Target head ${angle.id} embedded inside solid coverBox on ${route.id}`,
+        ).toBe(false);
+        expect(
+          Math.min(...coverBoxes.map((box) => horizDistToBox(...angle.safePos, box))),
+          `safePos of ${angle.id} collides with solid cover`,
+        ).toBeGreaterThanOrEqual(0.43);
+        expect(
+          Math.min(...coverBoxes.map((box) => horizDistToBox(...angle.peekPos, box))),
+          `peekPos of ${angle.id} collides with solid cover`,
+        ).toBeGreaterThanOrEqual(0.43);
       }
 
       // Over-peek probe clearance & floor height
       for (const probe of route.overPeekProbes) {
         const [px, py, pz] = probe.wideFloorPos;
         expect(inArena(px, pz)).toBe(true);
-        expect(py).toBeCloseTo(getFloorElevationAt(route, px, pz), 4);
-        for (const box of coverBoxes) {
-          expect(
-            horizDistToBox(px, py, pz, box),
-            `wideFloorPos of ${probe.id} collides with solid cover`,
-          ).toBeGreaterThanOrEqual(0.43);
-        }
+        expect(py).toBeCloseTo(getFloorElevationAt(route, px, pz, py), 4);
+        expect(
+          Math.min(...coverBoxes.map((box) => horizDistToBox(px, py, pz, box))),
+          `wideFloorPos of ${probe.id} collides with solid cover`,
+        ).toBeGreaterThanOrEqual(0.43);
       }
     }
   });
@@ -286,8 +281,8 @@ describe('Pre-Aim Tactical Sandbox Shard 2 (Split, Icebox, Breeze)', () => {
         };
 
         // Cross-check against getPlayerEyeAt
-        expect(getPlayerEyeAt(route, angle.safePos[0], angle.safePos[2])).toEqual(safeEye);
-        expect(getPlayerEyeAt(route, angle.peekPos[0], angle.peekPos[2])).toEqual(peekEye);
+        expect(getPlayerEyeAt(route, angle.safePos[0], angle.safePos[2], false, angle.safePos[1])).toEqual(safeEye);
+        expect(getPlayerEyeAt(route, angle.peekPos[0], angle.peekPos[2], false, angle.peekPos[1])).toEqual(peekEye);
 
         // 1. At safePos, line-of-sight MUST be occluded by >= 1 solid coverBox
         const occludedByOracle = coverBoxes.some((b) => verifySegmentHitsCover(safeEye, headPos, b));
@@ -384,8 +379,8 @@ describe('Pack 2 route geometry in the playable scene', () => {
     assertAuthenticRouteInvariants(route, 0.43);
     const cover = computeRouteCoverBoxes(route);
     for (const [i, angle] of route.angles.entries()) {
-      const [x, , z] = angle.safePos;
-      const safe = getPlayerEyeAt(route, x, z);
+      const [x, y, z] = angle.safePos;
+      const safe = getPlayerEyeAt(route, x, z, false, y);
       expect(evaluateOverPeekExposure(safe, route.angles.slice(i), cover).count, angle.id).toBe(0);
     }
   });

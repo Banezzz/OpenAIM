@@ -19,6 +19,7 @@ import {
   type PreaimFloorZoneSpec,
   type PreaimMapRoute,
   type PreaimRampSpec,
+  type PreaimSurfaceKind,
 } from '../core/preaimMaps';
 import type { AppLanguage, SceneSettings } from '../core/types';
 
@@ -26,11 +27,12 @@ export interface PreaimTeachingStateOptions {
   teachingMode?: boolean;
   activeWaypointIdx?: number;
   nextAngleId?: string | null;
+  activeAngleIds?: readonly string[];
   clearedAngleIds?: ReadonlySet<string> | readonly string[];
   language?: AppLanguage;
 }
 
-export type SceneCoverBox = THREE.Box3 & Pick<AabbLike, 'octagonalCut' | 'center' | 'halfSize' | 'yawRad'>;
+export type SceneCoverBox = THREE.Box3 & Pick<AabbLike, 'octagonalCut' | 'center' | 'halfSize' | 'yawRad' | 'walkableTop'>;
 
 export interface PreaimMapSceneHandle {
   readonly group: THREE.Group;
@@ -106,7 +108,13 @@ export function buildPreaimMapScene(
       Object.assign(new THREE.Box3(
         new THREE.Vector3(b.min.x, b.min.y, b.min.z),
         new THREE.Vector3(b.max.x, b.max.y, b.max.z),
-      ), { octagonalCut: b.octagonalCut, center: b.center, halfSize: b.halfSize, yawRad: b.yawRad }),
+      ), {
+        octagonalCut: b.octagonalCut,
+        center: b.center,
+        halfSize: b.halfSize,
+        yawRad: b.yawRad,
+        ...(b.walkableTop ? { walkableTop: true } : {}),
+      }),
   );
 
   const biome = PREAIM_BIOMES[route.mapId];
@@ -116,21 +124,28 @@ export function buildPreaimMapScene(
     activeLanguage === 'en-US' ? en : `${zh} · ${en}`;
 
   const surfaceMaterials = new Map<string, THREE.MeshStandardMaterial>();
-  function surfaceMaterial(hex: string): THREE.MeshStandardMaterial {
-    const existing = surfaceMaterials.get(hex);
+  function surfaceMaterial(hex: string, kind: ProceduralSurfaceKind = biome.wallSurface): THREE.MeshStandardMaterial {
+    const cacheKey = `${hex}::${kind}`;
+    const existing = surfaceMaterials.get(cacheKey);
     if (existing) return existing;
+    const pbr = getProceduralSurfaceMaps(kind);
     const material = trackMat(new THREE.MeshStandardMaterial({
-      color: hex, map: getSurfaceTexture(),
-      roughness: 0.84, metalness: 0.04,
+      color: hex,
+      map: pbr.map,
+      bumpMap: pbr.bumpMap,
+      bumpScale: pbr.bumpScale,
+      roughness: pbr.roughness,
+      metalness: pbr.metalness,
     }));
     material.userData.baseHex = hex;
-    surfaceMaterials.set(hex, material);
+    material.userData.surfaceKind = kind;
+    surfaceMaterials.set(cacheKey, material);
     return material;
   }
 
-  const floorMat = surfaceMaterial(biome.floorHex);
-  const pitFloorMat = surfaceMaterial(biome.pitFloorHex);
-  const pillarMat = surfaceMaterial(biome.secondaryWallHex);
+  const floorMat = surfaceMaterial(biome.floorHex, biome.floorSurface);
+  const pitFloorMat = surfaceMaterial(biome.pitFloorHex, biome.floorSurface);
+  const pillarMat = surfaceMaterial(biome.secondaryWallHex, biome.wallSurface);
   // Instanced relief is smooth so its non-uniform scale cannot stretch grid lines.
   const steelTrimMat = trackMat(new THREE.MeshStandardMaterial({ color: studio.trimHex, roughness: 0.84 }));
   const darkPlinthMat = trackMat(
@@ -265,7 +280,7 @@ export function buildPreaimMapScene(
 
     const bottom = floorSlabBottom(route, zone);
     if (route.carvedFloorOnly && zone.walkable === false && bottom === undefined) return;
-    const mat = zone.plantZone ? surfaceMaterial(studio.plantZoneHex) :
+    const mat = zone.plantZone ? surfaceMaterial(studio.plantZoneHex, 'plant_deck') :
       y < route.baseFloorY - 0.01 ? pitFloorMat : floorMat;
     const yaw = zone.yawRad ?? 0;
     let mesh: THREE.Mesh;
@@ -429,11 +444,16 @@ export function buildPreaimMapScene(
     const isPerimeter = spec.id.includes('-bound-');
 
     const crate = spec.kind === 'crate' || spec.kind === 'radianite';
+    const jumpableCrate = spec.kind === 'head_glitch' || (crate && h <= 1.35);
     const roof = spec.minimapRole === 'roof' || spec.id.endsWith('-lintel') || spec.visualArchetype === 'roof_slab';
-    const hex = roof || spec.kind === 'platform' || spec.kind === 'pillar' ? studio.secondaryWallHex :
-      spec.kind === 'head_glitch' ? studio.lowCoverHex : crate ? studio.tallCoverHex :
-      spec.kind === 'trim' ? studio.trimHex : studio.wallHex;
-    const mat = spec.kind === 'railing' ? railingGlassMat : surfaceMaterial(hex);
+    const hex = roof || spec.kind === 'platform' || spec.kind === 'pillar' ? biome.secondaryWallHex :
+      spec.kind === 'head_glitch' ? studio.lowCoverHex : crate ? biome.crateHex :
+      spec.kind === 'trim' ? studio.trimHex : biome.wallHex;
+    const surfaceKind: ProceduralSurfaceKind = spec.surface ??
+      (jumpableCrate ? 'wood_crate' :
+        crate ? (route.mapId === 'icebox' ? 'container' : 'radianite_crate') :
+        roof || spec.kind === 'platform' ? biome.floorSurface : biome.wallSurface);
+    const mat = spec.kind === 'railing' ? railingGlassMat : surfaceMaterial(hex, surfaceKind);
     const octagonal = spec.visualArchetype === 'octagonal_column';
     let body: THREE.Mesh;
     if (octagonal) {
@@ -531,8 +551,12 @@ export function buildPreaimMapScene(
         for (const y of [-0.40, 0.40]) detail(0, y, 0, 1, 0.05, 1, steelTrimMat);
         break;
       default:
-        if (crate || spec.kind === 'head_glitch' || spec.kind === 'platform') {
-          detail(0, 0.46, 0, 1, 0.08, 1);
+        if (jumpableCrate) {
+          detail(0, 0.45, 0, 1, 0.09, 1, steelTrimMat);
+          detail(0, -0.45, 0, 1, 0.09, 1, darkPlinthMat);
+        } else if (crate || spec.kind === 'platform') {
+          detail(0, 0.46, 0, 1, 0.07, 1, darkPlinthMat);
+          detail(0, -0.46, 0, 1, 0.07, 1, steelTrimMat);
         }
     }
     if (spec.headLineTrim && !octagonal) {
@@ -818,10 +842,20 @@ export function buildPreaimMapScene(
   // Persistent state inside closure so partial `updateTeachingState` calls preserve omitted fields
   let currentTeachingMode = Boolean(options?.teachingMode);
   let currentWaypointIdx = options?.activeWaypointIdx ?? 0;
+  let currentActiveAngleIds: readonly string[] | null = options?.activeAngleIds?.length
+    ? [...options.activeAngleIds]
+    : null;
+  const resolveActiveAngles = (): readonly PreaimDefenderAngle[] => {
+    if (currentActiveAngleIds && currentActiveAngleIds.length > 0) {
+      const subset = route.angles.filter((a) => currentActiveAngleIds!.includes(a.id));
+      if (subset.length > 0) return subset;
+    }
+    return route.angles;
+  };
   let currentNextAngleId: string | null =
     options?.nextAngleId !== undefined
       ? options.nextAngleId
-      : (route.angles[0]?.id ?? null);
+      : (resolveActiveAngles()[0]?.id ?? null);
   let lastRenderedAngleId: string | null = null;
 
   const tmpStart = new THREE.Vector3();
@@ -856,11 +890,14 @@ export function buildPreaimMapScene(
     }
 
     // 2. Update Teaching Mode X-ray ghost marker & sightline corridor
+    const activeAngles = resolveActiveAngles();
     let targetAngle: PreaimDefenderAngle | undefined;
     if (currentNextAngleId) {
-      targetAngle = route.angles.find((a) => a.id === currentNextAngleId);
+      targetAngle =
+        activeAngles.find((a) => a.id === currentNextAngleId) ??
+        route.angles.find((a) => a.id === currentNextAngleId);
     } else if (currentTeachingMode) {
-      targetAngle = route.angles[0];
+      targetAngle = activeAngles[0];
     }
 
     if (!currentTeachingMode || !targetAngle) {
@@ -902,16 +939,18 @@ export function buildPreaimMapScene(
 
     peekSpotRingMesh.position.set(px, py + 0.024, pz);
 
-    // Redraw dynamic ghost callout texture only when target angle or language changes
+    // Redraw dynamic ghost callout texture only when target angle, display order, or language changes
     ghostPlacardMesh.position.set(head.x, head.y + 0.42, head.z);
     ghostPlacardMesh.rotation.y = targetAngle.facingYawRad;
-    const idxTag = `#${String(targetAngle.order).padStart(2, '0')}`;
+    const activeOrderIdx = activeAngles.findIndex((a) => a.id === targetAngle.id);
+    const displayOrder = activeOrderIdx >= 0 ? activeOrderIdx + 1 : targetAngle.order;
+    const idxTag = `#${String(displayOrder).padStart(2, '0')}`;
     const ghostText =
       activeLanguage === 'en-US'
         ? `${idxTag} ${targetAngle.calloutEn.toUpperCase()}`
         : `${idxTag} ${targetAngle.calloutZh} · ${targetAngle.calloutEn.toUpperCase()}`;
     ghostPlacardMesh.userData.placardText = ghostText;
-    const renderCacheKey = `${activeLanguage}::${targetAngle.id}`;
+    const renderCacheKey = `${activeLanguage}::${targetAngle.id}::${displayOrder}`;
     if (ghostCanvas && ghostPlacardTex && lastRenderedAngleId !== renderCacheKey) {
       drawCalloutPlacardCanvas(ghostCanvas, ghostText, '#22D3EE');
       ghostPlacardTex.needsUpdate = true;
@@ -922,9 +961,12 @@ export function buildPreaimMapScene(
   const applySceneColors = (nextScene: SceneSettings): void => {
     for (const mat of surfaceMaterials.values()) {
       mat.color.set(mat.userData.baseHex);
-      const map = nextScene.showGrid ? getSurfaceTexture() : null;
-      if (map !== mat.map) {
+      const pbr = getProceduralSurfaceMaps(mat.userData.surfaceKind ?? 'concrete');
+      const map = nextScene.showGrid ? pbr.map : null;
+      const bumpMap = nextScene.showGrid ? pbr.bumpMap : null;
+      if (map !== mat.map || bumpMap !== mat.bumpMap) {
         mat.map = map;
+        mat.bumpMap = bumpMap;
         mat.needsUpdate = true;
       }
     }
@@ -966,6 +1008,12 @@ export function buildPreaimMapScene(
         if (optionsOrTeachingMode.activeWaypointIdx !== undefined) {
           currentWaypointIdx = optionsOrTeachingMode.activeWaypointIdx;
         }
+        if (optionsOrTeachingMode.activeAngleIds !== undefined) {
+          currentActiveAngleIds =
+            optionsOrTeachingMode.activeAngleIds.length > 0
+              ? [...optionsOrTeachingMode.activeAngleIds]
+              : null;
+        }
         if (optionsOrTeachingMode.nextAngleId !== undefined) {
           currentNextAngleId = optionsOrTeachingMode.nextAngleId;
         } else if (optionsOrTeachingMode.clearedAngleIds) {
@@ -973,7 +1021,7 @@ export function buildPreaimMapScene(
             optionsOrTeachingMode.clearedAngleIds instanceof Set
               ? optionsOrTeachingMode.clearedAngleIds
               : new Set(optionsOrTeachingMode.clearedAngleIds);
-          const firstUncleared = route.angles.find((a) => !cleared.has(a.id));
+          const firstUncleared = resolveActiveAngles().find((a) => !cleared.has(a.id));
           currentNextAngleId = firstUncleared ? firstUncleared.id : null;
         }
       }
@@ -1073,26 +1121,258 @@ function baseFloorGeometry(route: PreaimMapRoute): THREE.BufferGeometry {
   return geo;
 }
 
-let studioTexture: THREE.CanvasTexture | null = null;
-function getSurfaceTexture(): THREE.CanvasTexture | null {
-  if (studioTexture || typeof document === 'undefined') return studioTexture;
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 128;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fillRect(0, 0, 128, 128);
-  ctx.fillStyle = '#E3E8ED';
-  ctx.fillRect(64, 0, 1, 128);
-  ctx.fillRect(0, 64, 128, 1);
-  ctx.fillStyle = '#B4BEC8';
-  ctx.fillRect(0, 0, 2, 128);
-  ctx.fillRect(0, 0, 128, 2);
-  studioTexture = new THREE.CanvasTexture(canvas);
-  studioTexture.colorSpace = THREE.SRGBColorSpace;
-  studioTexture.wrapS = studioTexture.wrapT = THREE.RepeatWrapping;
-  studioTexture.anisotropy = 4;
-  return studioTexture;
+type ProceduralSurfaceKind = PreaimSurfaceKind | 'wood_crate' | 'radianite_crate' | 'plant_deck';
+
+interface ProceduralPbrEntry {
+  map: THREE.CanvasTexture | null;
+  bumpMap: THREE.CanvasTexture | null;
+  roughness: number;
+  metalness: number;
+  bumpScale: number;
+}
+
+const proceduralPbrCache = new Map<ProceduralSurfaceKind, ProceduralPbrEntry>();
+
+function hashNoise(x: number, y: number, seed: number): number {
+  const n = Math.imul(x * 374761393 + y * 668265263 + seed * 1442695041, 1274126177);
+  return ((n ^ (n >>> 15)) >>> 0) / 4294967295;
+}
+
+function getProceduralSurfaceMaps(kind: ProceduralSurfaceKind): ProceduralPbrEntry {
+  const specByKind: Record<ProceduralSurfaceKind, { roughness: number; metalness: number; bumpScale: number }> = {
+    plaster: { roughness: 0.85, metalness: 0.03, bumpScale: 0.018 },
+    brick: { roughness: 0.84, metalness: 0.04, bumpScale: 0.028 },
+    sandstone: { roughness: 0.87, metalness: 0.02, bumpScale: 0.024 },
+    concrete: { roughness: 0.80, metalness: 0.06, bumpScale: 0.022 },
+    wood: { roughness: 0.78, metalness: 0.05, bumpScale: 0.026 },
+    metal: { roughness: 0.56, metalness: 0.26, bumpScale: 0.020 },
+    container: { roughness: 0.54, metalness: 0.30, bumpScale: 0.032 },
+    stone_tile: { roughness: 0.82, metalness: 0.04, bumpScale: 0.022 },
+    salt_crust: { roughness: 0.86, metalness: 0.03, bumpScale: 0.030 },
+    basalt: { roughness: 0.83, metalness: 0.05, bumpScale: 0.026 },
+    wood_crate: { roughness: 0.76, metalness: 0.08, bumpScale: 0.034 },
+    radianite_crate: { roughness: 0.58, metalness: 0.24, bumpScale: 0.030 },
+    plant_deck: { roughness: 0.74, metalness: 0.12, bumpScale: 0.020 },
+  };
+  const meta = specByKind[kind] ?? specByKind.concrete;
+  if (typeof document === 'undefined') {
+    return { map: null, bumpMap: null, ...meta };
+  }
+  const cached = proceduralPbrCache.get(kind);
+  if (cached) return cached;
+
+  const S = 256;
+  const albedoCanvas = document.createElement('canvas');
+  const bumpCanvas = document.createElement('canvas');
+  albedoCanvas.width = albedoCanvas.height = S;
+  bumpCanvas.width = bumpCanvas.height = S;
+  const actx = albedoCanvas.getContext('2d');
+  const bctx = bumpCanvas.getContext('2d');
+  if (!actx || !bctx) {
+    return { map: null, bumpMap: null, ...meta };
+  }
+
+  // Base bright neutral canvas so material.color drives map-authentic daylight hue cleanly
+  actx.fillStyle = '#F6F8FA';
+  actx.fillRect(0, 0, S, S);
+  bctx.fillStyle = '#888888';
+  bctx.fillRect(0, 0, S, S);
+
+  // Micro-grain speckle (8x8 blocks = crisp tactile detail without shimmer)
+  const seed = kind.length * 97 + kind.charCodeAt(0) * 31;
+  for (let gy = 0; gy < S; gy += 8) {
+    for (let gx = 0; gx < S; gx += 8) {
+      const n = hashNoise(gx, gy, seed);
+      const lum = Math.round(238 + (n - 0.5) * 20);
+      actx.fillStyle = `rgb(${lum},${lum},${lum})`;
+      actx.fillRect(gx, gy, 8, 8);
+      const blum = Math.round(132 + (n - 0.5) * 26);
+      bctx.fillStyle = `rgb(${blum},${blum},${blum})`;
+      bctx.fillRect(gx, gy, 8, 8);
+    }
+  }
+
+  const seam = (ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, hex: string) => {
+    ctx.fillStyle = hex;
+    ctx.fillRect(x, y, w, h);
+  };
+
+  if (kind === 'wood_crate') {
+    // Authentic single jumpable wooden tactical crate: 4 horizontal planks + mitered outer frame + iron corner brackets
+    for (let row = 0; row < 4; row++) {
+      const y0 = row * 64;
+      const shade = 236 + ((row % 2) * 10 - 5);
+      actx.fillStyle = `rgb(${shade},${shade - 4},${shade - 10})`;
+      actx.fillRect(16, y0 + 3, S - 32, 58);
+      for (let g = 0; g < 10; g++) {
+        const gy = y0 + 7 + g * 5;
+        actx.fillStyle = g % 3 === 0 ? 'rgba(110,72,38,0.16)' : 'rgba(255,248,236,0.14)';
+        actx.fillRect(16, gy, S - 32, 2);
+      }
+      seam(actx, 16, y0, S - 32, 3, '#A8947E');
+      seam(bctx, 16, y0, S - 32, 4, '#3A3A3A');
+      seam(bctx, 16, y0 + 4, S - 32, 2, '#C8C8C8');
+    }
+    // Diagonal crate brace
+    actx.strokeStyle = 'rgba(145,112,78,0.34)';
+    actx.lineWidth = 20;
+    actx.beginPath();
+    actx.moveTo(22, S - 22);
+    actx.lineTo(S - 22, 22);
+    actx.stroke();
+    bctx.strokeStyle = '#A8A8A8';
+    bctx.lineWidth = 18;
+    bctx.beginPath();
+    bctx.moveTo(22, S - 22);
+    bctx.lineTo(S - 22, 22);
+    bctx.stroke();
+    // Outer timber frame
+    actx.strokeStyle = '#D5C6B3';
+    actx.lineWidth = 24;
+    actx.strokeRect(12, 12, S - 24, S - 24);
+    actx.strokeStyle = '#8C745C';
+    actx.lineWidth = 3;
+    actx.strokeRect(24, 24, S - 48, S - 48);
+    bctx.strokeStyle = '#DCDCDC';
+    bctx.lineWidth = 22;
+    bctx.strokeRect(12, 12, S - 24, S - 24);
+    // Dark steel corner brackets + rivets
+    actx.fillStyle = '#6B7280';
+    for (const [cx, cy] of [[0, 0], [S - 30, 0], [0, S - 30], [S - 30, S - 30]]) {
+      actx.fillRect(cx, cy, 30, 30);
+      bctx.fillStyle = '#F0F0F0';
+      bctx.fillRect(cx, cy, 30, 30);
+      actx.fillStyle = '#CBD5E1';
+      actx.fillRect(cx + 9, cy + 9, 5, 5);
+      actx.fillStyle = '#6B7280';
+    }
+  } else if (kind === 'radianite_crate') {
+    // Tactical industrial / Radianite tall crate: armored recessed panel + structural X-ribs + subtle cyan energy conduit
+    actx.fillStyle = '#DDE5EC';
+    actx.fillRect(0, 0, S, S);
+    actx.fillStyle = '#C4D0DA';
+    actx.fillRect(22, 22, S - 44, S - 44);
+    bctx.fillStyle = '#646464';
+    bctx.fillRect(22, 22, S - 44, S - 44);
+    // Structural X-ribbing inside recessed panel
+    actx.strokeStyle = '#E4ECF2';
+    actx.lineWidth = 14;
+    actx.beginPath();
+    actx.moveTo(28, 28); actx.lineTo(S - 28, S - 28);
+    actx.moveTo(S - 28, 28); actx.lineTo(28, S - 28);
+    actx.stroke();
+    bctx.strokeStyle = '#BDBDBD';
+    bctx.lineWidth = 14;
+    bctx.beginPath();
+    bctx.moveTo(28, 28); bctx.lineTo(S - 28, S - 28);
+    bctx.moveTo(S - 28, 28); bctx.lineTo(28, S - 28);
+    bctx.stroke();
+    // Subtle glowing cyan-teal Radianite seam lines
+    actx.strokeStyle = '#99F6E4';
+    actx.lineWidth = 3;
+    actx.strokeRect(20, 20, S - 40, S - 40);
+    // Heavy outer steel frame & corner latches
+    actx.strokeStyle = '#94A3B8';
+    actx.lineWidth = 4;
+    actx.strokeRect(2, 2, S - 4, S - 4);
+    for (const [cx, cy] of [[0, 0], [S - 34, 0], [0, S - 34], [S - 34, S - 34]]) {
+      seam(actx, cx, cy, 34, 34, '#8A99A8');
+      seam(bctx, cx, cy, 34, 34, '#E8E8E8');
+      seam(actx, cx + 10, cy + 10, 14, 14, '#CBD5E1');
+    }
+  } else if (kind === 'container' || kind === 'metal') {
+    // Corrugated steel container / brushed industrial metal panels
+    const step = kind === 'container' ? 32 : 64;
+    for (let x = 0; x < S; x += step) {
+      seam(actx, x, 0, step / 2, S, 'rgba(255,255,255,0.16)');
+      seam(actx, x + step / 2, 0, step / 2, S, 'rgba(71,85,105,0.14)');
+      seam(bctx, x, 0, step / 2, S, '#B6B6B6');
+      seam(bctx, x + step / 2, 0, step / 2, S, '#686868');
+    }
+    seam(actx, 0, 0, S, 3, '#AEB8C4');
+    seam(actx, 0, 128, S, 2, '#C2CCD6');
+    seam(bctx, 0, 0, S, 3, '#444444');
+  } else if (kind === 'brick' || kind === 'salt_crust') {
+    // Staggered ashlar cut-stone / masonry courses (4 courses per meter)
+    const rows = 4;
+    const rh = S / rows;
+    for (let r = 0; r < rows; r++) {
+      const y = r * rh;
+      const offset = (r % 2) * 64;
+      for (let c = -1; c < 3; c++) {
+        const bx = c * 128 + offset;
+        const v = Math.round(236 + (hashNoise(c + 3, r + 7, seed) - 0.5) * 22);
+        actx.fillStyle = `rgb(${v},${v},${v - (kind === 'salt_crust' ? 4 : 0)})`;
+        actx.fillRect(bx + 2, y + 2, 124, rh - 4);
+      }
+      seam(actx, 0, y, S, 3, '#B6BEC7');
+      seam(bctx, 0, y, S, 4, '#3E3E3E');
+      for (let c = 0; c < 3; c++) {
+        const jx = (c * 128 + offset) % S;
+        seam(actx, jx, y, 3, rh, '#B6BEC7');
+        seam(bctx, jx, y, 4, rh, '#3E3E3E');
+      }
+    }
+  } else if (kind === 'sandstone' || kind === 'plaster') {
+    // Warm architectural stucco / layered sandstone courses with fine reveal lines
+    if (kind === 'sandstone') {
+      for (let y = 0; y < S; y += 16) {
+        const alpha = 0.04 + hashNoise(0, y, seed) * 0.06;
+        seam(actx, 0, y, S, 8, `rgba(140,115,85,${alpha.toFixed(3)})`);
+      }
+    }
+    for (const y of [0, 128]) {
+      seam(actx, 0, y, S, 2, '#C5CCD4');
+      seam(bctx, 0, y, S, 3, '#545454');
+    }
+    seam(actx, 0, 0, 2, S, '#CDD4DC');
+    seam(bctx, 0, 0, 2, S, '#5E5E5E');
+  } else if (kind === 'stone_tile' || kind === 'plant_deck') {
+    // 0.5m x 0.5m cut stone pavers / tactical plant deck plates
+    for (let ty = 0; ty < 2; ty++) {
+      for (let tx = 0; tx < 2; tx++) {
+        const v = Math.round(238 + (hashNoise(tx, ty, seed) - 0.5) * 16);
+        actx.fillStyle = `rgb(${v},${v},${v})`;
+        actx.fillRect(tx * 128 + 3, ty * 128 + 3, 122, 122);
+        if (kind === 'plant_deck') {
+          actx.strokeStyle = 'rgba(213,236,232,0.28)';
+          actx.lineWidth = 2;
+          actx.strokeRect(tx * 128 + 10, ty * 128 + 10, 108, 108);
+        }
+      }
+    }
+    for (const p of [0, 128]) {
+      seam(actx, p, 0, 3, S, '#AEB7C0');
+      seam(actx, 0, p, S, 3, '#AEB7C0');
+      seam(bctx, p, 0, 4, S, '#424242');
+      seam(bctx, 0, p, S, 4, '#424242');
+    }
+  } else {
+    // Board-formed / architectural poured concrete panels with tie-rod holes
+    seam(actx, 0, 0, 3, S, '#B6C0CA');
+    seam(actx, 0, 0, S, 3, '#B6C0CA');
+    seam(actx, 128, 0, 1, S, '#D6DEE6');
+    seam(actx, 0, 128, S, 1, '#D6DEE6');
+    seam(bctx, 0, 0, 4, S, '#444444');
+    seam(bctx, 0, 0, S, 4, '#444444');
+    for (const [hx, hy] of [[24, 24], [S - 28, 24], [24, S - 28], [S - 28, S - 28]]) {
+      seam(actx, hx, hy, 5, 5, '#9AA5B1');
+      seam(bctx, hx, hy, 6, 6, '#303030');
+    }
+  }
+
+  const map = new THREE.CanvasTexture(albedoCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.anisotropy = 4;
+
+  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+  bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.anisotropy = 4;
+
+  const entry: ProceduralPbrEntry = { map, bumpMap, ...meta };
+  proceduralPbrCache.set(kind, entry);
+  return entry;
 }
 
 function setBoxMetricUvs(geometry: THREE.BufferGeometry, cx: number, cy: number, cz: number, yaw = 0) {

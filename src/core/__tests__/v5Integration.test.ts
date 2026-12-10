@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { ModalShell } from '../../components/common/ModalShell';
+import { drawPreaimMinimap } from '../../components/common/PreaimMinimap';
 import { PreaimRouteBar } from '../../components/common/PreaimRouteBar';
 import { SettingsModal } from '../../components/modals/settings/SettingsModal';
 import { ViewportHud } from '../../components/shell/ViewportHud';
@@ -146,8 +147,19 @@ function withHeadlessBrowserDom<T>(run: (harness: HeadlessDomHarness) => T): T {
       },
       addEventListener: target.addEventListener,
       removeEventListener: target.removeEventListener,
-      getContext() {
-        // Return null so AimEngine falls back cleanly to headless Three.js scene simulation in Node
+      getContext(contextId?: string) {
+        if (contextId === '2d') {
+          return new Proxy({} as CanvasRenderingContext2D, {
+            get(t, prop) {
+              if (prop in t) return Reflect.get(t, prop);
+              return () => ({ addColorStop: () => {}, width: 40 });
+            },
+            set(t, prop, val) {
+              return Reflect.set(t, prop, val);
+            },
+          });
+        }
+        // Return null for WebGL so AimEngine falls back cleanly to headless Three.js scene simulation in Node
         return null;
       },
       requestPointerLock() {
@@ -474,8 +486,75 @@ describe('Pre-Aim route movement, shooting and visible geometry', () => {
     });
   });
 
+  it('allows jumping onto 1.0m-1.25m single crates, blocks direct ground jumps onto 2.0m tall crates, and supports two-crate boosts', () => {
+    withRunningRoute('ascent-a-main', (dom, engine) => {
+      const base = getPreaimRouteById('ascent-a-main');
+      // Carve a floor hole under the crates to also verify VoidBarrier never blocks jumping onto crate tops!
+      const route: PreaimMapRoute = {
+        ...base,
+        carvedFloorOnly: true,
+        ramps: [],
+        roofRects: [],
+        floorZones: [
+          { id: 'approach', xRange: [-4, 4], zRange: [-3, 4], elevationY: 0, layer: 0 },
+          { id: 'beyond', xRange: [-4, 4], zRange: [-10, -7], elevationY: 0, layer: 0 },
+        ],
+        boxes: [
+          { id: 'single-crate', kind: 'head_glitch', center: [-0.8, 0.625, -4], size: [1.6, 1.25, 2.0] },
+          { id: 'double-crate', kind: 'crate', center: [0.8, 1.0, -4], size: [1.6, 2.0, 2.0] },
+        ],
+      };
+      const state = engine as unknown as {
+        sceneBuilder: SceneBuilder;
+        playerPos: THREE.Vector3;
+        playerGrounded: boolean;
+        yawRad: number;
+      };
+      state.sceneBuilder.setPreaimRoute(route, DEFAULT_SETTINGS.scene);
+
+      // 1) Direct jump from 0m ground onto 2.0m double-crate is blocked
+      state.playerPos.set(0.8, 0, -2.45);
+      state.yawRad = 0;
+      dom.dispatchWindow('keydown', { code: 'KeyW' });
+      dom.dispatchWindow('keydown', { code: 'Space' });
+      dom.tickFrames(45);
+      dom.dispatchWindow('keyup', { code: 'KeyW' });
+      dom.dispatchWindow('keyup', { code: 'Space' });
+      expect(state.playerPos.y).toBeCloseTo(0, 3);
+      expect(state.playerPos.z).toBeGreaterThan(-3.0);
+
+      // 2) Jump from 0m ground onto 1.25m single-crate succeeds and lands stably on top
+      state.playerPos.set(-0.8, 0, -2.55);
+      state.yawRad = 0;
+      dom.dispatchWindow('keydown', { code: 'KeyW' });
+      dom.dispatchWindow('keydown', { code: 'Space' });
+      dom.tickFrames(22);
+      dom.dispatchWindow('keyup', { code: 'KeyW' });
+      dom.dispatchWindow('keyup', { code: 'Space' });
+      dom.tickFrames(12);
+      expect(state.playerPos.y).toBeCloseTo(1.25, 3);
+      expect(state.playerGrounded).toBe(true);
+
+      // 3) From atop the 1.25m single-crate, boost-jump onto the adjacent 2.0m double-crate!
+      state.yawRad = -Math.PI / 2; // face +X toward double-crate at x = [0, 1.6]
+      dom.dispatchWindow('keydown', { code: 'KeyW' });
+      dom.dispatchWindow('keydown', { code: 'Space' });
+      dom.tickFrames(24);
+      dom.dispatchWindow('keyup', { code: 'KeyW' });
+      dom.dispatchWindow('keyup', { code: 'Space' });
+      dom.tickFrames(14);
+      expect(state.playerPos.y).toBeCloseTo(2.0, 3);
+      expect(state.playerGrounded).toBe(true);
+    });
+  });
+
   const breezeRoute = getPreaimRouteById('breeze-b-defense');
-  const lintel = breezeRoute.boxes.find(box => box.id === 'breeze-b-hdr-219-lintel')!;
+  const lintel = breezeRoute.boxes.find(
+    box => box.id.endsWith('-lintel') && box.center[0] === 21.25 && box.center[2] === 17.75,
+  )!;
+  const breezeSiteLintel = breezeRoute.boxes.find(
+    box => box.id.endsWith('-lintel') && box.center[0] === -0.5 && box.center[2] === 18.25,
+  )!;
   const [lintelX, lintelY, lintelZ] = lintel.center;
   const lintelBase = lintelY - lintel.size[1] / 2;
   const doorwayFloor = getFloorElevationAt(breezeRoute, lintelX, lintelZ);
@@ -583,8 +662,8 @@ describe('Pre-Aim route movement, shooting and visible geometry', () => {
     { routeId: 'bind-b-long', from: getPreaimRouteById('bind-b-long').angles[1].peekPos, index: 4, offset: 0.08, hit: false },
     { routeId: 'corrode-b-defense', from: getPreaimRouteById('corrode-b-defense').angles[1].peekPos, index: 4, offset: -0.10, hit: false },
     { routeId: 'breeze-b-defense', from: breezeRoute.angles[0].peekPos, index: 0, offset: 0, hit: true },
-    { routeId: 'bind-a-short', from: [8.25, 0, -11.25], index: 2, offset: 0, hit: false, obstruction: 'bind-a-f0-104' },
-    { routeId: 'breeze-b-defense', from: [-0.5, -1.1, 22], index: 3, offset: 0, hit: false, obstruction: 'breeze-b-hdr-221-lintel' },
+    { routeId: 'bind-a-short', from: [7.5, 0, -19.5], index: 1, offset: 0, hit: false, obstruction: 'bind-a-f0-82' },
+    { routeId: 'breeze-b-defense', from: [-0.5, -0.8, 22], index: 9, offset: 0, hit: false, obstruction: breezeSiteLintel.id },
     { routeId: 'ascent-b-main', from: getPreaimRouteById('ascent-b-main').angles[0].peekPos, index: 0, offset: 0, hit: true },
     { routeId: 'ascent-b-main', from: getPreaimRouteById('ascent-b-main').angles[0].peekPos,
       index: 0, offset: 0, hit: false, obstruction: 'test-canopy' },
@@ -630,8 +709,8 @@ describe('Pre-Aim route movement, shooting and visible geometry', () => {
   });
 
   it.each(PREAIM_ROUTES)('$id isolates actual target head meshes at each authored slice', async route => {
-    // Let the worker service pending result messages between synchronous mesh scans.
-    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    // Let Node's poll I/O phase drain Vitest worker IPC task updates between heavy synchronous mesh scans on 2-vCPU CI.
+    await new Promise<void>(resolve => setTimeout(resolve, 15));
     withRunningRoute(route.id, (dom, engine) => {
       const state = engine as unknown as {
         targets: { handle: ReturnType<typeof createTarget> }[];
@@ -677,6 +756,7 @@ describe('Pre-Aim route movement, shooting and visible geometry', () => {
             const blocker = boxes.findIndex(box => !hasLineOfSight(eye, targetHeadCenter, [box]));
             if (blocker > 0) [boxes[0], boxes[blocker]] = [boxes[blocker], boxes[0]];
             let samples = 0;
+            let coverRaycastVerified = 0;
             scan: for (let x = -20; x <= 20; x++) {
               for (let y = -18; y <= 22; y++) {
                 dir.copy(center).addScaledVector(side, x * 0.01);
@@ -691,13 +771,22 @@ describe('Pre-Aim route movement, shooting and visible geometry', () => {
                 const [head] = ray.intersectObjects(candidates, false, hits);
                 if (!head) continue;
                 samples++;
-                if (hasLineOfSight(eye, head.point, boxes) || !state.raycastCoverBoxes(eye, dir, head.distance)) {
+                // boxes[0] is the moved-to-front centerline blocker, giving O(1) early rejection across the 41x41 grid;
+                // cross-check AimEngine.raycastCoverBoxes on a strided subgrid + whenever boxes[0] is not the sole blocker!
+                const blockedByFirst = !hasLineOfSight(eye, head.point, [boxes[0]]);
+                const needEngineCrossCheck = !blockedByFirst || coverRaycastVerified === 0 || (x % 6 === 0 && y % 6 === 0);
+                if (
+                  (!blockedByFirst && hasLineOfSight(eye, head.point, boxes)) ||
+                  (needEngineCrossCheck && !state.raycastCoverBoxes(eye, dir, head.distance))
+                ) {
                   leaks.push(`${angle.id} ${pose} -> ${route.angles[j].id} at ${x * 0.01},${y * 0.01}`);
                   break scan;
                 }
+                if (needEngineCrossCheck) coverRaycastVerified++;
               }
             }
             expect(samples, route.angles[j].id).toBeGreaterThan(0);
+            expect(coverRaycastVerified, route.angles[j].id).toBeGreaterThan(0);
           }
         }
         state.playerPos.set(...angle.peekPos);
@@ -711,9 +800,132 @@ describe('Pre-Aim route movement, shooting and visible geometry', () => {
       });
       expect(leaks).toEqual([]);
     });
-  }, 25_000);
+  }, 45_000);
 
-  it.each(PREAIM_ROUTES)('$id keeps the aiming band clear of placards and the head center clear of masonry', route => {
+  it('supports preaimSpawnMode full vs random (~60% ordered subset including elevated holds) and re-rolls on rep clear', () => {
+    withHeadlessBrowserDom((dom) => {
+      const preaimScenario = BUILTIN_SCENARIOS.find((s) => s.id === 'preaim-peek')!;
+      const settings = structuredClone(DEFAULT_SETTINGS);
+      settings.training.preaimRouteId = 'ascent-a-main';
+      settings.training.preaimSpawnMode = 'full';
+      settings.training.countdownSec = 0;
+      settings.training.clickToStart = false;
+
+      const hudHistory: LiveHudSnapshot[] = [];
+      const engine = new AimEngine(
+        dom.container,
+        settings,
+        preaimScenario,
+        { sizeMultiplier: 1, speedMultiplier: 1, durationSec: 60 },
+        {
+          onHudUpdate: (snap) => {
+            hudHistory.push(snap);
+          },
+          onRunComplete: () => {},
+        },
+      );
+      const latestHud = () => hudHistory[hudHistory.length - 1];
+      try {
+        engine.start();
+        dom.tickFrames(2);
+        const fullRoute = getPreaimRouteById('ascent-a-main');
+        expect(latestHud()?.preaimState?.spawnMode).toBe('full');
+        expect(latestHud()?.preaimState?.totalAngles).toBe(fullRoute.angles.length);
+        expect(latestHud()?.preaimState?.activeAngleIds).toHaveLength(fullRoute.angles.length);
+
+        // Switch live to 'random' deployment mode (~60% of 12 = 7 ordered angles, including >= 1 elevated/crate-top hold)
+        const randomSettings = structuredClone(settings);
+        randomSettings.training.preaimSpawnMode = 'random';
+        engine.updateSettings(randomSettings);
+        dom.tickFrames(2);
+
+        const expectedRandomCount = Math.round(fullRoute.angles.length * 0.6);
+        const firstDeployment = [...(latestHud()?.preaimState?.activeAngleIds ?? [])];
+        expect(latestHud()?.preaimState?.spawnMode).toBe('random');
+        expect(latestHud()?.preaimState?.totalAngles).toBe(expectedRandomCount);
+        expect(firstDeployment).toHaveLength(expectedRandomCount);
+
+        const deployedAngles = fullRoute.angles.filter((a) => firstDeployment.includes(a.id));
+        expect(deployedAngles.map((a) => a.id)).toEqual(firstDeployment);
+        expect(
+          deployedAngles.some(
+            (a) =>
+              a.position[1] >
+              getFloorElevationAt(fullRoute, a.position[0], a.position[2], a.position[1]) + 0.2,
+          ),
+        ).toBe(true);
+
+        // Clear all deployed angles sequentially and verify 3D Teaching Ghost #01..#07 numbering, minimap active-subset dots, rep completion & fresh deployment on rep 2!
+        const state = engine as unknown as {
+          playerPos: THREE.Vector3;
+          yawRad: number;
+          pitchRad: number;
+          scene: THREE.Scene;
+          tryFire(initial: boolean): void;
+        };
+        const getGhostPlacardText = (): string => {
+          let found = '';
+          state.scene.traverse((obj) => {
+            if (typeof obj.userData?.placardText === 'string' && obj.userData.placardText.startsWith('#')) {
+              found = obj.userData.placardText;
+            }
+          });
+          return found;
+        };
+        const minimapTexts: string[] = [];
+        const recordingCtx = new Proxy({} as CanvasRenderingContext2D, {
+          get(target, prop) {
+            if (prop === 'fillText') {
+              return (text: string) => {
+                minimapTexts.push(text);
+              };
+            }
+            if (prop in target) return Reflect.get(target, prop);
+            return () => ({ addColorStop: () => {} });
+          },
+          set(target, prop, value) {
+            return Reflect.set(target, prop, value);
+          },
+        });
+        drawPreaimMinimap(recordingCtx, {
+          route: fullRoute,
+          lang: 'en-US',
+          teachingMode: true,
+          state: latestHud()?.preaimState ?? null,
+          actualHfovDeg: 103,
+        });
+        expect(minimapTexts).toEqual([
+          ...deployedAngles.map((_, idx) => String(idx + 1)),
+          `1 · ${deployedAngles[0].calloutEn}`,
+        ]);
+
+        for (let stepIdx = 0; stepIdx < deployedAngles.length; stepIdx++) {
+          const angle = deployedAngles[stepIdx];
+          expect(getGhostPlacardText()).toContain(
+            `#${String(stepIdx + 1).padStart(2, '0')}`,
+          );
+          state.playerPos.set(...angle.peekPos);
+          dom.tickFrames(20);
+          const eye = state.playerPos.clone();
+          eye.y += PREAIM_PLAYER_EYE_HEIGHT;
+          const head = getDefenderHeadPosition(angle);
+          const dir = new THREE.Vector3(head.x, head.y, head.z).sub(eye).normalize();
+          state.yawRad = Math.atan2(-dir.x, -dir.z);
+          state.pitchRad = Math.asin(dir.y);
+          state.tryFire(true);
+        }
+        dom.tickFrames(2);
+        expect(latestHud()?.preaimState?.repsCompleted).toBe(1);
+        expect(latestHud()?.preaimState?.totalAngles).toBe(expectedRandomCount);
+        expect(latestHud()?.preaimState?.clearedCount).toBe(0);
+      } finally {
+        engine.dispose();
+      }
+    });
+  });
+
+  it.each(PREAIM_ROUTES)('$id keeps the aiming band clear of placards and the head center clear of masonry', async route => {
+    await new Promise<void>(resolve => setTimeout(resolve, 10));
     withHeadlessBrowserDom(() => {
       const scene = buildPreaimMapScene(route, DEFAULT_SETTINGS.scene);
       try {

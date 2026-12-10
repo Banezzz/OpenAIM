@@ -401,7 +401,8 @@ describe('decomposePreaimError & getFloorElevationAt Math', () => {
         expect(label.userData.placardText).toBe('Door');
         expect(placards.userData.placardTexts.join(' ')).not.toMatch(CJK_REGEX);
         scene.updateSceneColors({ ...DEFAULT_SETTINGS.scene, floorColor: '#FFFFFF', wallColor: '#FFFFFF' });
-        expect(wall.material.color.getHexString()).toBe('dce3ec');
+        expect(wall.material.color.getHexString()).toBe(PREAIM_BIOMES[route.mapId].wallHex.slice(1).toLowerCase());
+        expect(wall.material.bumpMap).toBeTruthy();
       } finally { scene.dispose(); }
       expect(disposed).not.toHaveBeenCalled();
       const next = buildPreaimMapScene(route, DEFAULT_SETTINGS.scene);
@@ -557,6 +558,8 @@ describe('decomposePreaimError & getFloorElevationAt Math', () => {
     expect(zhHtml).toContain(ascent.nameZh);
     expect(zhHtml).toContain('教学模式');
     expect(zhHtml).toContain('考核模式');
+    expect(zhHtml).toContain('全点位清点');
+    expect(zhHtml).toContain('实战随机布防');
     expect(zhHtml).toContain('4 / ' + ascent.angles.length);
     expect(zhHtml).toContain(ascent.angles[3].calloutEn);
     expect(zhHtml).toContain('H: +1.2°');
@@ -582,6 +585,8 @@ describe('decomposePreaimError & getFloorElevationAt Math', () => {
     expect(enHtml).toContain(bind.nameEn);
     expect(enHtml).toContain('Teaching');
     expect(enHtml).toContain('Exam');
+    expect(enHtml).toContain('Full Clear');
+    expect(enHtml).toContain('Random Hold');
     expect(enHtml).toContain('2 / ' + bind.angles.length);
     expect(enHtml).toContain('Exam Blind · Clear Remaining Angles');
     expect(enHtml).not.toContain(bind.angles[2].calloutEn);
@@ -629,8 +634,8 @@ describe('Shared 3D site terrain', () => {
 
   it('blocks the same descending Lotus sightline in cover math and on the rendered floor', () => {
     const route = getPreaimRouteById('lotus-c-defense');
-    const eye = getPlayerEyeAt(route, -7.75, 4.75, false, -1);
-    const head = getDefenderHeadPosition(route.angles[1]);
+    const eye = getPlayerEyeAt(route, 1.0, 4.75, false, 0);
+    const head = { x: 2.3, y: -1.0, z: 4.75 };
     expect(hasLineOfSight(eye, head, computeRouteCoverBoxes(route))).toBe(false);
     const scene = buildPreaimMapScene(route, DEFAULT_SETTINGS.scene);
     try {

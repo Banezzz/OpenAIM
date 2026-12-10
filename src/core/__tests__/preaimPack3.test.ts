@@ -35,9 +35,10 @@ describe('Shard 3 (Fracture, Pearl, Lotus) Map Pack Registry & Bilingual Metadat
       expect(sides).toEqual(new Set(['attack', 'defense']));
 
       for (const route of mapRoutes) {
-        expect(route.angles).toHaveLength(6);
-        expect(route.angles.map((a) => a.order)).toEqual([1, 2, 3, 4, 5, 6]);
-        expect(route.waypoints.length).toBeGreaterThanOrEqual(3);
+        expect(route.angles.length).toBeGreaterThanOrEqual(10);
+        expect(route.angles.length).toBeLessThanOrEqual(16);
+        expect(route.angles.map((a) => a.order)).toEqual(route.angles.map((_, i) => i + 1));
+        expect(route.waypoints).toHaveLength(route.angles.length);
         expect(route.waypoints.every((wp, i) => wp.index === i)).toBe(true);
         expect(route.overPeekProbes.length).toBeGreaterThanOrEqual(2);
       }

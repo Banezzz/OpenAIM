@@ -16,6 +16,7 @@ import {
   evaluateOverPeekExposure,
   getDefenderHeadPosition,
   getFloorElevationAt,
+  getPreaimSupportElevationAt,
   getPreaimRouteById,
   getPreaimFloorSurface,
   PREAIM_STEP_UP_HEIGHT,
@@ -29,6 +30,7 @@ import {
   type PreaimDefenderAngle,
   type PreaimErrorDecomposition,
   type PreaimMapRoute,
+  type PreaimSpawnMode,
 } from '../core/preaimMaps';
 import {
   ADAPTIVE_SCALE_DEFAULT,
@@ -422,6 +424,7 @@ export class AimEngine {
   private preaimOverPeekFlagged = false;
   private preaimOverPeekCount = 0;
   private preaimOverPeekSoundPlayed = false;
+  private preaimActiveAngles: PreaimDefenderAngle[] = [];
   private readonly tmpLivingPreaimAngles: PreaimDefenderAngle[] = [];
   private hitMarker: LiveHudSnapshot['hitMarker'] = { kind: 'none', seq: 0 };
 
@@ -646,6 +649,7 @@ export class AimEngine {
     const prevLanguage = this.settings.display.language;
     const prevPreaimRouteId = this.settings.training.preaimRouteId;
     const prevPreaimTeaching = Boolean(this.settings.training.preaimTeachingMode);
+    const prevPreaimSpawnMode = this.getEffectivePreaimSpawnMode();
     this.settings = structuredClone(settings);
     this.audio.updateSettings(this.settings.audio);
     this.sceneBuilder.updateColors(this.settings.scene);
@@ -660,9 +664,11 @@ export class AimEngine {
     if (this.isPreaimCorridorMode()) {
       const nextRouteId = this.settings.training.preaimRouteId;
       const nextTeaching = Boolean(this.settings.training.preaimTeachingMode);
+      const nextSpawnMode = this.getEffectivePreaimSpawnMode();
       const nextLanguage = this.settings.display.language;
       if (nextRouteId !== prevPreaimRouteId) {
         const nextRoute = getPreaimRouteById(nextRouteId);
+        this.preaimActiveAngles = [];
         this.preaimClearedAngleIds.clear();
         this.preaimActiveWaypointIdx = 0;
         this.preaimReachedWaypointIdx = 0;
@@ -680,6 +686,13 @@ export class AimEngine {
         this.resetPlayerTransform(forIdle);
         this.spawnPreaimRouteTargets(forIdle);
         this.applyCameraTransform(forIdle ? this.idleTimeSec : 0);
+      } else if (nextSpawnMode !== prevPreaimSpawnMode) {
+        const forIdle = this.phase === 'idle';
+        this.preaimActiveAngles = [];
+        this.resetPlayerTransform(forIdle);
+        this.spawnPreaimRouteTargets(forIdle);
+        this.applyCameraTransform(forIdle ? this.idleTimeSec : 0);
+        this.emitHud(true);
       } else if (nextLanguage !== prevLanguage || nextTeaching !== prevPreaimTeaching) {
         this.syncPreaimTeachingState();
       }
@@ -1439,14 +1452,32 @@ export class AimEngine {
     return this.sceneBuilder.getActivePreaimRoute();
   }
 
+  private getEffectivePreaimSpawnMode(): PreaimSpawnMode {
+    return this.settings.training.preaimSpawnMode === 'random' ? 'random' : 'full';
+  }
+
+  private getActivePreaimAngles(
+    route: PreaimMapRoute = this.getActivePreaimRoute(),
+  ): readonly PreaimDefenderAngle[] {
+    if (
+      this.preaimActiveAngles.length > 0 &&
+      route.angles.some((a) => a.id === this.preaimActiveAngles[0].id)
+    ) {
+      return this.preaimActiveAngles;
+    }
+    return route.angles;
+  }
+
   private buildPreaimTeachingOptions(route: PreaimMapRoute = this.getActivePreaimRoute()): {
     teachingMode: boolean;
     activeWaypointIdx: number;
     nextAngleId: string | null;
+    activeAngleIds: string[];
     clearedAngleIds: ReadonlySet<string>;
     language: AppSettings['display']['language'];
   } {
-    const nextAngle = route.angles.find((a) => !this.preaimClearedAngleIds.has(a.id)) ?? null;
+    const activeAngles = this.getActivePreaimAngles(route);
+    const nextAngle = activeAngles.find((a) => !this.preaimClearedAngleIds.has(a.id)) ?? null;
     const wpIdx = nextAngle
       ? Math.max(this.preaimActiveWaypointIdx, nextAngle.waypointIndex)
       : Math.max(0, route.waypoints.length - 1);
@@ -1454,6 +1485,7 @@ export class AimEngine {
       teachingMode: Boolean(this.settings.training.preaimTeachingMode),
       activeWaypointIdx: wpIdx,
       nextAngleId: nextAngle ? nextAngle.id : null,
+      activeAngleIds: activeAngles.map((a) => a.id),
       clearedAngleIds: this.preaimClearedAngleIds,
       language: this.settings.display.language,
     };
@@ -1487,6 +1519,7 @@ export class AimEngine {
   private applyArenaAndSky(): void {
     if (this.isPreaimCorridorMode()) {
       const route = getPreaimRouteById(this.settings.training.preaimRouteId);
+      this.preaimActiveAngles = [];
       this.preaimClearedAngleIds.clear();
       this.preaimActiveWaypointIdx = 0;
       this.preaimReachedWaypointIdx = 0;
@@ -2708,8 +2741,26 @@ export class AimEngine {
       const targetVx = wishX * maxSpeed;
       const targetVz = wishZ * maxSpeed;
       const dot = this.playerVel.x * wishX + this.playerVel.z * wishZ;
-      // Snappier acceleration when counter-strafing opposite to current velocity
-      const accel = this.playerGrounded ? (dot < -0.2 ? 68 : 42) : 12;
+      let airAccel = 12;
+      if (!this.playerGrounded && Math.hypot(this.playerVel.x, this.playerVel.z) < 2.2 && this.isPreaimCorridorMode()) {
+        const probeX = this.playerPos.x + wishX * 0.28;
+        const probeZ = this.playerPos.z + wishZ * 0.28;
+        const coverBoxes = this.sceneBuilder.getCoverBoxes(false);
+        for (let i = 0; i < coverBoxes.length; i++) {
+          const cb = coverBoxes[i];
+          if (
+            cb.walkableTop &&
+            cb.max.y > this.playerPos.y - 0.05 &&
+            cb.max.y <= this.playerPos.y + 1.45 &&
+            coverFootprintDistance(cb, probeX, probeZ) < PLAYER_RADIUS + 0.18
+          ) {
+            airAccel = 26;
+            break;
+          }
+        }
+      }
+      // Snappier acceleration when counter-strafing on ground, plus responsive crate-ledge step-in near walkable crate rims
+      const accel = this.playerGrounded ? (dot < -0.2 ? 68 : 42) : airAccel;
       this.playerVel.x = moveToward(this.playerVel.x, targetVx, accel * dt);
       this.playerVel.z = moveToward(this.playerVel.z, targetVz, accel * dt);
     } else if (this.playerGrounded) {
@@ -2775,23 +2826,36 @@ export class AimEngine {
     // Resolve side contacts at the current foot height before sweeping the head upward.
     const currentFootY = this.playerPos.y;
     const barriers = preaimRoute ? getPreaimVoidBarriers(preaimRoute) : [];
-    const previousFloorY = preaimRoute ? getFloorElevationAt(preaimRoute, previousX, previousZ, currentFootY) : 0;
     const stepUpHeight = PREAIM_STEP_UP_HEIGHT;
     const playerHeadClearance = 1.72;
+    const activeHeadClearance = crouched ? 1.22 : playerHeadClearance;
+    const airCrateClimb = crouched ? stepUpHeight + 0.04 : stepUpHeight;
     const boxes = this.sceneBuilder.getCoverBoxes(false);
+    const previousFloorY = preaimRoute
+      ? getPreaimSupportElevationAt(
+          preaimRoute,
+          previousX,
+          previousZ,
+          currentFootY,
+          activeHeadClearance - 0.04,
+          stepUpHeight + 0.04,
+          boxes,
+        )
+      : 0;
     for (let pass = 0; pass < (preaimRoute ? 3 : 1); pass++) {
       for (let i = 0; i < boxes.length + barriers.length; i++) {
         const barrier = i >= boxes.length ? barriers[i - boxes.length] : undefined;
         const box = barrier ?? boxes[i];
         if (barrier?.ramp) {
           const rimY = rampEdgeHeightAt(barrier.ramp, this.playerPos.x, this.playerPos.z);
-          if (currentFootY >= rimY + 2.55 || currentFootY + playerHeadClearance <= rimY - 0.25) continue;
+          if (currentFootY >= rimY + 2.55 || currentFootY + activeHeadClearance <= rimY - 0.25) continue;
         }
+        const boxStepAllowance = box.walkableTop && !this.playerGrounded ? airCrateClimb : stepUpHeight;
         if (
           preaimRoute &&
-          (box.max.y <= currentFootY + stepUpHeight ||
-            box.min.y >= currentFootY + playerHeadClearance - 1e-8 ||
-            (box.min.y > currentFootY && box.min.y >= previousFloorY + playerHeadClearance &&
+          (box.max.y <= currentFootY + boxStepAllowance ||
+            box.min.y >= currentFootY + activeHeadClearance - 1e-8 ||
+            (box.min.y > currentFootY && box.min.y >= previousFloorY + activeHeadClearance &&
               coverFootprintDistance(box, previousX, previousZ) < PLAYER_RADIUS - 1e-8))
         ) {
           continue;
@@ -2809,10 +2873,11 @@ export class AimEngine {
       }
     }
 
-    // Continuous floor elevation across 3D ramps/platforms/pits + gravity & jump integration
+    // Continuous floor elevation across 3D ramps/platforms/pits + walkable crate tops + gravity & jump integration
     let targetFloorY = preaimRoute
       ? getFloorElevationAt(preaimRoute, this.playerPos.x, this.playerPos.z, currentFootY)
       : 0;
+    let onWalkableCrateTop = false;
     if (preaimRoute) {
       const prevSurface = getPreaimFloorSurface(preaimRoute, previousX, previousZ, currentFootY);
       // Feet interpolate toward support. At a ramp seam, probe relative to both heights
@@ -2824,8 +2889,25 @@ export class AimEngine {
       if (this.playerGrounded && touchesRamp && nextSurface && nextRefY > currentFootY) {
         targetFloorY = getFloorElevationAt(preaimRoute, this.playerPos.x, this.playerPos.z, nextRefY);
       }
+      const supportWithCrates = getPreaimSupportElevationAt(
+        preaimRoute,
+        this.playerPos.x,
+        this.playerPos.z,
+        currentFootY,
+        activeHeadClearance - 0.04,
+        this.playerGrounded ? stepUpHeight + 0.02 : airCrateClimb,
+        boxes,
+      );
+      if (supportWithCrates > targetFloorY + 0.01) {
+        targetFloorY = supportWithCrates;
+        onWalkableCrateTop = true;
+      }
       const canClimb = this.playerGrounded && touchesRamp && targetFloorY - previousFloorY <= 0.42 + 1e-8;
-      if (targetFloorY > currentFootY + (this.playerGrounded ? stepUpHeight + 0.02 : 0.12) && !canClimb) {
+      if (
+        !onWalkableCrateTop &&
+        targetFloorY > currentFootY + (this.playerGrounded ? stepUpHeight + 0.02 : 0.12) &&
+        !canClimb
+      ) {
         this.playerPos.x = previousX;
         this.playerPos.z = previousZ;
         this.playerVel.x = this.playerVel.z = 0;
@@ -2839,25 +2921,30 @@ export class AimEngine {
         let ceilingMinY = Infinity;
         for (const box of boxes) {
           if (box.min.y <= targetFloorY + 0.5 || box.min.y <= currentFootY ||
-              box.max.y <= currentFootY + stepUpHeight || box.min.y >= this.playerPos.y + playerHeadClearance) continue;
+              box.max.y <= currentFootY + stepUpHeight || box.min.y >= this.playerPos.y + activeHeadClearance) continue;
           if (coverFootprintDistance(box, this.playerPos.x, this.playerPos.z) < PLAYER_RADIUS - 1e-8) {
             ceilingMinY = Math.min(ceilingMinY, box.min.y);
           }
         }
-        if (this.playerPos.y + playerHeadClearance > ceilingMinY) {
-          this.playerPos.y = ceilingMinY - playerHeadClearance;
+        if (this.playerPos.y + activeHeadClearance > ceilingMinY) {
+          this.playerPos.y = ceilingMinY - activeHeadClearance;
           this.playerVel.y = Math.min(0, this.playerVel.y);
         }
       }
-      if (this.playerPos.y <= targetFloorY && (!preaimRoute || targetFloorY <= currentFootY + 0.12)) {
+      const landAllowance = onWalkableCrateTop ? airCrateClimb + 0.02 : 0.12;
+      const canLandOnSupport =
+        (!onWalkableCrateTop || this.playerVel.y <= 0.4) &&
+        this.playerPos.y <= targetFloorY &&
+        (!preaimRoute || targetFloorY <= currentFootY + landAllowance);
+      if (canLandOnSupport) {
         this.playerPos.y = targetFloorY;
         this.playerVel.y = 0;
         this.playerGrounded = true;
       }
     } else if (preaimRoute) {
-      if (this.playerPos.y - targetFloorY > 0.52) {
+      if (this.playerPos.y - targetFloorY > stepUpHeight + 0.04) {
         this.playerGrounded = false;
-        this.playerVel.y = -0.5;
+        this.playerVel.y = -0.35;
       } else {
         const followRate = 1 - Math.exp(-36 * dt);
         this.playerPos.y += (targetFloorY - this.playerPos.y) * followRate;
@@ -2937,7 +3024,16 @@ export class AimEngine {
         const excessHoriz = Math.max(0, horizSpeed - COUNTER_STRAFE_THRESHOLD);
         const horizMs = (excessHoriz / 56) * 1000;
         const supportFloorY = this.isPreaimCorridorMode()
-          ? getFloorElevationAt(this.getActivePreaimRoute(), this.playerPos.x, this.playerPos.z, this.playerPos.y) : 0;
+          ? getPreaimSupportElevationAt(
+              this.getActivePreaimRoute(),
+              this.playerPos.x,
+              this.playerPos.z,
+              this.playerPos.y,
+              1.18,
+              PREAIM_STEP_UP_HEIGHT + 0.04,
+              this.sceneBuilder.getCoverBoxes(false),
+            )
+          : 0;
         const airMs = this.playerGrounded
           ? 0
           : clamp(
@@ -3555,14 +3651,15 @@ export class AimEngine {
         }
 
         const route = this.getActivePreaimRoute();
-        if (this.targets.length === 0 || this.preaimClearedAngleIds.size >= route.angles.length) {
+        const activeAngles = this.getActivePreaimAngles(route);
+        if (this.targets.length === 0 || this.preaimClearedAngleIds.size >= activeAngles.length) {
           this.preaimRepsCompleted += 1;
           this.score += 150;
           this.resetPlayerTransform(false);
           this.spawnPreaimRouteTargets(false);
           this.applyCameraTransform(0);
         } else {
-          const nextAngle = route.angles.find((a) => !this.preaimClearedAngleIds.has(a.id));
+          const nextAngle = activeAngles.find((a) => !this.preaimClearedAngleIds.has(a.id));
           if (nextAngle) {
             this.preaimActiveWaypointIdx = Math.max(
               this.preaimActiveWaypointIdx,
@@ -3918,12 +4015,42 @@ export class AimEngine {
     this.preaimOverPeekSoundPlayed = false;
 
     const orderedAngles = [...route.angles].sort((a, b) => a.order - b.order);
+    let selectedAngles = orderedAngles;
+    if (this.getEffectivePreaimSpawnMode() === 'random' && orderedAngles.length > 6) {
+      const targetCount = Math.max(
+        6,
+        Math.min(orderedAngles.length - 1, Math.round(orderedAngles.length * 0.6)),
+      );
+      const pool = [...orderedAngles];
+      for (let i = pool.length - 1; i > 0; i--) {
+        const j = Math.floor(this.targetRandom(forIdlePreview) * (i + 1));
+        const tmp = pool[i];
+        pool[i] = pool[j];
+        pool[j] = tmp;
+      }
+      const picked = pool.slice(0, targetCount);
+      // Guarantee at least one elevated or crate-top off-angle is present in random deployment
+      const isElevatedHold = (a: PreaimDefenderAngle): boolean => {
+        const floorY = getFloorElevationAt(route, a.position[0], a.position[2], a.position[1]);
+        return a.position[1] > floorY + 0.2 || a.position[1] > route.baseFloorY + 0.8;
+      };
+      if (!picked.some(isElevatedHold)) {
+        const elevCandidate = pool.slice(targetCount).find(isElevatedHold);
+        if (elevCandidate && picked.length > 0) {
+          picked[picked.length - 1] = elevCandidate;
+        }
+      }
+      selectedAngles = picked.sort((a, b) => a.order - b.order);
+    }
+    this.preaimActiveAngles = selectedAngles;
+    this.preaimActiveWaypointIdx = selectedAngles[0]?.waypointIndex ?? 0;
+
     const maxHp = Math.max(1, this.scenario.targetHp);
     const eye = this.getEyePosition(this.tmpEye);
     const runNow = this.runClockMs;
 
-    for (let i = 0; i < orderedAngles.length; i++) {
-      const angle = orderedAngles[i];
+    for (let i = 0; i < selectedAngles.length; i++) {
+      const angle = selectedAngles[i];
       const id = `t-${++this.targetSeq}`;
       const isCrouch = angle.stance === 'crouch';
       const handle = createTarget({
@@ -4026,7 +4153,8 @@ export class AimEngine {
         nextWpIdx = Math.max(nextWpIdx, wp.index);
       }
     }
-    const nextAngle = route.angles.find((a) => !this.preaimClearedAngleIds.has(a.id));
+    const activeAngles = this.getActivePreaimAngles(route);
+    const nextAngle = activeAngles.find((a) => !this.preaimClearedAngleIds.has(a.id));
     if (nextAngle && Math.abs(this.playerPos.y - route.waypoints[nextAngle.waypointIndex].position[1]) <= 1.35) {
       nextWpIdx = Math.max(nextWpIdx, nextAngle.waypointIndex);
     }
@@ -5952,12 +6080,15 @@ export class AimEngine {
     const scatterStats = this.effects.getScatterStats();
     const cleanSeed = normalizeSeedCode(this.quickTweak.seedCode) || null;
     const preaimRoute = this.isPreaimCorridorMode() ? this.getActivePreaimRoute() : null;
+    const preaimActiveAngles = preaimRoute ? this.getActivePreaimAngles(preaimRoute) : [];
     const nextUnclearIdx = preaimRoute
-      ? preaimRoute.angles.findIndex((a) => !this.preaimClearedAngleIds.has(a.id))
+      ? preaimActiveAngles.findIndex((a) => !this.preaimClearedAngleIds.has(a.id))
       : -1;
     const preaimState = preaimRoute
       ? {
           routeId: preaimRoute.id,
+          spawnMode: this.getEffectivePreaimSpawnMode(),
+          activeAngleIds: preaimActiveAngles.map((a) => a.id),
           playerX: this.playerPos.x,
           playerY: this.playerPos.y,
           playerZ: this.playerPos.z,
@@ -5965,9 +6096,9 @@ export class AimEngine {
           clearedAngleIds: Array.from(this.preaimClearedAngleIds),
           teachingMode: Boolean(this.settings.training.preaimTeachingMode),
           currentAngleIndex:
-            nextUnclearIdx >= 0 ? nextUnclearIdx : Math.max(0, preaimRoute.angles.length - 1),
+            nextUnclearIdx >= 0 ? nextUnclearIdx : Math.max(0, preaimActiveAngles.length - 1),
           clearedCount: this.preaimClearedAngleIds.size,
-          totalAngles: preaimRoute.angles.length,
+          totalAngles: preaimActiveAngles.length,
           repsCompleted: this.preaimRepsCompleted,
           activeWaypointIndex: this.preaimActiveWaypointIdx,
           lastError: this.preaimLastSplitError,

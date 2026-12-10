@@ -183,10 +183,15 @@ export function drawPreaimMinimap(ctx: CanvasRenderingContext2D, {
     ctx.fill();
   };
   if (teachingMode) {
-    const active = route.angles[state?.currentAngleIndex ?? 0];
+    const activeAngles = state?.activeAngleIds?.length
+      ? route.angles.filter(a => state.activeAngleIds!.includes(a.id))
+      : route.angles;
+    const activeIdx = Math.max(0, Math.min(activeAngles.length - 1, state?.currentAngleIndex ?? 0));
+    const active = activeAngles[activeIdx];
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    for (const angle of route.angles) {
+    for (let idx = 0; idx < activeAngles.length; idx++) {
+      const angle = activeAngles[idx];
       const px = p.x(angle.position[0]), py = p.y(angle.position[2]);
       const cleared = state?.clearedAngleIds?.includes(angle.id);
       if (angle === active && !cleared) {
@@ -195,12 +200,12 @@ export function drawPreaimMinimap(ctx: CanvasRenderingContext2D, {
       dot(px, py, 4.6, cleared ? '#677580' : angle === active ? '#FCD34D' : '#FCA5A5');
       ctx.fillStyle = '#101820';
       ctx.font = 'bold 8px sans-serif';
-      ctx.fillText(cleared ? '✓' : String(angle.order), px, py);
+      ctx.fillText(cleared ? '✓' : String(idx + 1), px, py);
     }
     if (active) {
       ctx.font = 'bold 10px sans-serif';
       ctx.fillStyle = '#FDE68A';
-      ctx.fillText(active.order + ' · ' + (lang === 'en-US' ? active.calloutEn : active.calloutZh),
+      ctx.fillText((activeIdx + 1) + ' · ' + (lang === 'en-US' ? active.calloutEn : active.calloutZh),
         SIZE / 2, SIZE - 9, SIZE - 12);
     }
   }

@@ -7,11 +7,13 @@ import {
   Download,
   Eye,
   FileSpreadsheet,
+  Layers,
   MapPin,
   PencilLine,
   Plus,
   RotateCcw,
   Shield,
+  Shuffle,
   Swords,
   TrendingUp,
   Upload,
@@ -27,6 +29,7 @@ import {
   type PreaimMapId,
   type PreaimRouteId,
   type PreaimSide,
+  type PreaimSpawnMode,
 } from '../../core/preaimMaps';
 import {
   buildSeedChallengeUrl,
@@ -68,6 +71,7 @@ export interface RightSidebarProps {
   onImportBackup: (file: File) => void;
   onSelectPreaimRoute?: (routeId: PreaimRouteId) => void;
   onTogglePreaimTeaching?: (teachingMode: boolean) => void;
+  onTogglePreaimSpawnMode?: (spawnMode: PreaimSpawnMode) => void;
 }
 
 function getRankStyle(index: number): { bg: string; color: string } {
@@ -102,6 +106,7 @@ export const RightSidebar = React.memo(function RightSidebar({
   onImportBackup,
   onSelectPreaimRoute,
   onTogglePreaimTeaching,
+  onTogglePreaimSpawnMode,
 }: RightSidebarProps): React.ReactElement {
   const lang = settings.display.language;
   const isEn = lang === 'en-US';
@@ -162,6 +167,8 @@ export const RightSidebar = React.memo(function RightSidebar({
   const preaimMapRoutes =
     preaimSideRoutes.length > 0 ? preaimSideRoutes : getPreaimRoutesForMap(preaimMap.id);
   const preaimTeaching = Boolean(settings.training.preaimTeachingMode);
+  const preaimSpawnMode: PreaimSpawnMode =
+    settings.training.preaimSpawnMode === 'random' ? 'random' : 'full';
 
   const handleSelectSidebarMap = (nextMapId: PreaimMapId): void => {
     if (!onSelectPreaimRoute || nextMapId === preaimMap.id) return;
@@ -352,7 +359,13 @@ export const RightSidebar = React.memo(function RightSidebar({
                 color: 'var(--accent-teal)',
               }}
             >
-              {isEn ? `${preaimRoute.angles.length} ANGLES` : `${preaimRoute.angles.length} 架点`}
+              {preaimSpawnMode === 'random'
+                ? isEn
+                  ? `${Math.max(3, Math.round(preaimRoute.angles.length * 0.6))}/${preaimRoute.angles.length} ANGLES`
+                  : `${Math.max(3, Math.round(preaimRoute.angles.length * 0.6))}/${preaimRoute.angles.length} 架点`
+                : isEn
+                  ? `${preaimRoute.angles.length} ANGLES`
+                  : `${preaimRoute.angles.length} 架点`}
             </span>
           </div>
 
@@ -454,7 +467,9 @@ export const RightSidebar = React.memo(function RightSidebar({
                   <div className="flex w-full items-center justify-between gap-1 text-[11px] font-bold">
                     <span className="truncate">{isEn ? r.nameEn : r.nameZh}</span>
                     <span className="font-mono-num shrink-0 text-[9.5px] opacity-80">
-                      {r.angles.length}
+                      {preaimSpawnMode === 'random'
+                        ? `${Math.max(3, Math.round(r.angles.length * 0.6))}/${r.angles.length}`
+                        : r.angles.length}
                     </span>
                   </div>
                   <div
@@ -512,6 +527,53 @@ export const RightSidebar = React.memo(function RightSidebar({
             >
               <Crosshair className="h-3 w-3" />
               <span>{isEn ? 'Exam' : '考核模式'}</span>
+            </button>
+          </div>
+
+          {/* Full Clear vs Random Hold Spawn Mode Toggle */}
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => onTogglePreaimSpawnMode?.('full')}
+              className="inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-lg border text-[10.5px] font-semibold transition-colors"
+              style={
+                preaimSpawnMode !== 'random'
+                  ? {
+                      backgroundColor: 'var(--accent-teal-soft)',
+                      borderColor: 'var(--accent-teal)',
+                      color: 'var(--accent-teal)',
+                    }
+                  : {
+                      backgroundColor: 'var(--bg-panel)',
+                      borderColor: 'var(--border-main)',
+                      color: 'var(--text-secondary)',
+                    }
+              }
+            >
+              <Layers className="h-3 w-3" />
+              <span>{isEn ? 'Full Clear' : '全点位清点'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onTogglePreaimSpawnMode?.('random')}
+              className="inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-lg border text-[10.5px] font-semibold transition-colors"
+              style={
+                preaimSpawnMode === 'random'
+                  ? {
+                      backgroundColor: 'rgba(245, 158, 11, 0.16)',
+                      borderColor: '#D97706',
+                      color: '#D97706',
+                    }
+                  : {
+                      backgroundColor: 'var(--bg-panel)',
+                      borderColor: 'var(--border-main)',
+                      color: 'var(--text-secondary)',
+                    }
+              }
+            >
+              <Shuffle className="h-3 w-3" />
+              <span>{isEn ? 'Random Hold' : '实战随机布防'}</span>
             </button>
           </div>
         </section>
