@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { isSolidCoverBox, type PreaimMapRoute } from '../../core/preaimMaps';
+import { clipFloorEdge, floorRectContains, isSolidCoverBox, type PreaimMapRoute } from '../../core/preaimMaps';
 import type { AppLanguage, LivePreaimHudState } from '../../core/types';
 
 interface MinimapProps {
@@ -80,7 +80,41 @@ function floorplan(route: PreaimMapRoute, bounds: Bounds, scale: number, refY: n
     rect((zone.xRange[0] + zone.xRange[1]) / 2, (zone.zRange[0] + zone.zRange[1]) / 2,
       zone.xRange[1] - zone.xRange[0], zone.zRange[1] - zone.zRange[0], zone.yawRad ?? 0,
       zone.walkable === false ? '#0D1520' : zone.plantZone ? '#437D78' : elevated ? '#48627A' : '#334659',
-      zone.plantZone ? '#99F6E4' : elevated ? '#7DD3FC' : undefined);
+      elevated && !zone.plantZone ? '#7DD3FC' : undefined);
+  }
+  const plantZones = route.floorZones.filter(zone => zone.plantZone && (!route.carvedFloorOnly || zone.walkable !== false));
+  ctx.strokeStyle = '#99F6E4';
+  ctx.lineWidth = 1;
+  for (const zone of plantZones) {
+    const neighbors = plantZones.filter(other => other !== zone && Math.abs(other.elevationY - zone.elevationY) <= 0.08);
+    const cx = (zone.xRange[0] + zone.xRange[1]) / 2, cz = (zone.zRange[0] + zone.zRange[1]) / 2;
+    const hx = zone.xRange[1] - cx, hz = zone.zRange[1] - cz;
+    const cos = Math.cos(zone.yawRad ?? 0), sin = Math.sin(zone.yawRad ?? 0);
+    ctx.globalAlpha = distant(zone.elevationY) ? 0.36 : 1;
+    ctx.beginPath();
+    for (const alongX of [true, false]) {
+      const half = alongX ? hx : hz, offset = alongX ? hz : hx;
+      const tx = alongX ? cos : sin, tz = alongX ? -sin : cos;
+      for (const sign of [-1, 1]) {
+        const nx = sign * (alongX ? sin : cos), nz = sign * (alongX ? cos : -sin);
+        const edgeX = cx + nx * offset, edgeZ = cz + nz * offset;
+        const probeX = edgeX + nx * 0.04, probeZ = edgeZ + nz * 0.04;
+        const cuts = new Set([-half, half]);
+        for (const other of neighbors) {
+          const interval = clipFloorEdge(other, probeX, probeZ, tx, tz, half, 1e-5);
+          if (interval) { cuts.add(interval[0]); cuts.add(interval[1]); }
+        }
+        const sorted = [...cuts].sort((a, b) => a - b);
+        for (let i = 1; i < sorted.length; i++) {
+          const a = sorted[i - 1], b = sorted[i], mid = (a + b) / 2;
+          if (b - a <= 1e-4 || neighbors.some(other =>
+            floorRectContains(other, probeX + tx * mid, probeZ + tz * mid, 1e-5))) continue;
+          ctx.moveTo(px(edgeX + tx * a), py(edgeZ + tz * a));
+          ctx.lineTo(px(edgeX + tx * b), py(edgeZ + tz * b));
+        }
+      }
+    }
+    ctx.stroke();
   }
   ctx.globalAlpha = 1;
   for (const r of route.ramps) {
