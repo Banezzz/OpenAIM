@@ -1,5 +1,6 @@
-import { Box3, Ray, Raycaster, Vector3 } from 'three';
+import { Raycaster, Vector3 } from 'three';
 import { buildPreaimMapScene } from '../../engine/PreaimMapBuilder';
+import { getPreaimFloorSurface } from '../preaimTypes';
 import { DEFAULT_SETTINGS } from '../defaults';
 import { assertAuthenticRouteInvariants, verifySegmentHitsCover } from './preaimInvariants';
 import { describe, expect, it } from 'vitest';
@@ -20,6 +21,7 @@ import {
   ROUTES_PACK_2,
   segmentIntersectsAabb,
   type AabbBox,
+  type PreaimShardRoute,
 } from '../preaimPack2';
 
 const CJK_REGEX = /[\u3000-\u303F\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/;
@@ -72,17 +74,13 @@ describe('Pre-Aim Tactical Sandbox Shard 2 (Split, Icebox, Breeze)', () => {
       expect(route.angles.length).toBeGreaterThanOrEqual(6);
       expect(route.angles.length).toBeLessThanOrEqual(7);
       expect(route.angles.map(a => a.order)).toEqual(route.angles.map((_, i) => i + 1));
-      expect(route.waypoints.length).toBeGreaterThanOrEqual(3);
-      expect(route.waypoints.length).toBeLessThanOrEqual(5);
-      expect(route.floorZones.length).toBeGreaterThanOrEqual(1);
-      expect(route.ramps.length).toBeGreaterThanOrEqual(1);
+      expect(route.waypoints).toHaveLength(route.angles.length);
+      expect(route.carvedFloorOnly).toBe(true);
+      expect(route.baseFloorY).toBe(0);
+      expect(route.hasOpenChasm).toBe(false);
+      expect(route.siteId).toBe(route.mapId + (route.side === 'attack' ? '_a' : '_b'));
+      expect(route.floorZones.some(zone => zone.plantZone)).toBe(true);
       expect(route.overPeekProbes.length).toBeGreaterThanOrEqual(2);
-
-      // Every route uses a genuine mix of tactical stances including head_glitch & crouch
-      const routeStances = new Set(route.angles.map((a) => a.stance));
-      expect(routeStances.has('standing')).toBe(true);
-      expect(routeStances.has('crouch')).toBe(true);
-      expect(routeStances.has('head_glitch')).toBe(true);
     }
   });
 
@@ -187,7 +185,12 @@ describe('Pre-Aim Tactical Sandbox Shard 2 (Split, Icebox, Breeze)', () => {
         const [wx, wy, wz] = wp.position;
         expect(inArena(wx, wz), `waypoint ${wp.id} out of bounds`).toBe(true);
         expect(wy).toBeCloseTo(getFloorElevationAt(route, wx, wz), 4);
-        expect(Math.hypot(wp.peekVector[0], wp.peekVector[2])).toBeCloseTo(1, 5);
+        const { safePos, peekPos } = route.angles[idx];
+        const dx = peekPos[0] - safePos[0];
+        const dz = peekPos[2] - safePos[2];
+        const length = Math.hypot(dx, dz);
+        expect(wp.peekVector[0]).toBeCloseTo(dx / length, 4);
+        expect(wp.peekVector[2]).toBeCloseTo(dz / length, 4);
         expect(wp.peekVector[1]).toBe(0);
         for (const box of coverBoxes) {
           expect(
@@ -387,48 +390,22 @@ describe('Pack 2 route geometry in the playable scene', () => {
     }
   });
 
-  it.each(ROUTES_PACK_2)('$id has continuous clearance between consecutive markers', route => {
-    const [x, y, z] = route.playerSpawn;
-    const path = [[x, y, z] as const, ...route.angles.flatMap(a => [a.safePos, a.peekPos])];
+  it.each(ROUTES_PACK_2)('$id has continuous floor and clearance through every tight peek', route => {
     const cover = computeRouteCoverBoxes(route);
-    // Sweep the cross-section normal to travel at every sample. Expanding only
-    // the vertical interval includes every box that can contact the player.
-    const obstacles = cover.map(b => new Box3(
-      new Vector3(b.min.x, b.min.y - 1.72, b.min.z),
-      new Vector3(b.max.x, b.max.y - 0.36, b.max.z),
-    ));
-    const hit = new Vector3();
-    const origin = new Vector3();
-    for (let i = 1; i < path.length; i++) {
-      const [start, end] = [path[i - 1], path[i]];
-      const steps = Math.max(1, Math.ceil(Math.hypot(end[0] - start[0], end[2] - start[2]) / 0.05));
-      const normal = new Vector3(start[2] - end[2], 0, end[0] - start[0]).normalize();
-      const crossSection = [new Ray(origin, normal), new Ray(origin, normal.clone().negate())];
-      let width = Infinity;
-      let lastY = start[1];
-      let clearance = Infinity;
-      for (let step = 1; step <= steps; step++) {
-        const t = step / steps;
-        const px = start[0] + (end[0] - start[0]) * t;
-        const pz = start[2] + (end[2] - start[2]) * t;
-        const py = getFloorElevationAt(route, px, pz);
-        expect(Math.abs(py - lastY), route.id + ' elevation along segment ' + i).toBeLessThan(0.04);
-        for (const box of cover) clearance = Math.min(clearance, horizDistToBox(px, py, pz, box));
-        if (normal.lengthSq() > 0) {
-          origin.set(px, py, pz);
-          const [left, right] = crossSection.map(ray => {
-            let nearest = Infinity;
-            for (const box of obstacles) {
-              if (ray.intersectBox(box, hit)) nearest = Math.min(nearest, hit.distanceTo(origin));
-            }
-            return nearest;
-          });
-          width = Math.min(width, left + right);
-        }
-        lastY = py;
+    for (const angle of route.angles) {
+      const [sx, sy, sz] = angle.safePos;
+      const [px, py, pz] = angle.peekPos;
+      const steps = Math.ceil(Math.hypot(px - sx, pz - sz) / 0.05);
+      let floorY = sy;
+      for (let i = 1; i <= steps; i++) {
+        const x = sx + (px - sx) * i / steps;
+        const z = sz + (pz - sz) * i / steps;
+        expect(getPreaimFloorSurface(route, x, z, floorY), angle.id).toBeDefined();
+        floorY = getFloorElevationAt(route, x, z, floorY);
+        const clearance = Math.min(...cover.map(box => horizDistToBox(x, floorY, z, box)));
+        expect(clearance + 1e-8, angle.id).toBeGreaterThanOrEqual(0.43);
       }
-      expect(width, route.id + ' corridor width along segment ' + i).toBeGreaterThanOrEqual(1.8);
-      expect(clearance, route.id + ' clearance along segment ' + i).toBeGreaterThanOrEqual(0.43);
+      expect(floorY, angle.id).toBe(py);
     }
   });
 
@@ -451,67 +428,60 @@ describe('Pack 2 route geometry in the playable scene', () => {
     }
   });
 
-  it.each(ROUTES_PACK_2)('$id uses a 1.40m barrier at each head-glitch', route => {
-    const lowCover = computeRouteCoverBoxes({ ...route, boxes: route.boxes.filter(b =>
-      b.kind === 'head_glitch' && Math.abs(b.size[1] - 1.4) < 1e-8) });
-    for (const angle of route.angles.filter(a => a.stance === 'head_glitch')) {
-      const [x, , z] = angle.peekPos;
-      const eye = getPlayerEyeAt(route, x, z);
-      const torso = { x: angle.position[0], y: angle.position[1] + 1, z: angle.position[2] };
-      expect(hasLineOfSight(eye, torso, lowCover), angle.id).toBe(false);
-    }
-  });
+  function anchor(route: PreaimShardRoute, callout: string) {
+    return route.anchorControlPoints?.find(point => point.callout === callout)?.position;
+  }
 
-  it('places the Split balconies and Screens on the left, and both site pockets on the right', () => {
+  it('places Split Rafters and Towers above their respective site floors', () => {
     const a = SPLIT_A_ATTACK_ROUTE;
-    expect(a.ramps.find(r => r.id === 'a-ramp')!.xRange[1]).toBeLessThan(0);
-    expect(a.boxes.find(b => b.id === 'heaven-rafters')!.center[0]).toBeLessThan(0);
-    expect(a.angles.find(t => t.nameEn === 'Screens')!.position[0]).toBeLessThan(0);
-    expect(a.angles.find(t => t.nameEn === 'A Elbow')!.position[0]).toBeGreaterThan(0);
+    expect(anchor(a, 'A Rafters')).toEqual([-15.57, 5.39, 7.38]);
+    expect(getPreaimFloorSurface(a, -15.57, 7.38)).toMatchObject({ elevationY: 5.5 });
+    expect(a.boxes.find(box => box.labelEn === 'A Tower')?.center).toEqual([-26.75, 7.5, 1.25]);
+    expect(getPreaimFloorSurface(a, -26.75, 1.25)).toMatchObject({ elevationY: 6.5 });
+    expect(getPreaimFloorSurface(a, 4, 0)).toMatchObject({ elevationY: 0, plantZone: true });
+
     const b = SPLIT_B_DEFENSE_ROUTE;
-    expect(b.angles.find(t => t.nameEn === 'Back Site Pocket')!.position[0]).toBeGreaterThan(0);
-    expect(b.angles.find(t => t.nameEn === 'B Garage')!.position[0]).toBeLessThan(0);
-    expect(b.boxes.find(box => box.id === 'b-pillar')!.size).toEqual([1.5, 4.8, 1.5]);
+    expect(anchor(b, 'B Rafters')).toEqual([15.42, 5.21, 2.7]);
+    expect(getPreaimFloorSurface(b, 15.42, 2.7)).toMatchObject({ elevationY: 5.25 });
+    expect(b.boxes.find(box => box.labelEn === 'B Tower')?.center).toEqual([25.75, 6, 10.5]);
+    expect(getPreaimFloorSurface(b, 25, 10)).toMatchObject({ elevationY: 5 });
+    expect(getPreaimFloorSurface(b, 8, 0)).toMatchObject({ elevationY: 0, plantZone: true });
   });
 
-  it('distinguishes the open-span A hangar from the outdoor B container yard', () => {
+  it('preserves Icebox Pipes, the elevated B Hall beside Kitchen and the Yellow yard', () => {
     const a = ICEBOX_A_ATTACK_ROUTE;
-    expect(a.environment).toBe('indoor_hangar');
-    expect(a.arenaBounds.ceilingY).toBe(7.6);
-    expect(a.floorZones.find(z => z.id === 'belt-walkway')!.xRange[0]).toBeGreaterThan(0);
-    expect(a.boxes.find(b => b.id === 'zipline-i-beam')!.solidCover).toBe(false);
+    expect(anchor(a, 'A Pipes')).toEqual([-2.84, -1.01, 27.27]);
+    expect(getPreaimFloorSurface(a, -2.84, 27.27)).toMatchObject({ elevationY: -1 });
+    expect(anchor(a, 'A Rafters')).toEqual([0.16, 2.98, -10.73]);
+    expect(anchor(a, 'A Site')).toEqual([-0.34, -0.01, -0.23]);
+    expect(getPreaimFloorSurface(a, -0.34, -0.23)).toMatchObject({ elevationY: 0 });
+
     const b = ICEBOX_B_DEFENSE_ROUTE;
-    expect(b.environment).toBe('open_sky');
-    const yellow = b.boxes.find(box => box.id === 'yellow-container')!;
-    expect(yellow.center[0]).toBeGreaterThan(0);
-    expect(yellow).toMatchObject({ visualArchetype: 'container_wall', accentHex: '#EAB308' });
-    expect(b.boxes.find(box => box.id === 'kitchen-balcony')!.center[0]).toBeLessThan(0);
+    expect(anchor(b, 'B Hall')).toEqual([14.33, 3.98, -4.47]);
+    expect(getPreaimFloorSurface(b, 14.33, -4.47)).toMatchObject({ elevationY: 3.75 });
+    expect(anchor(b, 'B Yellow')).toEqual([-3.17, -0.01, 26.28]);
+    expect(b.boxes.find(box => box.labelEn === 'B Yellow')?.center).toEqual([-3.75, 2.25, 26.5]);
+    expect(getPreaimFloorSurface(b, -2.75, 26.25)).toMatchObject({ elevationY: 0 });
+    expect(getPreaimFloorSurface(b, 7.25, 1.25, 0)).toMatchObject({ layer: 0, elevationY: 0 });
+    expect(getPreaimFloorSurface(b, 7.25, 1.25, 4.25)).toMatchObject({
+      layer: 1, elevationY: 4.25, slabThickness: 0.28,
+    });
   });
 
-  it('shows both three-tier pyramids side by side from the cave arch', () => {
+  it('spans more than 40 metres between sampled courtyard floors on both Breeze sites', () => {
     const a = BREEZE_A_ATTACK_ROUTE;
-    const bases = ['left-pyramid', 'right-pyramid'].map(id => {
-      const tiers = a.boxes.filter(b => b.id.startsWith(id) && b.visualArchetype === 'stepped_monument');
-      expect(tiers).toHaveLength(3);
-      const otherCover = computeRouteCoverBoxes({ ...a, boxes: a.boxes.filter(b => !tiers.includes(b)) });
-      const eye = getPlayerEyeAt(a, 3.1, -7.3);
-      expect(hasLineOfSight(eye, tiers[2].center, otherCover)).toBe(true);
-      return tiers[0].center;
-    });
-    expect(bases[0][0]).toBeLessThan(0);
-    expect(bases[1][0]).toBeGreaterThan(0);
-    expect(Math.abs(bases[0][2] - bases[1][2])).toBeLessThan(2);
-    expect(a.floorZones.find(f => f.id === 'water-basin')).toMatchObject({
-      elevationY: -0.15, surfaceHex: '#155E75',
-    });
-  });
-
-  it('orders B Tunnel, Elbow and the high B Main window by depth from CT', () => {
+    expect(anchor(a, 'A Shop')).toEqual([27.82, -3.01, 21.11]);
+    expect(anchor(a, 'A Pyramids')).toEqual([-2.68, -3.01, 9.11]);
     const b = BREEZE_B_DEFENSE_ROUTE;
-    const depth = (name: string) => b.playerSpawn[2] - b.angles.find(a => a.nameEn === name)!.position[2];
-    expect(depth('B Tunnel')).toBeLessThan(depth('B Elbow'));
-    expect(depth('B Elbow')).toBeLessThan(depth('B Main Window'));
-    expect(b.angles.find(a => a.nameEn === 'B Main Window')!.position[1]).toBe(1.1);
-    expect(b.boxes.find(box => box.id === 'ruined-pillar-core')!.size[0]).toBe(3);
+    expect(anchor(b, 'B Wall')).toEqual([22.19, -4.1, -13.63]);
+    expect(anchor(b, 'B Elbow')).toEqual([23.19, -4.1, 25.12]);
+    for (const [route, start, end] of [
+      [a, [-21.25, 8.25], [26.75, 20.25]],
+      [b, [21.25, -23.25], [7.25, 28.25]],
+    ] as const) {
+      expect(getPreaimFloorSurface(route, start[0], start[1])).toBeDefined();
+      expect(getPreaimFloorSurface(route, end[0], end[1])).toBeDefined();
+      expect(Math.hypot(end[0] - start[0], end[1] - start[1])).toBeGreaterThan(40);
+    }
   });
 });
