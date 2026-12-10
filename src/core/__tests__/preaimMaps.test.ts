@@ -1,10 +1,22 @@
 import React from 'react';
+import * as THREE from 'three';
+import { assertAuthenticRouteInvariants } from './preaimInvariants';
+import { drawPreaimMinimap, PreaimMinimap } from '../../components/common/PreaimMinimap';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { PreaimRouteBar } from '../../components/common/PreaimRouteBar';
+import type { LivePreaimHudState } from '../types';
 import { DEFAULT_SETTINGS } from '../defaults';
 import {
   computeIdealAimAnglesRad,
+  createArchwayPortalBoxes,
+  createEnclosedRoomBoxes,
+  createHollowTubeContainerBoxes,
+  createOctagonalPillarBoxes,
+  createSteppedPyramidBoxes,
+  createVehicleTruckBoxes,
+  hasLineOfSight,
+
   computeRouteCoverBoxes,
   decomposePreaimError,
   evaluateOverPeekExposure,
@@ -16,38 +28,20 @@ import {
   getPreaimMapById,
   getPreaimRouteById,
   getPreaimRoutesForMap,
-  hasLineOfSight,
   PREAIM_MAPS,
   PREAIM_PLAYER_EYE_HEIGHT,
   PREAIM_ROUTES,
   segmentIntersectsAabb,
   type AabbBox,
+  type PreaimMapRoute,
+  type Vec3Tuple,
 } from '../preaimMaps';
 import { buildPreaimMapScene } from '../../engine/PreaimMapBuilder';
 
 const CJK_REGEX = /[\u3000-\u303F\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/;
 const HAS_HAN_REGEX = /[\u4E00-\u9FFF]/;
 
-function pointInsideExpandedBox(
-  pt: { x: number; y: number; z: number },
-  box: AabbBox,
-  pad: number,
-): boolean {
-  return (
-    pt.x > box.min.x - pad &&
-    pt.x < box.max.x + pad &&
-    pt.y > box.min.y - pad &&
-    pt.y < box.max.y + pad &&
-    pt.z > box.min.z - pad &&
-    pt.z < box.max.z + pad
-  );
-}
-
-function horizDistToBox(x: number, z: number, box: AabbBox): number {
-  const cx = Math.max(box.min.x, Math.min(box.max.x, x));
-  const cz = Math.max(box.min.z, Math.min(box.max.z, z));
-  return Math.hypot(x - cx, z - cz);
-}
+const classicRoutes = PREAIM_ROUTES.filter(r => ['ascent', 'bind', 'haven'].includes(r.mapId));
 
 describe('Valorant Multi-Map Pre-Aim Registry & Bilingual Metadata', () => {
   it('ships all 12 official Valorant maps and 30 Attack/Defense routes (15 Attack + 15 Defense)', () => {
@@ -70,7 +64,6 @@ describe('Valorant Multi-Map Pre-Aim Registry & Bilingual Metadata', () => {
     expect(PREAIM_ROUTES.filter((r) => r.side === 'attack')).toHaveLength(15);
     expect(PREAIM_ROUTES.filter((r) => r.side === 'defense')).toHaveLength(15);
 
-    let totalAngles = 0;
     for (const map of PREAIM_MAPS) {
       const mapRoutes = getPreaimRoutesForMap(map.id);
       const attackRoutes = getPreaimRoutesForMap(map.id, 'attack');
@@ -81,13 +74,9 @@ describe('Valorant Multi-Map Pre-Aim Registry & Bilingual Metadata', () => {
       expect(getPreaimMapById(map.id).id).toBe(map.id);
       for (const route of mapRoutes) {
         expect(getPreaimRouteById(route.id).id).toBe(route.id);
-        expect(route.angles.length).toBeGreaterThanOrEqual(6);
-        expect(route.angles.length).toBeLessThanOrEqual(7);
-        totalAngles += route.angles.length;
       }
     }
 
-    expect(totalAngles).toBe(184);
   });
 
   it('enforces complete zh-CN / en-US metadata with zero CJK characters in English strings', () => {
@@ -108,80 +97,12 @@ describe('Valorant Multi-Map Pre-Aim Registry & Bilingual Metadata', () => {
       expect(CJK_REGEX.test(map.regionEn)).toBe(false);
     }
 
-    for (const route of PREAIM_ROUTES) {
-      expect(HAS_HAN_REGEX.test(route.nameZh)).toBe(true);
-      expect(HAS_HAN_REGEX.test(route.calloutZh)).toBe(true);
-      expect(HAS_HAN_REGEX.test(route.summaryZh)).toBe(true);
-
-      for (const enField of [route.nameEn, route.calloutEn, route.summaryEn]) {
-        expect(enField.trim().length).toBeGreaterThan(2);
-        expect(CJK_REGEX.test(enField)).toBe(false);
-      }
-
-      for (const wp of route.waypoints) {
-        expect(HAS_HAN_REGEX.test(wp.nameZh)).toBe(true);
-        expect(wp.nameEn.trim().length).toBeGreaterThan(2);
-        expect(CJK_REGEX.test(wp.nameEn)).toBe(false);
-      }
-
-      for (const box of route.boxes) {
-        if (box.labelEn) {
-          expect(CJK_REGEX.test(box.labelEn)).toBe(false);
-        }
-      }
-
-      for (const zone of route.floorZones) {
-        if (zone.labelEn) {
-          expect(CJK_REGEX.test(zone.labelEn)).toBe(false);
-        }
-      }
-
-      for (const ramp of route.ramps) {
-        if (ramp.labelEn) {
-          expect(CJK_REGEX.test(ramp.labelEn)).toBe(false);
-        }
-      }
-
-      for (const angle of route.angles) {
-        expect(HAS_HAN_REGEX.test(angle.nameZh)).toBe(true);
-        expect(HAS_HAN_REGEX.test(angle.calloutZh)).toBe(true);
-        expect(HAS_HAN_REGEX.test(angle.tipZh)).toBe(true);
-
-        for (const enField of [angle.nameEn, angle.calloutEn, angle.tipEn]) {
-          expect(enField.trim().length).toBeGreaterThan(1);
-          expect(CJK_REGEX.test(enField)).toBe(false);
-        }
-      }
-
-      for (const probe of route.overPeekProbes) {
-        expect(HAS_HAN_REGEX.test(probe.descriptionZh)).toBe(true);
-        expect(CJK_REGEX.test(probe.descriptionEn)).toBe(false);
-      }
-    }
   });
 
-  it('includes signature Valorant elevations (Heaven 2.5m/2.6m/2.65m, Sunken Pit, Sloped Ramp) and all 3 stances', () => {
-    const stancesSeen = new Set<string>();
-    for (const r of PREAIM_ROUTES) {
-      for (const a of r.angles) stancesSeen.add(a.stance);
-    }
-    expect(stancesSeen).toEqual(new Set(['standing', 'crouch', 'head_glitch']));
-
-    const ascentA = getPreaimRouteById('ascent-a-main');
-    expect(ascentA.angles.some((a) => a.calloutEn === 'Heaven Rafters' && a.position[1] === 2.5)).toBe(true);
-    expect(ascentA.angles.some((a) => a.calloutEn === 'Hell' && a.stance === 'head_glitch')).toBe(true);
-
-    const ascentB = getPreaimRouteById('ascent-b-main');
-    expect(ascentB.angles.some((a) => a.position[1] < -0.5)).toBe(true);
-
-    const bindA = getPreaimRouteById('bind-a-short');
-    expect(bindA.angles.some((a) => a.calloutEn === 'Heaven Tower' && a.position[1] === 2.6)).toBe(true);
-    expect(bindA.angles.some((a) => a.calloutEn === 'Truck' && a.stance === 'head_glitch')).toBe(true);
-
-    const havenA = getPreaimRouteById('haven-a-long');
-    expect(havenA.ramps.length).toBeGreaterThanOrEqual(1);
-    expect(havenA.angles.some((a) => a.calloutEn === 'Heaven Window' && a.position[1] === 2.65)).toBe(true);
-  });
+  it.each(PREAIM_ROUTES.filter(r => r.side === 'attack' || !classicRoutes.includes(r)))(
+    '$id satisfies the shared route contract', route => {
+      assertAuthenticRouteInvariants(route, classicRoutes.includes(route) ? 0.43 : undefined);
+    });
 });
 
 describe('3D Geometry Clearance, Progressive Sightlines & Over-Peek Physics', () => {
@@ -200,113 +121,6 @@ describe('3D Geometry Clearance, Progressive Sightlines & Over-Peek Physics', ()
     expect(segmentIntersectsAabb([-3, 1, -2], [3, 1, -2], box)).toBe(false);
     // Parallel to X axis piercing through box
     expect(segmentIntersectsAabb([-3, 1, -5.5], [3, 1, -5.5], box)).toBe(true);
-  });
-
-  it('guarantees zero defender heads or player peek/spawn positions are embedded inside solid coverBoxes', () => {
-    for (const route of PREAIM_ROUTES) {
-      const coverBoxes = computeRouteCoverBoxes(route);
-      expect(coverBoxes.length).toBeGreaterThan(4);
-
-      // Player spawn clearance
-      const [sx, sy, sz] = route.playerSpawn;
-      expect(sy).toBeCloseTo(getFloorElevationAt(route, sx, sz), 4);
-      for (const box of coverBoxes) {
-        expect(horizDistToBox(sx, sz, box)).toBeGreaterThan(0.42);
-      }
-
-      // Waypoint floor heights & wall clearance
-      for (const wp of route.waypoints) {
-        const [wx, wy, wz] = wp.position;
-        expect(wy).toBeCloseTo(getFloorElevationAt(route, wx, wz), 4);
-        for (const box of coverBoxes) {
-          expect(horizDistToBox(wx, wz, box)).toBeGreaterThan(0.35);
-        }
-      }
-
-      // Defender head clearance (0.13m head sphere radius) & safe/peek spot clearance
-      for (const angle of route.angles) {
-        const head = getDefenderHeadPosition(angle);
-        const expectedOffset = angle.stance === 'crouch' ? 1.08 : 1.56;
-        expect(head.y).toBeCloseTo(angle.position[1] + expectedOffset, 5);
-
-        for (const box of coverBoxes) {
-          expect(
-            pointInsideExpandedBox(head, box, 0.13),
-            `Defender head ${angle.id} embedded in cover box on ${route.id}`,
-          ).toBe(false);
-          expect(
-            horizDistToBox(angle.safePos[0], angle.safePos[2], box),
-            `safePos of ${angle.id} collides with cover`,
-          ).toBeGreaterThan(0.35);
-          expect(
-            horizDistToBox(angle.peekPos[0], angle.peekPos[2], box),
-            `peekPos of ${angle.id} collides with cover`,
-          ).toBeGreaterThan(0.35);
-        }
-      }
-    }
-  });
-
-  it('verifies progressive sightline unlocking & tight-slice isolation across all 6 routes and all 40 angles', () => {
-    for (const route of PREAIM_ROUTES) {
-      const coverBoxes = computeRouteCoverBoxes(route);
-      let prevWaypointIdx = 0;
-
-      route.angles.forEach((angle, idx) => {
-        expect(angle.order).toBe(idx + 1);
-        expect(angle.waypointIndex).toBeGreaterThanOrEqual(prevWaypointIdx);
-        expect(angle.waypointIndex).toBeLessThan(route.waypoints.length);
-        prevWaypointIdx = angle.waypointIndex;
-
-        const wp = route.waypoints[angle.waypointIndex];
-        // Verify stepping from safePos to peekPos moves positively along waypoint.peekVector
-        const stepX = angle.peekPos[0] - angle.safePos[0];
-        const stepZ = angle.peekPos[2] - angle.safePos[2];
-        const dot = stepX * wp.peekVector[0] + stepZ * wp.peekVector[2];
-        expect(
-          dot,
-          `${angle.id} peek step should align with waypoint ${wp.id} peekVector`,
-        ).toBeGreaterThan(0.2);
-
-        const headPos = getDefenderHeadPosition(angle);
-        const safeEye = getPlayerEyeAt(route, angle.safePos[0], angle.safePos[2]);
-        const peekEye = getPlayerEyeAt(route, angle.peekPos[0], angle.peekPos[2]);
-
-        // 1. MUST be occluded before peeking from safePos
-        expect(
-          hasLineOfSight(safeEye, headPos, coverBoxes),
-          `Expected ${angle.id} (${route.id}) to be OCCLUDED from safePos`,
-        ).toBe(false);
-
-        // 2. MUST become visible when stepping out to peekPos
-        expect(
-          hasLineOfSight(peekEye, headPos, coverBoxes),
-          `Expected ${angle.id} (${route.id}) to be VISIBLE from peekPos`,
-        ).toBe(true);
-
-        // 3. True 3D head-glitch check: head is visible, torso (baseY + 1.00m) is occluded by cover!
-        if (angle.stance === 'head_glitch') {
-          const chestPos = {
-            x: angle.position[0],
-            y: angle.position[1] + 1.0,
-            z: angle.position[2],
-          };
-          expect(
-            hasLineOfSight(peekEye, chestPos, coverBoxes),
-            `Expected ${angle.id} torso to be occluded by head-glitch cover`,
-          ).toBe(false);
-        }
-
-        // 4. Tight-slice discipline: when prior angles [0..idx-1] are cleared, tight peekPos exposes ONLY this angle!
-        const remainingAngles = route.angles.slice(idx);
-        const exposure = evaluateOverPeekExposure(peekEye, remainingAngles, coverBoxes);
-        expect(
-          exposure.exposedAngleIds,
-          `Tight peek for ${angle.id} should isolate [${angle.id}] without over-peeking later angles`,
-        ).toEqual([angle.id]);
-        expect(exposure.isOverPeek).toBe(false);
-      });
-    }
   });
 
   it('triggers Over-Peek penalty (isOverPeek = true) when wide-swinging past cover into >= 2 uncleared angles', () => {
@@ -388,33 +202,197 @@ describe('decomposePreaimError & getFloorElevationAt Math', () => {
     expect(flatAtHeaven.horizDeg).toBeCloseTo(0, 4);
   });
 
-  it('interpolates walkable ramps and sunken pits smoothly with zero cliff discontinuities', () => {
-    const havenA = getPreaimRouteById('haven-a-long');
-    expect(getFloorElevationAt(havenA, 0, 0)).toBe(0);
-    expect(getFloorElevationAt(havenA, 0, -10.6)).toBeCloseTo(0, 5);
-    expect(getFloorElevationAt(havenA, 0, -11.8)).toBeCloseTo(0.475, 5);
-    expect(getFloorElevationAt(havenA, 0, -13.0)).toBeCloseTo(0.95, 5);
-    expect(getFloorElevationAt(havenA, 2.0, -14.5)).toBeCloseTo(0.95, 5);
-    expect(getFloorElevationAt(havenA, 0, -17.1)).toBeCloseTo(0.475, 5);
-    expect(getFloorElevationAt(havenA, 0, -19.0)).toBe(0);
-
-    // Continuity sweep along z = +2 .. -22 in 0.1m increments (max step <= 0.06m)
-    let prevY = getFloorElevationAt(havenA, 1.0, 2.0);
-    for (let z = 1.9; z >= -22.0; z -= 0.1) {
-      const curY = getFloorElevationAt(havenA, 1.0, z);
-      expect(Math.abs(curY - prevY)).toBeLessThan(0.06);
-      prevY = curY;
+  it('renders both ramp axes at the same endpoint heights as movement', () => {
+    for (const slopeAxis of ['x', 'z'] as const) {
+      for (const rise of [-2, 2]) {
+        const ramp = {
+          id: 'test-ramp', slopeAxis, xRange: [-2, 4], zRange: [-3, 5],
+          yAtMin: -1, yAtMax: -1 + rise
+        } as const;
+        const route = { ...PREAIM_ROUTES[0], ramps: [ramp], floorZones: [] };
+        const handle = buildPreaimMapScene(route, DEFAULT_SETTINGS.scene);
+        try {
+          const mesh = handle.group.getObjectByName('test-ramp-deck') as THREE.Mesh;
+          mesh.updateWorldMatrix(true, false);
+          const pos = mesh.geometry.getAttribute('position');
+          for (let i = 0; i < pos.count; i++) {
+            const p = new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+            const coord = p[slopeAxis], range = slopeAxis === 'x' ? ramp.xRange : ramp.zRange;
+            const endpoint = Math.abs(coord - range[0]) < 0.001 ? 0 : 1;
+            expect(coord).toBeCloseTo(range[endpoint], 5);
+            expect(p.y).toBeCloseTo(endpoint ? ramp.yAtMax : ramp.yAtMin, 5);
+          }
+          expect(getFloorElevationAt(route, 1, 1)).toBeCloseTo(-1 + rise / 2, 6);
+        } finally { handle.dispose(); }
+      }
     }
-
-    // Ascent B sunken site pit (-0.85m)
-    const ascentB = getPreaimRouteById('ascent-b-main');
-    expect(getFloorElevationAt(ascentB, 0, -15.5)).toBeCloseTo(0, 5);
-    expect(getFloorElevationAt(ascentB, 0, -17.0)).toBeCloseTo(-0.425, 5);
-    expect(getFloorElevationAt(ascentB, 0, -18.5)).toBeCloseTo(-0.85, 5);
-    expect(getFloorElevationAt(ascentB, -1.0, -21.0)).toBeCloseTo(-0.85, 5);
   });
 
-  it('builds and disposes headless Three.js greybox scenes cleanly for all 6 routes', () => {
+  it('retains base floor between separated pits and leaves the connecting ramp mouth open', () => {
+    const route = {
+      ...PREAIM_ROUTES[0], boxes: [], roofRects: [],
+      arenaBounds: { xMin: -8, xMax: 8, zMin: -8, zMax: 8, ceilingY: 6 },
+      floorZones: [
+        { id: 'west', xRange: [-6, -3], zRange: [-2, 2], elevationY: -2 },
+        { id: 'east', xRange: [3, 6], zRange: [-2, 2], elevationY: -1 },
+      ] as const,
+      ramps: [{ id: 'entry', slopeAxis: 'z', xRange: [-5, -4], zRange: [2, 5], yAtMin: -2, yAtMax: 0 }] as const
+    };
+    const handle = buildPreaimMapScene(route, DEFAULT_SETTINGS.scene);
+    try {
+      handle.group.updateMatrixWorld(true);
+      const ray = new THREE.Raycaster();
+      for (const [x, z, height] of [[-4.5, 0, -2], [0, 0, 0], [4.5, 0, -1], [-4.5, 3.5, -1]]) {
+        ray.set(new THREE.Vector3(x, 4, z), new THREE.Vector3(0, -1, 0));
+        expect(ray.intersectObjects(handle.envMeshes)[0].point.y).toBeCloseTo(height, 4);
+      }
+      ray.set(new THREE.Vector3(-4.5, -1, 1.8), new THREE.Vector3(0, 0, 1));
+      expect(ray.intersectObjects(handle.envMeshes).some(hit => hit.distance < 0.5)).toBe(false);
+    } finally { handle.dispose(); }
+  });
+
+  it('matches compound portal, room, tier, truck and pillar silhouettes to their solid AABBs', () => {
+    const origin = [0, 1, 0] as const;
+    for (const axis of ['x', 'z'] as const) {
+      const opts = { id: 'landmark', origin, axis };
+      const through = (offset: number): readonly [Vec3Tuple, Vec3Tuple] => axis === 'z'
+        ? [[offset, 2.5, -6], [offset, 2.5, 6]] as const : [[-6, 2.5, offset], [6, 2.5, offset]] as const;
+      for (const build of [createArchwayPortalBoxes, createHollowTubeContainerBoxes]) {
+        const parts = build(opts);
+        const boxes = computeRouteCoverBoxes({ ...PREAIM_ROUTES[0], floorZones: [], boxes: parts });
+        expect(boxes).toHaveLength(3);
+        expect(hasLineOfSight(...through(0), boxes)).toBe(true);
+        expect(hasLineOfSight(...through(1.28), boxes)).toBe(false);
+        expect(parts[2].center[1] - parts[2].size[1] / 2).toBeGreaterThanOrEqual(3.25);
+        expect(parts[2].minimapRole).toBe('roof');
+      }
+      const room = createEnclosedRoomBoxes(opts);
+      const scene = buildPreaimMapScene({ ...PREAIM_ROUTES[0], ...room }, DEFAULT_SETTINGS.scene);
+      try {
+        const roof = scene.group.getObjectByName(room.roofRects[0].id)!;
+        expect(new THREE.Box3().setFromObject(roof).min.y).toBeCloseTo(4.2, 5);
+        const end = axis === 'x' ? [6, 2, 0] as const : [0, 2, 6] as const;
+        expect(hasLineOfSight([0, 2, 0], end, scene.coverBoxes)).toBe(true);
+        const back = axis === 'x' ? [-6, 2, 0] as const : [0, 2, -6] as const;
+        expect(hasLineOfSight([0, 2, 0], back, scene.coverBoxes)).toBe(false);
+      } finally { scene.dispose(); }
+    }
+    const opts = { id: 'landmark', origin };
+    const cover = (boxes: ReturnType<typeof createVehicleTruckBoxes>) =>
+      computeRouteCoverBoxes({ ...PREAIM_ROUTES[0], floorZones: [], boxes });
+    const pyramid = cover(createSteppedPyramidBoxes(opts));
+    expect(pyramid).toHaveLength(3);
+    expect(hasLineOfSight([1.3, 1.5, -5], [1.3, 1.5, 5], pyramid)).toBe(false);
+    expect(hasLineOfSight([1.3, 3, -5], [1.3, 3, 5], pyramid)).toBe(true);
+    const truck = cover(createVehicleTruckBoxes(opts));
+    expect(hasLineOfSight([-3, 2.5, 1], [3, 2.5, 1], truck)).toBe(true);
+    expect(hasLineOfSight([-3, 2.3, 1], [3, 2.3, 1], truck)).toBe(false);
+    expect(hasLineOfSight([-3, 3, -1.6], [3, 3, -1.6], truck)).toBe(false);
+    const pillar = cover(createOctagonalPillarBoxes(opts));
+    expect(hasLineOfSight([1.4, 0, 1.4], [1.4, 6, 1.4], pillar)).toBe(true);
+    expect(hasLineOfSight([0, 0, 1.4], [0, 6, 1.4], pillar)).toBe(false);
+  });
+
+  it('reuses surface textures across scenes and relocalizes an oriented placard in place', () => {
+    const paint = {
+      fillRect: vi.fn(), strokeRect: vi.fn(), clearRect: vi.fn(), beginPath: vi.fn(),
+      moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn(), fillText: vi.fn(),
+    };
+    vi.stubGlobal('document', { createElement: () => ({ getContext: () => paint }) });
+    try {
+      const route = { ...PREAIM_ROUTES[0], boxes: [{
+        id: 'door', kind: 'wall', surface: 'brick', visualArchetype: 'blast_door',
+        center: [0, 2, 0], size: [2, 4, 1], labelZh: '门', labelEn: 'Door',
+        labelFacingYawRad: -Math.PI / 2,
+      }] as const };
+      const scene = buildPreaimMapScene(route, DEFAULT_SETTINGS.scene, { language: 'zh-CN' });
+      const wall = scene.group.getObjectByName('door') as THREE.Mesh<THREE.BoxGeometry, THREE.MeshStandardMaterial>;
+      const texture = wall.material.map!;
+      const disposed = vi.fn();
+      texture.addEventListener('dispose', disposed);
+      try {
+        const placards = scene.group.getObjectByName('preaim-placards')!;
+        const label = placards.children.find(child => child.userData.placardText === '门 · Door')!;
+        expect(label.rotation.y).toBeCloseTo(-Math.PI / 2);
+        expect(label.position.x).toBeLessThan(-1);
+        scene.updateTeachingState({ language: 'en-US' });
+        expect(label.userData.placardText).toBe('Door');
+        expect(placards.userData.placardTexts.join(' ')).not.toMatch(CJK_REGEX);
+        scene.updateSceneColors({ ...DEFAULT_SETTINGS.scene, floorColor: '#FFFFFF', wallColor: '#FFFFFF' });
+        expect(wall.material.color.getHexString()).toBe('c9bba6');
+      } finally { scene.dispose(); }
+      expect(disposed).not.toHaveBeenCalled();
+      const next = buildPreaimMapScene(route, DEFAULT_SETTINGS.scene);
+      try {
+        const other = next.group.getObjectByName('door') as typeof wall;
+        expect(other.material.map).toBe(texture);
+      } finally {
+        texture.removeEventListener('dispose', disposed);
+        next.dispose();
+      }
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('draws the live camera cone, caches the open portal footprint and conceals exam angles', () => {
+    const floor = { scale: vi.fn(), fillRect: vi.fn(), strokeRect: vi.fn(), setLineDash: vi.fn() };
+    const layer = { getContext: () => floor };
+    const createElement = vi.fn(() => layer);
+    vi.stubGlobal('document', { createElement });
+    try {
+      const route = {
+        ...PREAIM_ROUTES[0], boxes: createArchwayPortalBoxes({ id: 'arch', origin: [0, 0, 0] }),
+        ramps: [], floorZones: []
+      };
+      const paint = {
+        setTransform: vi.fn(), clearRect: vi.fn(), drawImage: vi.fn(), beginPath: vi.fn(),
+        moveTo: vi.fn(), arc: vi.fn(), closePath: vi.fn(), fill: vi.fn(), fillText: vi.fn()
+      };
+      const ctx = paint as unknown as CanvasRenderingContext2D;
+      const state: LivePreaimHudState = {
+        routeId: route.id, teachingMode: true,
+        currentAngleIndex: 1, totalAngles: route.angles.length, clearedCount: 1, repsCompleted: 0,
+        activeWaypointIndex: 0, isOverPeek: false, overPeekCount: 0, lastError: null,
+        clearedAngleIds: [route.angles[0].id], playerYawRad: Math.PI / 2, playerX: 0, playerZ: 0
+      };
+      const props = { route, state, lang: 'en-US' as const, teachingMode: true, actualHfovDeg: 90 };
+      drawPreaimMinimap(ctx, props);
+      // Ground footprint and both uprights are present; the lintel never fills the doorway.
+      expect(floor.fillRect).toHaveBeenCalledTimes(3);
+      const [, , radius, start, end] = paint.arc.mock.calls[0];
+      expect(radius).toBe(23);
+      expect((start + end) / 2).toBeCloseTo(-Math.PI);
+      expect(end - start).toBeCloseTo(Math.PI / 2);
+      expect(paint.fillText.mock.calls.map(([text]) => text)).toContain('✓');
+      expect(paint.fillText.mock.calls.flat().join(' ')).toContain(route.angles[1].calloutEn);
+      expect(paint.fillText.mock.calls.flat().join(' ')).not.toMatch(CJK_REGEX);
+      drawPreaimMinimap(ctx, { ...props, state: { ...state, playerX: 1, playerZ: -1 } });
+      expect(createElement).toHaveBeenCalledTimes(1);
+      const [x0, y0] = paint.moveTo.mock.calls[0], [x1, y1] = paint.moveTo.mock.calls[1];
+      expect(x1).toBeGreaterThan(x0);
+      expect(y1).toBeLessThan(y0);
+      expect(x1 - x0).toBeCloseTo(y0 - y1);
+      paint.fillText.mockClear();
+      paint.arc.mockClear();
+      drawPreaimMinimap(ctx, { ...props, teachingMode: false });
+      expect(paint.fillText).not.toHaveBeenCalled();
+      expect(paint.arc).toHaveBeenCalledTimes(3); // FOV cone and two-tone player dot
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('renders a localized tactical minimap without exam spoilers', () => {
+    const route = PREAIM_ROUTES[0];
+    for (const teachingMode of [true, false]) {
+      const html = renderToStaticMarkup(React.createElement(PreaimMinimap, {
+        route, lang: 'en-US', teachingMode, actualHfovDeg: 103,
+      }));
+      expect(html).toContain('<canvas');
+      expect(html).toContain('Tactical minimap');
+      expect(html).not.toMatch(CJK_REGEX);
+      if (!teachingMode) expect(html).not.toContain(route.angles[0].calloutEn);
+    }
+  });
+
+  it('builds and disposes headless Three.js greybox scenes cleanly for all routes', () => {
     for (const route of PREAIM_ROUTES) {
       const sceneHandle = buildPreaimMapScene(route, DEFAULT_SETTINGS.scene, {
         teachingMode: true,
@@ -467,11 +445,12 @@ describe('decomposePreaimError & getFloorElevationAt Math', () => {
     );
 
     expect(zhHtml).toContain('亚海悬城');
-    expect(zhHtml).toContain('A 大进点');
+    const ascent = getPreaimRouteById('ascent-a-main');
+    expect(zhHtml).toContain(ascent.nameZh);
     expect(zhHtml).toContain('教学模式');
     expect(zhHtml).toContain('考核模式');
-    expect(zhHtml).toContain('4 / 7');
-    expect(zhHtml).toContain('发电机侧 Generator');
+    expect(zhHtml).toContain('4 / ' + ascent.angles.length);
+    expect(zhHtml).toContain(ascent.angles[3].calloutEn);
     expect(zhHtml).toContain('H: +1.2°');
     expect(zhHtml).toContain('V: -0.4°');
     expect(zhHtml).toContain('拉身位过大 · 同时暴露 2 个架点');
@@ -491,14 +470,161 @@ describe('decomposePreaimError & getFloorElevationAt Math', () => {
     );
 
     expect(enHtml).toContain('Bind');
-    expect(enHtml).toContain('A Short Push');
+    const bind = getPreaimRouteById('bind-a-short');
+    expect(enHtml).toContain(bind.nameEn);
     expect(enHtml).toContain('Teaching');
     expect(enHtml).toContain('Exam');
-    expect(enHtml).toContain('3 / 6');
-    expect(enHtml).toContain('Truck');
+    expect(enHtml).toContain('2 / ' + bind.angles.length);
+    expect(enHtml).toContain('Exam Blind · Clear Remaining Angles');
+    expect(enHtml).not.toContain(bind.angles[2].calloutEn);
     expect(enHtml).toContain('H: -2.1°');
     expect(enHtml).toContain('V: +1.3°');
     expect(enHtml).toContain('OVER-PEEK (3 ANGLES)');
     expect(CJK_REGEX.test(enHtml)).toBe(false);
   });
 });
+
+describe('Classic site topology', () => {
+  it('opens Wine on the right and Tree on the left, then clears the site in one continuous left strafe', () => {
+    const route = getPreaimRouteById('ascent-a-main');
+    expect(route.angles.map(a => a.calloutEn)).toEqual([
+      'Wine', 'Tree Door', 'Door Switch', 'Generator', 'Hell', 'Heaven Rafters', 'Dice',
+    ]);
+    expect(route.angles[0].position[0]).toBeGreaterThan(5);
+    expect(route.angles[1].position[0]).toBeLessThan(-4);
+    for (const [index, angle] of route.angles.slice(1).entries()) {
+      expect(angle.peekPos[0]).toBeLessThan(angle.safePos[0]);
+      expect(angle.peekPos[2]).toBe(angle.safePos[2]);
+      if (index > 0) expect(angle.safePos).toEqual(route.angles[index].peekPos);
+    }
+    const covered = (x: number, z: number) => route.roofRects?.some(r =>
+      x >= r.xRange[0] && x <= r.xRange[1] && z >= r.zRange[0] && z <= r.zRange[1]);
+    expect(covered(2, -4)).toBe(true);
+    expect(covered(7, -7)).toBe(true);
+    expect(covered(-1, -17)).toBe(false);
+  });
+
+  it.each(['bind-b-long', 'bind-b-defense'] as const)('%s keeps both ends of Tube open below the roof', id => {
+    const route = getPreaimRouteById(id);
+    const roof = route.boxes.find(b => b.id.endsWith('tube-lintel'))!;
+    const [x, y, z] = roof.center;
+    expect(roof.solidCover).toBe(true);
+    expect(roof.minimapRole).toBe('roof');
+    expect(getFloorElevationAt(route, x, z)).toBe(0.25);
+    expect(y - roof.size[1] / 2).toBeGreaterThanOrEqual(2.5);
+    const covers = computeRouteCoverBoxes(route);
+    for (const offset of [-0.75, 0, 0.75]) {
+      expect(hasLineOfSight([x + offset, 1.83, z + 3], [x + offset, 1.83, z - 3], covers)).toBe(true);
+    }
+    expect(hasLineOfSight([x - 2, 1.83, z], [x + 2, 1.83, z], covers)).toBe(false);
+    const window = route.angles.find(a => a.calloutEn.includes('Hookah'))!;
+    expect(window.position[1]).toBe(1.45);
+    expect(Math.sign(window.position[0])).toBe(route.side === 'attack' ? 1 : -1);
+  });
+
+  it.each([
+    ['ascent-a-main', 'main-arch'], ['ascent-b-main', 'b-main'],
+    ['bind-a-short', 'short-choke'], ['bind-b-long', 'garden-arch'],
+    ['haven-a-long', 'ramp-crest'], ['haven-c-long', 'long-choke'],
+    ['ascent-a-retake', 'garden-arch'], ['ascent-b-retake', 'market-door'],
+    ['bind-a-defense', 'ct-ground'], ['bind-b-defense', 'hall-east-arch'],
+    ['bind-b-defense', 'hall-west-arch'], ['haven-a-defense', 'a-link'], ['haven-c-defense', 'c-link'],
+  ] as const)('%s keeps the %s entry open across at least 1.8m', (id, arch) => {
+    const route = getPreaimRouteById(id);
+    const lintel = route.boxes.find(b => b.id === id + '-' + arch + '-lintel')!;
+    const [x, y, z] = lintel.center;
+    const floor = getFloorElevationAt(route, x, z);
+    expect(y - lintel.size[1] / 2 - floor).toBeGreaterThanOrEqual(2.25);
+    expect(lintel.solidCover).toBe(true);
+    const boxes = computeRouteCoverBoxes(route);
+    for (const offset of [-0.9, 0, 0.9]) {
+      expect(hasLineOfSight([x + offset, floor + 1, z + 0.4], [x + offset, floor + 1, z - 0.4], boxes)).toBe(true);
+    }
+  });
+
+  it('climbs from lower A Long and keeps the separate Sewer entrance left of the shrine', () => {
+    const route = getPreaimRouteById('haven-a-long');
+    expect(getFloorElevationAt(route, 5, -6)).toBe(-0.75);
+    expect(getFloorElevationAt(route, 5, -9)).toBe(-0.375);
+    expect(getFloorElevationAt(route, 5, -12)).toBe(0);
+    const sewer = route.angles.find(a => a.calloutEn === 'Sewer Exit')!;
+    expect(sewer.position[0]).toBeLessThan(-6);
+    expect(getFloorElevationAt(route, sewer.position[0], sewer.position[2])).toBe(-0.65);
+  });
+
+  it.each(classicRoutes)('$id can reach every authored position from spawn and walk each tight slice', route => {
+    assertConnectedApproach(route);
+  });
+
+  it.each(classicRoutes)('$id keeps rendered floors, ramps and platforms out of every tight head sightline', route => {
+    const scene = buildPreaimMapScene(route, DEFAULT_SETTINGS.scene);
+    try {
+      scene.group.updateMatrixWorld(true);
+      const ray = new THREE.Raycaster();
+      for (const angle of route.angles) {
+        const from = new THREE.Vector3(...angle.peekPos);
+        from.y += PREAIM_PLAYER_EYE_HEIGHT;
+        const head = getDefenderHeadPosition(angle);
+        const direction = new THREE.Vector3(head.x, head.y, head.z).sub(from);
+        ray.far = direction.length() - 0.01;
+        ray.set(from, direction.normalize());
+        expect(ray.intersectObjects(scene.envMeshes).map(hit => hit.object.name), angle.calloutEn).toEqual([]);
+        const torso = new THREE.Vector3(...angle.position);
+        torso.y += 1;
+        expect(scene.coverBoxes.some(b => b.containsPoint(torso)), angle.calloutEn).toBe(false);
+        if (angle.stance === 'head_glitch') {
+          const lowCover = scene.coverBoxes.filter(b => Math.abs(b.max.y - angle.position[1] - 1.4) < 0.001);
+          expect(hasLineOfSight(from, torso, lowCover), angle.calloutEn).toBe(false);
+        }
+      }
+    } finally { scene.dispose(); }
+  });
+});
+
+/** Flood-fill with a player-sized disc. Sample edges too, so a thin wall or cliff can't join two cells. */
+function assertConnectedApproach(route: PreaimMapRoute) {
+  const boxes = computeRouteCoverBoxes(route);
+  const { xMin, xMax, zMin, zMax } = route.arenaBounds;
+  const step = 0.25;
+  const cols = Math.ceil((xMax - xMin) / step);
+  const rows = Math.ceil((zMax - zMin) / step);
+  const cell = (x: number, z: number) => Math.round((z - zMin) / step) * cols + Math.round((x - xMin) / step);
+  const xAt = (k: number) => xMin + (k % cols) * step;
+  const zAt = (k: number) => zMin + Math.floor(k / cols) * step;
+  const standable = (x: number, z: number, y: number) =>
+    x >= xMin + 0.43 && x <= xMax - 0.43 && z >= zMin + 0.43 && z <= zMax - 0.43 &&
+    boxes.every(b => b.max.y <= y + 0.36 || b.min.y >= y + 1.72 ||
+      Math.hypot(Math.max(b.min.x - x, 0, x - b.max.x), Math.max(b.min.z - z, 0, z - b.max.z)) >= 0.43);
+  const canWalk = (x: number, z: number, tx: number, tz: number) => {
+    const steps = Math.max(1, Math.ceil(Math.hypot(tx - x, tz - z) / 0.125));
+    let previousY = getFloorElevationAt(route, x, z);
+    for (let i = 1; i <= steps; i++) {
+      const sx = x + (tx - x) * i / steps, sz = z + (tz - z) * i / steps;
+      const y = getFloorElevationAt(route, sx, sz);
+      if (!standable(sx, sz, y) || Math.abs(y - previousY) > 0.36) return false;
+      previousY = y;
+    }
+    return true;
+  };
+  const [sx, , sz] = route.playerSpawn;
+  const queue = [cell(sx, sz)];
+  const reached = new Set(queue);
+  expect(canWalk(sx, sz, xAt(queue[0]), zAt(queue[0]))).toBe(true);
+  for (let i = 0; i < queue.length; i++) {
+    const k = queue[i];
+    for (const n of [k - cols, k + cols, k - 1, k + 1]) {
+      if (n < 0 || n >= cols * rows || reached.has(n) || Math.abs(xAt(k) - xAt(n)) > step) continue;
+      if (canWalk(xAt(k), zAt(k), xAt(n), zAt(n))) { reached.add(n); queue.push(n); }
+    }
+  }
+  const required = [...route.waypoints.map(w => w.position), ...route.overPeekProbes.map(p => p.wideFloorPos)];
+  for (const angle of route.angles) {
+    required.push(angle.safePos, angle.peekPos);
+    expect(canWalk(angle.safePos[0], angle.safePos[2], angle.peekPos[0], angle.peekPos[2]), angle.id).toBe(true);
+  }
+  for (const [x, , z] of required) {
+    const k = cell(x, z);
+    expect([k, k - 1, k + 1, k - cols, k + cols].some(n =>
+      reached.has(n) && canWalk(xAt(n), zAt(n), x, z)), 'unreachable ' + [x, z]).toBe(true);
+  }
+}

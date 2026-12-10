@@ -22,7 +22,7 @@ import {
   getDailyChallengeSeed,
   normalizeSeedCode,
 } from '../../core/prng';
-import type { PreaimRouteId } from '../../core/preaimMaps';
+import { getPreaimRouteById, type PreaimRouteId } from '../../core/preaimMaps';
 import {
   normalizePrimaryScopeMode,
   type PrimaryScopeInputMode,
@@ -47,6 +47,7 @@ import type {
   TunerSessionState,
 } from '../../core/types';
 import { CrosshairOverlay } from '../common/CrosshairOverlay';
+import { PreaimMinimap } from '../common/PreaimMinimap';
 import { PreaimRouteBar } from '../common/PreaimRouteBar';
 
 const SPHERE_SIZE_PRESETS = [0.7, 1.0, 1.25, 1.5] as const;
@@ -338,7 +339,7 @@ export function ViewportHud({
   const activePreaimTeaching =
     preaimState?.teachingMode ?? Boolean(settings.training.preaimTeachingMode);
   const showRunningPreaimBar =
-    isPreaimCorridor && (hud.phase === 'running' || hud.phase === 'countdown');
+    isPreaimCorridor && (hud.phase === 'running' || hud.phase === 'paused' || hud.phase === 'countdown');
 
   const showDecisionCue =
     hud.phase === 'running' &&
@@ -661,7 +662,7 @@ export function ViewportHud({
   return (
     <div
       ref={rootRef}
-      className="pointer-events-none absolute inset-0 overflow-hidden select-none"
+      className="@container pointer-events-none absolute inset-0 overflow-hidden select-none"
     >
       {/* Crosshair Overlay: full opacity in active/countdown, faint preview in idle */}
       {(hud.phase === 'running' || hud.phase === 'countdown') && (
@@ -772,7 +773,7 @@ export function ViewportHud({
       )}
 
       {/* Top HUD bar */}
-      <div className="absolute inset-x-4 top-4 z-30 flex items-start justify-between gap-3">
+      <div className={`absolute inset-x-4 top-4 items-start justify-between gap-3 ${showRunningPreaimBar ? 'grid grid-cols-2 @min-[48rem]:grid-cols-[1fr_minmax(0,calc(100%-26rem))_1fr]' : 'flex'} ${isPreaimCorridor && hud.phase === 'paused' ? 'z-[41]' : 'z-30'}`}>
         {/* Top-left: TIME REMAINING + metronome pulse + FPS / RAW INPUT */}
         <div className="flex flex-col items-start gap-2">
           <div className="flex items-start gap-2">
@@ -904,7 +905,7 @@ export function ViewportHud({
           showRunningPreaimBar ||
           showPointerLockRecovery ||
           showDecisionCue) && (
-          <div className="pointer-events-none flex min-w-0 flex-col items-center gap-1.5">
+          <div className={`pointer-events-none flex min-w-0 flex-col items-center gap-1.5 ${showRunningPreaimBar ? 'col-span-2 row-start-2 mx-auto max-w-full @min-[48rem]:col-span-1 @min-[48rem]:col-start-2 @min-[48rem]:row-start-1' : ''}`}>
             {sessionBannerText && (
               <div className="pointer-events-auto flex max-w-[420px] items-center gap-2 rounded-full border border-white/15 bg-[#0B1118]/85 px-3.5 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur-md">
                 <span
@@ -1003,7 +1004,7 @@ export function ViewportHud({
         )}
 
         {/* Top-right: HITS / SHOTS + contextual metrics + fullscreen */}
-        <div className="flex flex-col items-end gap-2">
+        <div className={`flex flex-col items-end gap-2 ${showRunningPreaimBar ? 'col-start-2 row-start-1 @min-[48rem]:col-start-3' : ''}`}>
           <div
             className="min-w-[152px] rounded-lg border border-white/8 bg-[#0A0F15]/75 px-3.5 py-2.5 text-right backdrop-blur-xs"
             style={{ borderTop: '2px solid var(--accent-red)' }}
@@ -1112,6 +1113,10 @@ export function ViewportHud({
               </>
             )}
           </button>
+          {isPreaimCorridor && hud.phase !== 'finished' && (
+            <PreaimMinimap route={getPreaimRouteById(activePreaimRouteId)} lang={lang}
+              teachingMode={activePreaimTeaching} state={preaimState} actualHfovDeg={hud.actualHfovDeg} />
+          )}
         </div>
       </div>
 
@@ -1415,7 +1420,7 @@ export function ViewportHud({
       {hud.phase === 'idle' && !hud.scatterCloudVisible && (
         <div
           className={`pointer-events-none absolute inset-0 z-[25] flex flex-col items-center justify-center bg-gradient-to-b from-[#0A0F15]/25 via-[#0A0F15]/48 to-[#0A0F15]/35 px-6 text-center ${
-            isPreaimCorridor ? 'pt-20 pb-4' : ''
+            isPreaimCorridor ? 'pt-24 pb-4 pr-[172px] xl:pr-[200px]' : ''
           }`}
         >
           <div
@@ -1799,7 +1804,7 @@ export function ViewportHud({
 
       {/* Pause overlay with Zero-Interruption Quick Controls */}
       {hud.phase === 'paused' && (
-        <div className="pointer-events-auto absolute inset-0 z-40 flex flex-col items-center justify-center gap-3 overflow-y-auto bg-[#090D12]/68 p-4 backdrop-blur-[5px]">
+        <div className={`pointer-events-auto absolute inset-0 z-40 flex flex-col items-center justify-center gap-3 overflow-y-auto bg-[#090D12]/68 p-4 backdrop-blur-[5px] ${isPreaimCorridor ? 'pr-[172px] xl:pr-[200px]' : ''}`}>
           {isPreaimCorridor && !isTunerTrial && (
             <PreaimRouteBar
               lang={lang}

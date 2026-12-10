@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 import {
   DEFAULT_PREAIM_ROUTE_ID,
+  PREAIM_BIOMES,
   getPreaimRouteById,
   type PreaimMapRoute,
 } from '../core/preaimMaps';
 import type { ArenaLayout, SceneSettings } from '../core/types';
 import {
   buildPreaimMapScene,
+  type SceneCoverBox,
   type PreaimMapSceneHandle,
   type PreaimTeachingStateOptions,
 } from './PreaimMapBuilder';
@@ -51,7 +53,7 @@ export class SceneBuilder {
 
   // Raycast surfaces for miss decals & solid cover occlusion boxes
   private envMeshes: THREE.Object3D[] = [];
-  private staticCoverBoxes: THREE.Box3[] = [];
+  private staticCoverBoxes: SceneCoverBox[] = [];
 
   // Multi-map tactical pre-aim greybox route handle
   private preaimMapHandle: PreaimMapSceneHandle | null = null;
@@ -186,6 +188,18 @@ export class SceneBuilder {
       if (this.pillarMat) this.pillarMat.color.set('#281B47');
       if (this.gridMat) this.gridMat.color.set('#6E49B8');
       if (this.crossLineMat) this.crossLineMat.color.set('#B77BFF');
+    } else if (this.currentLayout === 'preaim_corridor') {
+      const biome = PREAIM_BIOMES[this.activePreaimRoute.mapId];
+      this.hemiLight.color.set(biome.hemiSkyHex);
+      this.hemiLight.groundColor.set(biome.hemiGroundHex);
+      this.hemiLight.intensity = 1;
+      this.keyLight.color.set(biome.sunHex);
+      this.keyLight.intensity = biome.sunIntensity;
+      this.ambientLight.color.set(biome.hemiSkyHex);
+      this.ambientLight.intensity = 0.24;
+      this.rimLight.color.set(biome.skyHex);
+      this.rimLight.intensity = 0.4;
+      this.preaimMapHandle?.updateSceneColors(sceneSettings);
     } else {
       const floorCol = new THREE.Color(sceneSettings.floorColor);
       const wallCol = new THREE.Color(sceneSettings.wallColor);
@@ -214,9 +228,7 @@ export class SceneBuilder {
       }
       if (this.gridMat) this.gridMat.color.set(sceneSettings.gridColor);
       if (this.crossLineMat) this.crossLineMat.color.set(sceneSettings.crossLineColor);
-      if (this.preaimMapHandle) {
-        this.preaimMapHandle.updateSceneColors(sceneSettings);
-      }
+
     }
 
     for (const m of this.gridMeshes) {
@@ -229,10 +241,11 @@ export class SceneBuilder {
 
   public getSkyColorHex(sceneSettings: SceneSettings): string {
     if (this.currentLayout === 'iso_duel') return '#0F091C';
+    if (this.currentLayout === 'preaim_corridor') return PREAIM_BIOMES[this.activePreaimRoute.mapId].skyHex;
     return sceneSettings.skyColor;
   }
 
-  public getCoverBoxes(forShooting = false): THREE.Box3[] {
+  public getCoverBoxes(forShooting = false): SceneCoverBox[] {
     if (this.currentLayout === 'iso_duel') {
       // Immediately clear shot occlusion once ordered to lower so opening shots are never eaten
       const shieldActive = forShooting

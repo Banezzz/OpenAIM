@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { assertAuthenticRouteInvariants, verifySegmentHitsCover } from './preaimInvariants';
 import {
   computeRouteCoverBoxes,
   evaluateOverPeekExposure,
@@ -22,45 +23,11 @@ import {
 
 const CJK_REGEX = /[\u3400-\u9FFF\uF900-\uFAFF\u3000-\u303F\uFF00-\uFFEF]/;
 
-/**
- * Independent Kay-Kajiya 3D slab-method segment-vs-AABB verifier to cross-check sightline math.
- */
-function verifySegmentHitsAabb(
-  p0: readonly [number, number, number],
-  p1: readonly [number, number, number],
-  box: AabbLike,
-  eps = 1e-4,
-): boolean {
-  let tMin = eps;
-  let tMax = 1 - eps;
-  const mins = [box.min.x, box.min.y, box.min.z];
-  const maxs = [box.max.x, box.max.y, box.max.z];
-
-  for (let axis = 0; axis < 3; axis++) {
-    const d = p1[axis] - p0[axis];
-    if (Math.abs(d) < 1e-9) {
-      if (p0[axis] < mins[axis] || p0[axis] > maxs[axis]) {
-        return false;
-      }
-    } else {
-      let t1 = (mins[axis] - p0[axis]) / d;
-      let t2 = (maxs[axis] - p0[axis]) / d;
-      if (t1 > t2) {
-        const tmp = t1;
-        t1 = t2;
-        t2 = tmp;
-      }
-      tMin = Math.max(tMin, t1);
-      tMax = Math.min(tMax, t2);
-      if (tMin > tMax) {
-        return false;
-      }
-    }
-  }
-  return tMax >= tMin;
-}
-
 describe('preaimPack1 — Shard 1 Defender Tactical Greybox Routes (Ascent, Bind, Haven)', () => {
+  it.each(ROUTES_PACK_1)('$id satisfies the shared route contract with 0.43m clearance', route => {
+    assertAuthenticRouteInvariants(route, 0.43);
+  });
+
   it('verifies core constants and slab-method segmentIntersectsAabb edge cases', () => {
     expect(PREAIM_PLAYER_EYE_HEIGHT).toBe(1.58);
     expect(PREAIM_BOT_STANDING_HEAD_OFFSET).toBe(1.56);
@@ -112,8 +79,8 @@ describe('preaimPack1 — Shard 1 Defender Tactical Greybox Routes (Ascent, Bind
       'bind-b-defense': {
         mapId: 'bind',
         callouts: [
-          'Back Site',
           'Cubby',
+          'Back Site',
           'Elbow',
           'Garden Arch',
           'Pillar',
@@ -123,7 +90,7 @@ describe('preaimPack1 — Shard 1 Defender Tactical Greybox Routes (Ascent, Bind
       'haven-a-defense': {
         mapId: 'haven',
         callouts: [
-          'Default Crate',
+          'Default Shrine',
           'Hell',
           'Short Sewer Exit',
           'Ramp Top',
@@ -336,7 +303,7 @@ describe('preaimPack1 — Shard 1 Defender Tactical Greybox Routes (Ascent, Bind
           `${route.id} -> ${angle.id} must be occluded at safePos`,
         ).toBe(false);
         const safeBlockers = coverBoxes.filter((b) =>
-          verifySegmentHitsAabb(safeEye, headTuple, b),
+          verifySegmentHitsCover(safeEye, headTuple, b),
         );
         expect(
           safeBlockers.length,
@@ -349,7 +316,7 @@ describe('preaimPack1 — Shard 1 Defender Tactical Greybox Routes (Ascent, Bind
           `${route.id} -> ${angle.id} must be clear at peekPos`,
         ).toBe(true);
         const peekBlockers = coverBoxes.filter((b) =>
-          verifySegmentHitsAabb(peekEye, headTuple, b),
+          verifySegmentHitsCover(peekEye, headTuple, b),
         );
         expect(
           peekBlockers,
@@ -437,5 +404,42 @@ describe('preaimPack1 — Shard 1 Defender Tactical Greybox Routes (Ascent, Bind
         expect(evaluation.isOverPeek).toBe(true);
       }
     }
+  });
+});
+
+describe('Defender views of the classic sites', () => {
+  it.each([
+    ['ascent-a-retake', 'hell-bunker', 'tree-door'],
+    ['ascent-a-retake', 'dice-front', 'generator-housing'],
+    ['ascent-b-retake', 'logs-top', 'ct-arch-lintel'],
+    ['bind-a-defense', 'triple-front', 'truck-cab'],
+    ['bind-b-defense', 'hookah-sill', 'garden-arch-lintel'],
+    ['haven-a-defense', 'monastery-deck', 'sewer-arch-lintel'],
+    ['haven-c-defense', 'garage-sill', 'plat-crate'],
+  ] as const)('%s places %s to the left and %s to the right', (id, left, right) => {
+    const route = ROUTES_PACK_1.find(r => r.id === id)!;
+    const x = (name: string) => route.boxes.find(b => b.id === id + '-' + name)!.center[0];
+    expect(x(left)).toBeLessThan(0);
+    expect(x(right)).toBeGreaterThan(0);
+  });
+
+  it('connects the Heaven spawn to the ground arch down the right CT ramp', () => {
+    const route = ROUTES_PACK_1.find(r => r.id === 'bind-a-defense')!;
+    const [x, y, z] = route.playerSpawn;
+    expect(y).toBe(2.65);
+    expect(getFloorElevationAt(route, x, z)).toBe(y);
+    expect(getFloorElevationAt(route, 5.3, 0)).toBe(y);
+    expect(getFloorElevationAt(route, 5.3, -4.125)).toBe(y / 2);
+    expect(getFloorElevationAt(route, 5.3, -8.7)).toBe(0);
+    expect(hasLineOfSight([-1.2, y + 1.58, 1.4], [0, 1, -10], computeRouteCoverBoxes(route))).toBe(true);
+  });
+
+  it('descends the far A Long ramp to the Sandbags floor', () => {
+    const route = ROUTES_PACK_1.find(r => r.id === 'haven-a-defense')!;
+    expect(getFloorElevationAt(route, 5, -19.5)).toBe(0);
+    expect(getFloorElevationAt(route, 5, -24.2)).toBe(-0.75);
+    const sandbags = route.angles.find(a => a.calloutEn === 'Sandbags')!;
+    expect(sandbags.position[1]).toBe(-0.75);
+    expect(sandbags.stance).toBe('head_glitch');
   });
 });

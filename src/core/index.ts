@@ -20,4 +20,4 @@ export * from './sniperScope';
 export * from './spawnSpacing';
 export * from './preaimMaps';
 export type { Vec3Like } from './flashMath';
-export type { Vec3Like as PreaimVec3Like } from './preaimMaps';
+export type { Vec3Like as PreaimVec3Like } from './preaimTypes';
