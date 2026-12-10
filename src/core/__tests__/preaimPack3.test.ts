@@ -1,3 +1,4 @@
+import { coverFootprintDistance } from '../preaimTypes';
 import { Raycaster, Vector3 } from 'three';
 import { buildPreaimMapScene } from '../../engine/PreaimMapBuilder';
 import { DEFAULT_SETTINGS } from '../defaults';
@@ -27,6 +28,7 @@ function pointInsideExpandedBox(
   pad: number,
 ): boolean {
   return (
+    coverFootprintDistance(box, pt.x, pt.z) < pad &&
     pt.x > box.min.x - pad &&
     pt.x < box.max.x + pad &&
     pt.y > box.min.y - pad &&
@@ -37,9 +39,7 @@ function pointInsideExpandedBox(
 }
 
 function horizDistToBox(x: number, z: number, box: AabbBox): number {
-  const cx = Math.max(box.min.x, Math.min(box.max.x, x));
-  const cz = Math.max(box.min.z, Math.min(box.max.z, z));
-  return Math.hypot(x - cx, z - cz);
+  return Math.max(0, coverFootprintDistance(box, x, z));
 }
 
 describe('Shard 3 (Fracture, Pearl, Lotus) Map Pack Registry & Bilingual Metadata', () => {

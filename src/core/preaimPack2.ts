@@ -33,7 +33,7 @@ export type {
   PreaimArenaBounds,
   OverPeekEvaluation,
 } from './preaimTypes';
-import {
+import { hasLineOfSight,
   createArchwayPortalBoxes,
   createHollowTubeContainerBoxes,
   createOctagonalPillarBoxes,
@@ -76,14 +76,6 @@ export interface PreaimShardRoute extends PreaimMapRoute {
 // ============================================================================
 // Pure Coordinate, Elevation & Kay-Kajiya Slab Sightline Helpers
 // ============================================================================
-
-function toVec3Obj(v: Vec3Like): { x: number; y: number; z: number } {
-  if (Array.isArray(v)) {
-    return { x: v[0], y: v[1], z: v[2] };
-  }
-  const obj = v as { readonly x: number; readonly y: number; readonly z: number };
-  return { x: obj.x, y: obj.y, z: obj.z };
-}
 
 function normalizeZero(v: number): number {
   return Math.abs(v) < 1e-12 ? 0 : v;
@@ -153,95 +145,7 @@ export function getPlayerEyeAt(
   };
 }
 
-export { isSolidCoverBox, computeRouteCoverBoxes } from './preaimTypes';
-
-/**
- * Exact 3D Kay-Kajiya slab-method line segment `[p0, p1]` vs axis-aligned bounding box intersection test.
- */
-export function segmentIntersectsAabb(
-  p0: Vec3Like,
-  p1: Vec3Like,
-  box: AabbLike,
-  endpointEpsilon = 0,
-): boolean {
-  const a = toVec3Obj(p0);
-  const b = toVec3Obj(p1);
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const dz = b.z - a.z;
-
-  const eps = Math.max(0, Math.min(0.49, endpointEpsilon));
-  let tMin = eps;
-  let tMax = 1 - eps;
-
-  if (Math.abs(dx) < 1e-9) {
-    if (a.x < box.min.x || a.x > box.max.x) return false;
-  } else {
-    const inv = 1 / dx;
-    let t1 = (box.min.x - a.x) * inv;
-    let t2 = (box.max.x - a.x) * inv;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-    }
-    if (t1 > tMin) tMin = t1;
-    if (t2 < tMax) tMax = t2;
-    if (tMin > tMax) return false;
-  }
-
-  if (Math.abs(dy) < 1e-9) {
-    if (a.y < box.min.y || a.y > box.max.y) return false;
-  } else {
-    const inv = 1 / dy;
-    let t1 = (box.min.y - a.y) * inv;
-    let t2 = (box.max.y - a.y) * inv;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-    }
-    if (t1 > tMin) tMin = t1;
-    if (t2 < tMax) tMax = t2;
-    if (tMin > tMax) return false;
-  }
-
-  if (Math.abs(dz) < 1e-9) {
-    if (a.z < box.min.z || a.z > box.max.z) return false;
-  } else {
-    const inv = 1 / dz;
-    let t1 = (box.min.z - a.z) * inv;
-    let t2 = (box.max.z - a.z) * inv;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-    }
-    if (t1 > tMin) tMin = t1;
-    if (t2 < tMax) tMax = t2;
-    if (tMin > tMax) return false;
-  }
-
-  return tMax >= tMin;
-}
-
-export function hasLineOfSight(
-  eyePos: Vec3Like,
-  targetHeadPos: Vec3Like,
-  coverBoxes: readonly AabbLike[],
-): boolean {
-  const e = toVec3Obj(eyePos);
-  const t = toVec3Obj(targetHeadPos);
-  const distSq = (t.x - e.x) ** 2 + (t.y - e.y) ** 2 + (t.z - e.z) ** 2;
-  const eps = distSq > 1e-4 ? 1e-4 : 0;
-
-  for (let i = 0; i < coverBoxes.length; i++) {
-    if (segmentIntersectsAabb(e, t, coverBoxes[i], eps)) {
-      return false;
-    }
-  }
-  return true;
-}
+export { segmentIntersectsAabb, hasLineOfSight, isSolidCoverBox, computeRouteCoverBoxes } from './preaimTypes';
 
 export function evaluateOverPeekExposure(
   eyePos: Vec3Like,
@@ -835,12 +739,12 @@ export const BREEZE_A_ATTACK_ROUTE = buildRoute({
   spawn: [3.4, 3.8], ceilingY: 6.5, environment: 'open_sky',
 }, breezeA, [
   [
-    ['right', '右金字塔', 'Right Pyramid', 'crouch', [2.45, -0.15, -14.7], [3, 3.25], [2.25, 2.5],
+    ['right', '右金字塔', 'Right Pyramid', 'crouch', [2.45, -0.15, -14.7], [2.95, 3.25], [2.25, 2.5],
       '洞内岩肩的左缘先露出右塔前方的水面。',
       'The left edge of the cave shoulder opens onto the water in front of Right Pyramid.'],
   ],
   [
-    ['doors', '中路双开门', 'Mid Wood Doors', 'standing', [-8.15, 0, -18.7], [1.4, -5.6], [1.65, -6.65],
+    ['doors', '中路双开门', 'Mid Wood Doors', 'standing', [-8.15, 0, -18.7], [1.4, -5.6], [1.55, -7.05],
       '木质双开门位于水池远左侧的长廊下。',
       'The double wooden doors sit beneath Hall on the far left side of the basin.'],
     ['shop', '商店出口', 'A Shop', 'standing', [-4.5, 0, -9.65], [1.4, -6.15], [1.5, -7.25],
@@ -848,10 +752,10 @@ export const BREEZE_A_ATTACK_ROUTE = buildRoute({
       'Shop opens toward the basin just left of the cave mouth.'],
   ],
   [
-    ['bridge', '高架桥面', 'Bridge', 'standing', [2.95, 2.55, -26.2], [1.4, -7.75], [0.65, -8.5],
+    ['bridge', '高架桥面', 'Bridge', 'standing', [2.95, 2.55, -26.2], [1.4, -7.65], [0.65, -8.5],
       '后场金属桥横跨水池，比双塔后面的台阶更高。',
       'The metal bridge crosses the back of the basin above the rear stairs.'],
-    ['left', '左金字塔', 'Left Pyramid', 'standing', [-4.95, -0.15, -17.1], [-1.25, -11.1], [-2.2, -11.65],
+    ['left', '左金字塔', 'Left Pyramid', 'standing', [-4.95, -0.15, -17.1], [-1.2, -11.15], [-2.2, -11.65],
       '左塔西侧与木门之间有一条水道。',
       'A strip of water separates the west side of Left Pyramid from Wood Doors.'],
   ],
@@ -880,13 +784,13 @@ export const BREEZE_B_DEFENSE_ROUTE = buildRoute({
       'The first opening on the left beyond CT Arches leads into Tunnel.'],
   ],
   [
-    ['elbow', '手肘拱门', 'B Elbow', 'crouch', [-5.6, 0, -20.95], [-2.9, -7.75], [-3.9, -7.75],
+    ['elbow', '手肘拱门', 'B Elbow', 'crouch', [-5.6, 0, -20.95], [-2.8, -7.75], [-3.9, -7.75],
       '手肘是隧道后方的第二个左侧石门。',
       'Elbow is the second stone opening down the left side beyond Tunnel.'],
-    ['window', '主道石窗', 'B Main Window', 'standing', [-5.6, 1.1, -26.55], [-4.25, -7.75], [-5.25, -7.75],
+    ['window', '主道石窗', 'B Main Window', 'standing', [-5.6, 1.1, -26.55], [-4.25, -7.75], [-5, -7.55],
       '主道石窗在手肘后方，窗台高出包点地面。',
       'The raised B Main window looks across the site from beyond Elbow.'],
-    ['pillar', '遗迹石柱', 'B Pillar', 'standing', [-1.19, 0, -18.65], [-5.25, -7.75], [-6, -8.5],
+    ['pillar', '遗迹石柱', 'B Pillar', 'standing', [-1.19, 0, -18.65], [-4.95, -7.7], [-6, -8.5],
       '残柱的多段柱面遮住中央偏左的低处。',
       'The facets of the ruined pillar conceal its left rear corner.'],
   ],

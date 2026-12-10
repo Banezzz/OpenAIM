@@ -1,4 +1,4 @@
-import { createArchwayPortalBoxes, createOctagonalPillarBoxes } from './preaimTypes';
+import { hasLineOfSight, createArchwayPortalBoxes, createOctagonalPillarBoxes } from './preaimTypes';
 import type { PreaimFloorZoneSpec, PreaimRampSpec, PreaimRoofRectSpec, Vec3Tuple } from './preaimTypes';
 import type { AppLanguage } from './types';
 import type {
@@ -69,14 +69,6 @@ export interface PreaimShardRoute extends PreaimMapRoute {
 // ============================================================================
 // Pure Coordinate, Elevation & Kay-Kajiya Slab Sightline Helpers
 // ============================================================================
-
-function toVec3Obj(v: Vec3Like): { x: number; y: number; z: number } {
-  if (Array.isArray(v)) {
-    return { x: v[0], y: v[1], z: v[2] };
-  }
-  const obj = v as { readonly x: number; readonly y: number; readonly z: number };
-  return { x: obj.x, y: obj.y, z: obj.z };
-}
 
 function normalizeZero(v: number): number {
   return Math.abs(v) < 1e-12 ? 0 : v;
@@ -150,95 +142,7 @@ export function getPlayerEyeAt(
   };
 }
 
-export { isSolidCoverBox, computeRouteCoverBoxes } from './preaimTypes';
-
-/**
- * Exact 3D Kay-Kajiya slab-method line segment `[p0, p1]` vs AABB intersection check.
- */
-export function segmentIntersectsAabb(
-  p0: Vec3Like,
-  p1: Vec3Like,
-  box: AabbLike,
-  endpointEpsilon = 0,
-): boolean {
-  const a = toVec3Obj(p0);
-  const b = toVec3Obj(p1);
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const dz = b.z - a.z;
-
-  const eps = Math.max(0, Math.min(0.49, endpointEpsilon));
-  let tMin = eps;
-  let tMax = 1 - eps;
-
-  if (Math.abs(dx) < 1e-9) {
-    if (a.x < box.min.x || a.x > box.max.x) return false;
-  } else {
-    const inv = 1 / dx;
-    let t1 = (box.min.x - a.x) * inv;
-    let t2 = (box.max.x - a.x) * inv;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-    }
-    if (t1 > tMin) tMin = t1;
-    if (t2 < tMax) tMax = t2;
-    if (tMin > tMax) return false;
-  }
-
-  if (Math.abs(dy) < 1e-9) {
-    if (a.y < box.min.y || a.y > box.max.y) return false;
-  } else {
-    const inv = 1 / dy;
-    let t1 = (box.min.y - a.y) * inv;
-    let t2 = (box.max.y - a.y) * inv;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-    }
-    if (t1 > tMin) tMin = t1;
-    if (t2 < tMax) tMax = t2;
-    if (tMin > tMax) return false;
-  }
-
-  if (Math.abs(dz) < 1e-9) {
-    if (a.z < box.min.z || a.z > box.max.z) return false;
-  } else {
-    const inv = 1 / dz;
-    let t1 = (box.min.z - a.z) * inv;
-    let t2 = (box.max.z - a.z) * inv;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-    }
-    if (t1 > tMin) tMin = t1;
-    if (t2 < tMax) tMax = t2;
-    if (tMin > tMax) return false;
-  }
-
-  return tMax >= tMin;
-}
-
-export function hasLineOfSight(
-  eyePos: Vec3Like,
-  targetHeadPos: Vec3Like,
-  coverBoxes: readonly AabbLike[],
-): boolean {
-  const e = toVec3Obj(eyePos);
-  const t = toVec3Obj(targetHeadPos);
-  const distSq = (t.x - e.x) ** 2 + (t.y - e.y) ** 2 + (t.z - e.z) ** 2;
-  const eps = distSq > 1e-4 ? 1e-4 : 0;
-
-  for (let i = 0; i < coverBoxes.length; i++) {
-    if (segmentIntersectsAabb(e, t, coverBoxes[i], eps)) {
-      return false;
-    }
-  }
-  return true;
-}
+export { segmentIntersectsAabb, hasLineOfSight, isSolidCoverBox, computeRouteCoverBoxes } from './preaimTypes';
 
 export function evaluateOverPeekExposure(
   eyePos: Vec3Like,
@@ -508,7 +412,7 @@ const fractureA = buildRoute({
     {
       id: 'fracture-a-3-ropes',
       target: ['Ropes room', '绳索上层', 'standing', [-6, 2.45, -16.8]],
-      approach: ['Main apron', 'A 大坡面', [4, -10.5], [2.5, -10.5]],
+      approach: ['Main apron', 'A 大坡面', [4, -10.5], [2.6, -10.5]],
       tip: ['Lift to the room beneath the metal canopy.', '抬枪看向金属顶棚下的绳索房。'],
     },
     {
@@ -579,13 +483,13 @@ const fractureB = buildRoute({
     {
       id: 'fracture-b-1-generator',
       target: ['Generator', '发电机旁', 'standing', [-2.8, 0, -12.15]],
-      approach: ['Tower entry', '高塔入口', [5.4, -3.1], [5.6, -5.1]],
+      approach: ['Tower entry', '高塔入口', [5.4, -3.05], [5.6, -5.15]],
       tip: ['Keep the turbine housing at the edge of the sightline.', '沿涡轮外壳边缘清角。'],
     },
     {
       id: 'fracture-b-3-stairs',
       target: ['Stair crest', '阶梯上沿', 'head_glitch', [-5.65, 0, -15.15]],
-      approach: ['Tower window', '高塔侧窗', [5.6, -5.1], [5.1, -4.6]],
+      approach: ['Tower window', '高塔侧窗', [5.6, -5.15], [5.09, -4.61]],
       tip: ['Sight down from Tower to the stair lip.', '从塔上瞄向阶梯矮墙。'],
     },
     {
@@ -651,7 +555,7 @@ const pearlB = buildRoute({
     {
       id: 'pearl-b-3-screen',
       target: ['Screen', '屏风左侧', 'standing', [-6.8, 0, -18.4]],
-      approach: ['Pillar shoulder', '立柱侧面', [-0.9, -2.1], [-0.5, -2.7]],
+      approach: ['Pillar shoulder', '立柱侧面', [-0.9, -1.9], [-0.5, -2.7]],
       tip: ['Open the left lane beside the tiled monolith.', '检查瓷砖屏风左侧通道。'],
     },
     {
@@ -731,7 +635,7 @@ const pearlA = buildRoute({
     {
       id: 'pearl-a-1-dugout',
       target: ['Dugout lip', '地坑矮墙', 'head_glitch', [-7.5, -0.8, -14]],
-      approach: ['Secret vestibule', '密道前厅', [0.4, -4.9], [0.7, -6.3]],
+      approach: ['Secret vestibule', '密道前厅', [0.35, -4.9], [0.7, -6.3]],
       tip: ['Drop from the planter line to the pit parapet.', '从花坛高度下调至地坑矮墙。'],
     },
     {
@@ -782,9 +686,9 @@ const lotusA = buildRoute({
     block('tree-door-track', 'trim', [6.45, 0, -15.2], [4.1, 0.08, 4.1], { surface: 'metal' }),
     ...createArchwayPortalBoxes({ id: 'tree-exit', origin: [6.9, 0, -17.85], openingWidth: 2.65, wallWidth: 0.8, surface: 'sandstone' }),
     ...[-1.13, 1.53].flatMap((x,i) => [-19.55, -17.05].map((z,j) =>
-      block('hut-pier-' + i + '-' + j, 'pillar', [x, 0,z], [0.52, 3, 0.52], { surface: 'sandstone' }))),
+      block('hut-pier-' + i + '-' + j, 'pillar', [x, 0,z], [0.68, 3, 0.68], { surface: 'sandstone' }))),
     block('hut-altar', 'crate', [0.2, 0, -19], [1.55, 1.1, 1], { surface: 'basalt' }),
-    block('top-reliquary', 'crate', [1.2, 1.35, -24.4], [1.8, 1.85, 1.9], { surface: 'sandstone' }),
+    block('top-reliquary', 'crate', [1.2, 1.35, -24.4], [1.94, 1.85, 1.9], { surface: 'sandstone' }),
     ...createArchwayPortalBoxes({ id: 'drop-doorway', origin: [-6.8, 2.25, -20.3], openingWidth: 2.15, wallWidth: 0.95, surface: 'sandstone' }),
   ],
   slices: [
@@ -797,25 +701,25 @@ const lotusA = buildRoute({
     {
       id: 'lotus-a-breakable',
       target: ['Breakable alcove', '可破坏墙凹位', 'crouch', [-7.15, 0, -6.9]],
-      approach: ['Link approach', '连接入口', [-4.5, -4.5], [-4.5, -6]],
+      approach: ['Link approach', '连接入口', [-4.067, -4.571], [-4.2, -5.7]],
       tip: ['Round the flank of the breakable panel.', '沿可破坏墙侧面看入凹位。'],
     },
     {
       id: 'lotus-a-3-tree-door',
       target: ['Tree exit', '大树转门', 'standing', [7.25, 0, -18.45]],
-      approach: ['Main gate west', '主门西侧', [-4, -7], [-4, -8.5]],
+      approach: ['Main gate west', '主门西侧', [-3.45, -6.55], [-4, -8.5]],
       tip: ['Slice past the stone drum toward the Tree exit.', '沿石转门外缘检查大树出口。'],
     },
     {
       id: 'lotus-a-drop',
       target: ['Drop doorway', '落差高门', 'standing', [-6.7, 2.25, -21.45]],
-      approach: ['Main gate jamb', '主门门柱', [-3.8, -8.9], [-2.9, -8.8]],
+      approach: ['Main gate jamb', '主门门柱', [-3.8, -8.9], [-2.9, -8.804]],
       tip: ['Lift to the opening beneath the left canopy.', '抬枪看向左侧顶棚下的门洞。'],
     },
     {
       id: 'lotus-a-hut',
       target: ['Hut shrine', '小屋神龛', 'crouch', [-0.6, 0, -19.9]],
-      approach: ['Temple threshold', '寺庙门槛', [-1.6, -8.6], [-1.1, -10]],
+      approach: ['Temple threshold', '寺庙门槛', [-1.7, -8.6], [-1.1, -10]],
       tip: ['Look between the front pair of shrine columns.', '从小屋前方两根石柱之间看入。'],
     },
     {
@@ -825,7 +729,7 @@ const lotusA = buildRoute({
       tip: ['Follow the stairs to the far side of the reliquary.', '顺着阶梯清理石龛远侧。'],
     },
   ],
-  wideSwings: [[1, [-4.5, -8.25], 2], [3, [1.15, -8.35], 5]],
+  wideSwings: [[1, [-4.5, -8.25], 2], [3, [1.35, -8.35], 5]],
 });
 
 const lotusC = buildRoute({
@@ -853,7 +757,7 @@ const lotusC = buildRoute({
     block('bend-front', 'wall', [-7.15, 0, -12.6], [3.3, 3.6, 2.2], { surface: 'sandstone' }),
     block('bend-middle', 'wall', [-7.6, 0, -15.25], [2.4, 3.6, 3.1], { surface: 'sandstone' }),
     block('bend-rear', 'wall', [-7.1, 0, -18.15], [3.4, 3.6, 2.7], { surface: 'sandstone' }),
-    ...createOctagonalPillarBoxes({ id: 'sanctuary', origin: [0, 0, -16], width: 3.6, height: 3.65, surface: 'basalt' }),
+    ...createOctagonalPillarBoxes({ id: 'sanctuary', origin: [0, 0, -16], width: 3.5, height: 3.65, surface: 'basalt' }),
     block('gravel-box', 'crate', [3.15, 0, -12.85], [1.2, 1.85, 1.75], { surface: 'sandstone', labelEn: 'Gravel', labelZh: '碎石箱' }),
     block('gallery-sill', 'wall', [3.95, 1.35, -16.55], [0.3, 0.85, 5.7], { visualArchetype: 'window_sill' }),
     ...[-12.4, -16, -20.05].map((z,i) => block('gallery-column-' + i, 'pillar', [4.1, 1.35,z], [0.55, 3.35, 0.55], { surface: 'sandstone' })),
@@ -878,13 +782,13 @@ const lotusC = buildRoute({
     {
       id: 'lotus-c-6-hall',
       target: ['C Hall', '石廊高位', 'standing', [4.6, 1.35, -13.1]],
-      approach: ['Waterfall steps', '瀑布台阶', [-0.9, -8.9], [-2.2, -9.4]],
+      approach: ['Waterfall steps', '瀑布台阶', [-0.8, -8.8], [-1.6, -9.8]],
       tip: ['Raise to the space between the gallery columns.', '抬枪瞄向石廊两柱之间。'],
     },
     {
       id: 'lotus-c-4-gravel',
       target: ['Gravel box', '碎石箱侧', 'standing', [3.25, 0, -14.15]],
-      approach: ['Waterfall landing', '瀑布坡脚', [-2.3, -9.3], [-2.3, -10.8]],
+      approach: ['Waterfall landing', '瀑布坡脚', [-2.25, -9.2], [-2.3, -10.8]],
       tip: ['Find the side of the box below the gallery.', '清理高廊下方的箱侧。'],
     },
     {

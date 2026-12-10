@@ -8,6 +8,7 @@ import {
 import type { ArenaLayout, SceneSettings } from '../core/types';
 import {
   buildPreaimMapScene,
+  type SceneCoverBox,
   type PreaimMapSceneHandle,
   type PreaimTeachingStateOptions,
 } from './PreaimMapBuilder';
@@ -52,7 +53,7 @@ export class SceneBuilder {
 
   // Raycast surfaces for miss decals & solid cover occlusion boxes
   private envMeshes: THREE.Object3D[] = [];
-  private staticCoverBoxes: THREE.Box3[] = [];
+  private staticCoverBoxes: SceneCoverBox[] = [];
 
   // Multi-map tactical pre-aim greybox route handle
   private preaimMapHandle: PreaimMapSceneHandle | null = null;
@@ -244,7 +245,7 @@ export class SceneBuilder {
     return sceneSettings.skyColor;
   }
 
-  public getCoverBoxes(forShooting = false): THREE.Box3[] {
+  public getCoverBoxes(forShooting = false): SceneCoverBox[] {
     if (this.currentLayout === 'iso_duel') {
       // Immediately clear shot occlusion once ordered to lower so opening shots are never eaten
       const shieldActive = forShooting

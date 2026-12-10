@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import {
   computeRouteCoverBoxes,
+  octagonalCut,
+  type AabbLike,
   getDefenderHeadPosition,
   getFloorElevationAt,
   getPreaimFloorSurface,
@@ -23,10 +25,12 @@ export interface PreaimTeachingStateOptions {
   language?: AppLanguage;
 }
 
+export type SceneCoverBox = THREE.Box3 & Pick<AabbLike, 'octagonalCut'>;
+
 export interface PreaimMapSceneHandle {
   readonly group: THREE.Group;
   readonly envMeshes: THREE.Object3D[];
-  readonly coverBoxes: THREE.Box3[];
+  readonly coverBoxes: SceneCoverBox[];
   updateTeachingState(
     optionsOrTeachingMode: PreaimTeachingStateOptions | boolean,
     activeWaypointIdx?: number,
@@ -92,12 +96,12 @@ export function buildPreaimMapScene(
   };
 
   // Exact 1:1 physical cover AABBs shared with pure sightline math in `preaimMaps.ts`
-  const coverBoxes: THREE.Box3[] = computeRouteCoverBoxes(route).map(
+  const coverBoxes: SceneCoverBox[] = computeRouteCoverBoxes(route).map(
     (b) =>
-      new THREE.Box3(
+      Object.assign(new THREE.Box3(
         new THREE.Vector3(b.min.x, b.min.y, b.min.z),
         new THREE.Vector3(b.max.x, b.max.y, b.max.z),
-      ),
+      ), { octagonalCut: b.octagonalCut }),
   );
 
   const biome = PREAIM_BIOMES[route.mapId];
@@ -532,7 +536,7 @@ export function buildPreaimMapScene(
     let body: THREE.Mesh;
     if (octagonal) {
       // Cut equal distances from both axes so rectangular sections also have 45-degree faces.
-      const cut = Math.min(w, d) * (1 - Math.SQRT1_2);
+      const cut = octagonalCut(w, d);
       const outline = new THREE.Shape();
       const x = w / 2, z = d / 2;
       outline.moveTo(-x + cut, -z);
@@ -638,21 +642,18 @@ export function buildPreaimMapScene(
 
     if (spec.labelZh && spec.labelEn && !isPerimeter) {
       const lowCover = spec.kind === 'head_glitch' || h <= 1.95;
-      const labelY = lowCover ? bottomY + Math.min(0.78, h * 0.55) :
-        spec.kind === 'wall' && h > 3.6
-          ? bottomY + 2.45
-          : Math.min(ceilingY - 0.65, topY + 0.36);
       const yaw = spec.labelFacingYawRad ?? facingObserver(cx, cz);
       const dx = Math.sin(yaw), dz = Math.cos(yaw);
-      const offset = (w * Math.abs(dx) + d * Math.abs(dz)) / 2 + 0.03;
-      addFloatingPlacard(
-        spec.labelZh, spec.labelEn,
-        cx + dx * offset,
-        labelY,
-        cz + dz * offset,
-        accentHex,
-        lowCover ? Math.min(1.48, w * Math.abs(dz) + d * Math.abs(dx)) : 1.48, yaw,
-      );
+      const faceX = Math.abs(dx) / Math.max(0.25, w) > Math.abs(dz) / Math.max(0.25, d);
+      const nx = faceX ? Math.sign(dx) : 0, nz = faceX ? 0 : Math.sign(dz);
+      const faceSpan = (faceX ? d : w) - (octagonal ? 2 * octagonalCut(w, d) : 0);
+      const width = Math.min(1.48, faceSpan, h * 512 / 112);
+      const labelHeight = lowCover ? Math.min(0.78, h * 0.55) : 2.45;
+      const labelY = Math.min(bottomY + labelHeight, topY - width * (56 / 512));
+      const placard = addFloatingPlacard(spec.labelZh, spec.labelEn,
+        cx + nx * (w / 2 + 0.035), labelY, cz + nz * (d / 2 + 0.035),
+        accentHex, width, Math.atan2(nx, nz));
+      if (placard) placard.userData.mountId = spec.id;
     }
   }
 

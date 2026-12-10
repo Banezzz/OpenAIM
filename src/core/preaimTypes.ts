@@ -61,13 +61,108 @@ export type Vec3Like =
   | Vec3Tuple;
 
 export interface AabbLike {
+  /** Distance trimmed along each axis at an octagonal footprint corner. */
+  readonly octagonalCut?: number;
   readonly min: { readonly x: number; readonly y: number; readonly z: number };
   readonly max: { readonly x: number; readonly y: number; readonly z: number };
 }
 
-export interface AabbBox {
+export interface AabbBox extends AabbLike {
   min: { x: number; y: number; z: number };
   max: { x: number; y: number; z: number };
+}
+
+export function toVec3Obj(v: Vec3Like): AabbLike['min'] {
+  return 'x' in v ? v : { x: v[0], y: v[1], z: v[2] };
+}
+
+// Clip a parametric line against the three axial slabs and any chamfer planes.
+// A ray starting inside cover hits its exit face, as THREE.Ray.intersectBox does.
+export function coverIntersectionParameter(
+  origin: AabbLike['min'], dx: number, dy: number, dz: number, box: AabbLike,
+  tMin = -Infinity, tMax = Infinity,
+): number | null {
+  function clip(start: number, delta: number, lo: number, hi: number): boolean {
+    if (delta === 0) return start >= lo && start <= hi;
+    const a = (lo - start) / delta, b = (hi - start) / delta;
+    tMin = Math.max(tMin, Math.min(a, b));
+    tMax = Math.min(tMax, Math.max(a, b));
+    return tMin <= tMax;
+  }
+
+  const { min, max, octagonalCut } = box;
+  if (!clip(origin.x, dx, min.x, max.x) || !clip(origin.y, dy, min.y, max.y) ||
+      !clip(origin.z, dz, min.z, max.z)) return null;
+  if (octagonalCut) {
+    if (!clip(origin.x + origin.z, dx + dz, min.x + min.z + octagonalCut, max.x + max.z - octagonalCut) ||
+        !clip(origin.x - origin.z, dx - dz, min.x - max.z + octagonalCut, max.x - min.z - octagonalCut)) return null;
+  }
+  if (tMax < 0) return null;
+  return tMin >= 0 ? tMin : tMax;
+}
+
+export function segmentIntersectsAabb(
+  p0: Vec3Like, p1: Vec3Like, box: AabbLike, endpointEpsilon = 0,
+): boolean {
+  const a = toVec3Obj(p0), b = toVec3Obj(p1);
+  const eps = Math.max(0, Math.min(0.49, endpointEpsilon));
+  return coverIntersectionParameter(a, b.x - a.x, b.y - a.y, b.z - a.z, box, eps, 1 - eps) !== null;
+}
+
+// Signed Euclidean distance to the footprint and the outward contact normal.
+// Reflecting into one quadrant reduces an octagon to two axial faces and one bevel.
+export function coverFootprintDistance(
+  box: AabbLike, x: number, z: number, normal?: { x: number; z: number },
+): number {
+  const hx = (box.max.x - box.min.x) / 2, hz = (box.max.z - box.min.z) / 2;
+  const dx = x - (box.min.x + hx), dz = z - (box.min.z + hz);
+  const sx = dx > 0 ? 1 : -1, sz = dz > 0 ? 1 : -1;
+  const qx = Math.abs(dx) - hx, qz = Math.abs(dz) - hz;
+  const cut = box.octagonalCut ?? 0;
+  const bevel = (qx + qz + cut) * Math.SQRT1_2;
+  let distance = Math.max(qx, qz, cut ? bevel : -Infinity);
+  let nx = qx >= qz ? 1 : 0, nz = 1 - nx;
+  if (distance > 0) {
+    let vx = Math.max(qx, 0), vz = Math.max(qz, 0);
+    if (cut && Math.min(qx, 0) + Math.min(qz, 0) > -cut) {
+      // Project onto the finite bevel, including the rounded circle/vertex contact.
+      const along = Math.max(0, Math.min(cut, (qx - qz + cut) / 2));
+      vx = qx + cut - along;
+      vz = qz + along;
+    }
+    distance = Math.hypot(vx, vz);
+    nx = vx / distance;
+    nz = vz / distance;
+  } else if (cut && distance === bevel) {
+    nx = nz = Math.SQRT1_2;
+  }
+  if (normal) {
+    normal.x = sx * nx;
+    normal.z = sz * nz;
+  }
+  return distance;
+}
+
+/**
+ * Returns true iff the 3D line-of-sight segment from `eyePos` to `targetHeadPos`
+ * is completely unobstructed by every solid box in `coverBoxes`.
+ */
+export function hasLineOfSight(
+  eyePos: Vec3Like,
+  targetHeadPos: Vec3Like,
+  coverBoxes: readonly AabbLike[],
+): boolean {
+  const e = toVec3Obj(eyePos);
+  const t = toVec3Obj(targetHeadPos);
+  const distSq = (t.x - e.x) ** 2 + (t.y - e.y) ** 2 + (t.z - e.z) ** 2;
+  const eps = distSq > 1e-4 ? 1e-4 : 0;
+
+  for (let i = 0; i < coverBoxes.length; i++) {
+    if (segmentIntersectsAabb(e, t, coverBoxes[i], eps)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export const PREAIM_PLAYER_EYE_HEIGHT = 1.58;
@@ -477,19 +572,16 @@ export function createVehicleTruckBoxes(opts: PreaimLandmarkOptions): PreaimBoxS
   ];
 }
 
+export function octagonalCut(width: number, depth: number): number {
+  return Math.min(width, depth) * (1 - Math.SQRT1_2);
+}
+
 export function createOctagonalPillarBoxes(opts: PreaimLandmarkOptions & {
   width?: number; height?: number;
 }): PreaimBoxSpec[] {
   const w = opts.width ?? 3;
   const h = opts.height ?? 4;
-  const core = w * 0.78;
-  return [
-    landmarkPart(opts, 'core', [0, h / 2, 0], [core, h, core], 'pillar', 'octagonal_column'),
-    landmarkPart(opts, 'east-west', [0, h / 2, 0], [w, h, w / 2], 'pillar', 'octagonal_column'),
-    landmarkPart(opts, 'north-south', [0, h / 2, 0], [w / 2, h, w], 'pillar', 'octagonal_column'),
-    ...[-1, 1].map(sign => landmarkPart(opts, 'rib-' + sign, [sign * (w / 2 - 0.04), h / 2, 0],
-      [0.08, h, w / 4], 'trim', 'octagonal_column', false, 'hidden')),
-  ];
+  return [landmarkPart(opts, 'core', [0, h / 2, 0], [w, h, w], 'pillar', 'octagonal_column')];
 }
 
 // Three continuous walls and a centered doorway at the +local Z end.
@@ -542,12 +634,13 @@ export function computeRouteCoverBoxes(route: PreaimMapRoute): AabbBox[] {
     const hy = b.size[1] * 0.5;
     const hz = b.size[2] * 0.5;
     out.push({
+      ...(b.visualArchetype === 'octagonal_column' && { octagonalCut: octagonalCut(b.size[0], b.size[2]) }),
       min: { x: b.center[0] - hx, y: b.center[1] - hy, z: b.center[2] - hz },
       max: { x: b.center[0] + hx, y: b.center[1] + hy, z: b.center[2] + hz },
     });
   }
   for (const zone of route.floorZones) {
-    if (zone.walkable === false || zone.elevationY <= route.baseFloorY + 0.01) continue;
+    if (zone.elevationY <= route.baseFloorY + 0.01) continue;
     out.push({
       min: { x: zone.xRange[0], y: route.baseFloorY, z: zone.zRange[0] },
       max: { x: zone.xRange[1], y: zone.elevationY, z: zone.zRange[1] },

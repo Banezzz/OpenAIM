@@ -1,8 +1,9 @@
+import { coverFootprintDistance } from '../preaimTypes';
 import { describe, expect, it } from 'vitest';
 import { Raycaster, Vector3 } from 'three';
 import { buildPreaimMapScene } from '../../engine/PreaimMapBuilder';
 import { DEFAULT_SETTINGS } from '../defaults';
-import { assertAuthenticRouteInvariants } from './preaimInvariants';
+import { assertAuthenticRouteInvariants, verifySegmentHitsCover } from './preaimInvariants';
 import { getFloorElevationAt, getPreaimFloorSurface, getPreaimRouteById } from '../preaimMaps';
 import {
   computeShardRouteCoverBoxes,
@@ -26,54 +27,11 @@ import {
 const CJK_REGEX = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/;
 const HAN_REGEX = /[\u4e00-\u9fff]/;
 
-/**
- * Independent Kay-Kajiya 3D slab-method line segment vs AABB intersection verifier
- * used to mathematically prove sightline & over-peek invariants without trusting module internals.
- */
-function verifySlabSegmentHitsAabb(
-  p0: readonly [number, number, number],
-  p1: readonly [number, number, number],
-  box: AabbBox,
-  eps = 1e-4,
-): boolean {
-  let tMin = eps;
-  let tMax = 1 - eps;
-
-  const axes: ReadonlyArray<{
-    origin: number;
-    delta: number;
-    minBound: number;
-    maxBound: number;
-  }> = [
-    { origin: p0[0], delta: p1[0] - p0[0], minBound: box.min.x, maxBound: box.max.x },
-    { origin: p0[1], delta: p1[1] - p0[1], minBound: box.min.y, maxBound: box.max.y },
-    { origin: p0[2], delta: p1[2] - p0[2], minBound: box.min.z, maxBound: box.max.z },
-  ];
-
-  for (const { origin, delta, minBound, maxBound } of axes) {
-    if (Math.abs(delta) < 1e-9) {
-      if (origin < minBound || origin > maxBound) return false;
-    } else {
-      let t1 = (minBound - origin) / delta;
-      let t2 = (maxBound - origin) / delta;
-      if (t1 > t2) {
-        const swap = t1;
-        t1 = t2;
-        t2 = swap;
-      }
-      tMin = Math.max(tMin, t1);
-      tMax = Math.min(tMax, t2);
-      if (tMin > tMax) return false;
-    }
-  }
-
-  return tMax >= tMin;
-}
-
 function independentCoverBoxes(route: typeof ROUTES_PACK_4[number]): AabbBox[] {
   return route.boxes
     .filter((b) => (typeof b.solidCover === 'boolean' ? b.solidCover : b.kind !== 'trim' && b.kind !== 'railing'))
     .map((b) => ({
+      ...(b.visualArchetype === 'octagonal_column' && { octagonalCut: Math.min(b.size[0], b.size[2]) * (1 - Math.SQRT1_2) }),
       min: {
         x: b.center[0] - b.size[0] * 0.5,
         y: b.center[1] - b.size[1] * 0.5,
@@ -84,7 +42,7 @@ function independentCoverBoxes(route: typeof ROUTES_PACK_4[number]): AabbBox[] {
         y: b.center[1] + b.size[1] * 0.5,
         z: b.center[2] + b.size[2] * 0.5,
       },
-    })).concat(route.floorZones.filter(zone => zone.walkable !== false && zone.elevationY > route.baseFloorY + 0.01)
+    })).concat(route.floorZones.filter(zone => zone.elevationY > route.baseFloorY + 0.01)
       .map(zone => ({
         min: { x: zone.xRange[0], y: route.baseFloorY, z: zone.zRange[0] },
         max: { x: zone.xRange[1], y: zone.elevationY, z: zone.zRange[1] },
@@ -259,8 +217,7 @@ describe('Pre-Aim Pack 4 (Sunset, Abyss, Corrode — Attack + Defense Routes)', 
             expect(surface && 'walkable' in surface && surface.walkable === false).toBeFalsy();
             expect(Math.abs(y - previousY)).toBeLessThan(0.09);
             const obstacles = boxes.filter(b => b.max.y > y + 0.08 && b.min.y < y + 1.72);
-            const clearance = Math.min(...obstacles.map(b => Math.hypot(
-              Math.max(0, b.min.x - x, x - b.max.x), Math.max(0, b.min.z - z, z - b.max.z))));
+            const clearance = Math.min(...obstacles.map(b => coverFootprintDistance(b, x, z)));
             expect(clearance, route.id + ' path at ' + [x, z]).toBeGreaterThanOrEqual(0.43);
             previousY = y;
           }
@@ -405,12 +362,12 @@ describe('Pre-Aim Pack 4 (Sunset, Abyss, Corrode — Attack + Defense Routes)', 
           ];
 
           // 1. At safePos, line-of-sight to target head MUST be occluded by >= 1 solid box
-          const blockedAtSafe = coverBoxes.some((box) => verifySlabSegmentHitsAabb(safeEye, headPos, box));
+          const blockedAtSafe = coverBoxes.some((box) => verifySegmentHitsCover(safeEye, headPos, box));
           expect(blockedAtSafe, `${angle.id} must be occluded at safePos`).toBe(true);
           expect(hasLineOfSight(safeEye, headPos, coverBoxes)).toBe(false);
 
           // 2. At peekPos, line-of-sight to target head MUST be 100% clear/unobstructed
-          const blockedAtPeek = coverBoxes.some((box) => verifySlabSegmentHitsAabb(peekEye, headPos, box));
+          const blockedAtPeek = coverBoxes.some((box) => verifySegmentHitsCover(peekEye, headPos, box));
           expect(blockedAtPeek, `${angle.id} must have clear LOS at peekPos`).toBe(false);
           expect(hasLineOfSight(peekEye, headPos, coverBoxes)).toBe(true);
 
@@ -422,14 +379,14 @@ describe('Pre-Aim Pack 4 (Sunset, Abyss, Corrode — Attack + Defense Routes)', 
               angle.position[2],
             ];
             const torsoShielded = coverBoxes.some((box) =>
-              verifySlabSegmentHitsAabb(peekEye, torsoPos, box),
+              verifySegmentHitsCover(peekEye, torsoPos, box),
             );
             const waistHigh = independentCoverBoxes({
               ...route,
               boxes: route.boxes.filter(b => b.kind === 'head_glitch' && Math.abs(b.size[1] - 1.4) < 1e-6),
               floorZones: [],
             });
-            expect(waistHigh.some(b => verifySlabSegmentHitsAabb(peekEye, [headPos[0], angle.position[1] + 1, headPos[2]], b)),
+            expect(waistHigh.some(b => verifySegmentHitsCover(peekEye, [headPos[0], angle.position[1] + 1, headPos[2]], b)),
               angle.id + ' uses 1.40m cover').toBe(true);
             expect(torsoShielded, `${angle.id} torso must be shielded behind head_glitch cover`).toBe(
               true,
@@ -472,7 +429,7 @@ describe('Pre-Aim Pack 4 (Sunset, Abyss, Corrode — Attack + Defense Routes)', 
               angle.position[1] + headOffset,
               angle.position[2],
             ];
-            const occluded = coverBoxes.some((box) => verifySlabSegmentHitsAabb(wideEye, headPos, box));
+            const occluded = coverBoxes.some((box) => verifySegmentHitsCover(wideEye, headPos, box));
             if (!occluded) {
               independentExposedCount++;
             }
@@ -558,7 +515,7 @@ describe('Pack 4 site landmarks in site-facing coordinates', () => {
 
   it('anchors the faceted salt silo centrally and cantilevers the boom over the right gantry', () => {
     const solidSilo = corrodeA.boxes.filter(b => b.visualArchetype === 'octagonal_column' && isSolidCoverBox(b));
-    expect(solidSilo.length).toBeGreaterThanOrEqual(3);
+    expect(solidSilo).toHaveLength(1);
     for (const part of solidSilo) {
       expect(part.center[0]).toBe(0);
       expect(part.surface).toBe('salt_crust');

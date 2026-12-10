@@ -19,6 +19,7 @@ import type {
   PreaimErrorDecomposition,
 } from './preaimTypes';
 import {
+  hasLineOfSight, toVec3Obj,
   PREAIM_PLAYER_EYE_HEIGHT,
   PREAIM_PLAYER_CROUCH_EYE_HEIGHT,
   PREAIM_BOT_STANDING_HEAD_OFFSET,
@@ -32,14 +33,6 @@ const RAD_TO_DEG = 180 / Math.PI;
 // ============================================================================
 // Pure Coordinate & Geometry Helpers
 // ============================================================================
-
-function toVec3Obj(v: Vec3Like): { x: number; y: number; z: number } {
-  if (Array.isArray(v)) {
-    return { x: v[0], y: v[1], z: v[2] };
-  }
-  const obj = v as { readonly x: number; readonly y: number; readonly z: number };
-  return { x: obj.x, y: obj.y, z: obj.z };
-}
 
 function wrapAngleDeg(angleDeg: number): number {
   let a = (((angleDeg + 180) % 360) + 360) % 360 - 180;
@@ -89,101 +82,6 @@ export function getPlayerEyeAt(
     y: floorY + (crouched ? PREAIM_PLAYER_CROUCH_EYE_HEIGHT : PREAIM_PLAYER_EYE_HEIGHT),
     z,
   };
-}
-
-/**
- * Exact 3D Kay-Kajiya slab-method line segment `[p0, p1]` vs axis-aligned bounding box intersection test.
- */
-export function segmentIntersectsAabb(
-  p0: Vec3Like,
-  p1: Vec3Like,
-  box: AabbLike,
-  endpointEpsilon = 0,
-): boolean {
-  const a = toVec3Obj(p0);
-  const b = toVec3Obj(p1);
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const dz = b.z - a.z;
-
-  const eps = Math.max(0, Math.min(0.49, endpointEpsilon));
-  let tMin = eps;
-  let tMax = 1 - eps;
-
-  // X slab
-  if (Math.abs(dx) < 1e-9) {
-    if (a.x < box.min.x || a.x > box.max.x) return false;
-  } else {
-    const inv = 1 / dx;
-    let t1 = (box.min.x - a.x) * inv;
-    let t2 = (box.max.x - a.x) * inv;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-    }
-    if (t1 > tMin) tMin = t1;
-    if (t2 < tMax) tMax = t2;
-    if (tMin > tMax) return false;
-  }
-
-  // Y slab
-  if (Math.abs(dy) < 1e-9) {
-    if (a.y < box.min.y || a.y > box.max.y) return false;
-  } else {
-    const inv = 1 / dy;
-    let t1 = (box.min.y - a.y) * inv;
-    let t2 = (box.max.y - a.y) * inv;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-    }
-    if (t1 > tMin) tMin = t1;
-    if (t2 < tMax) tMax = t2;
-    if (tMin > tMax) return false;
-  }
-
-  // Z slab
-  if (Math.abs(dz) < 1e-9) {
-    if (a.z < box.min.z || a.z > box.max.z) return false;
-  } else {
-    const inv = 1 / dz;
-    let t1 = (box.min.z - a.z) * inv;
-    let t2 = (box.max.z - a.z) * inv;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-    }
-    if (t1 > tMin) tMin = t1;
-    if (t2 < tMax) tMax = t2;
-    if (tMin > tMax) return false;
-  }
-
-  return tMax >= tMin;
-}
-
-/**
- * Returns true iff the 3D line-of-sight segment from `eyePos` to `targetHeadPos`
- * is completely unobstructed by every solid box in `coverBoxes`.
- */
-export function hasLineOfSight(
-  eyePos: Vec3Like,
-  targetHeadPos: Vec3Like,
-  coverBoxes: readonly AabbLike[],
-): boolean {
-  const e = toVec3Obj(eyePos);
-  const t = toVec3Obj(targetHeadPos);
-  const distSq = (t.x - e.x) ** 2 + (t.y - e.y) ** 2 + (t.z - e.z) ** 2;
-  const eps = distSq > 1e-4 ? 1e-4 : 0;
-
-  for (let i = 0; i < coverBoxes.length; i++) {
-    if (segmentIntersectsAabb(e, t, coverBoxes[i], eps)) {
-      return false;
-    }
-  }
-  return true;
 }
 
 /**
@@ -451,11 +349,11 @@ const ASCENT_B_MAIN_ROUTE = makeClassicRoute(
   ['从工棚拐角进入运河包点，沿上层步道观察市场，再下石阶清船屋。',
     'Turn through the shed onto the upper walkway. Check Market before descending the steps to Boat House.'],
   [2.8, 0, 4], ascentBMain(), [
-    [['工棚内角', 'B Main Arch'], 'standing', [0.35, 0, -4.95], [-2.25, -1.25], [-2.85, -2.05]],
-    [['警家石阶', 'Stairs'], 'standing', [2.85, 0, -16.25], [-3.15, -3.9], [-3.15, -5.15]],
-    [['市场门', 'Market Door'], 'standing', [7.15, 0, -15.65], [-2.7, -16.65], [-3.45, -15.65]],
-    [['木堆', 'Logs'], 'head_glitch', [4.55, 0, -18.7], [-3.35, -15.1], [-3.35, -14.1]],
-    [['外道', 'Lane'], 'standing', [-7.65, 0, -18.9], [-3.75, -13.7], [-3.75, -12.7]],
+    [['工棚内角', 'B Main Arch'], 'standing', [0.35, 0, -4.95], [-2.4, -1], [-2.85, -2.05]],
+    [['警家石阶', 'Stairs'], 'standing', [2.85, 0, -16.25], [-3.15, -3.9], [-3.1, -5.15]],
+    [['市场门', 'Market Door'], 'standing', [7.15, 0, -15.65], [-2.55, -16.825], [-3.3, -15.65]],
+    [['木堆', 'Logs'], 'head_glitch', [4.55, 0, -18.7], [-3.3, -15.5], [-3.35, -14.1]],
+    [['外道', 'Lane'], 'standing', [-7.65, 0, -18.9], [-3.75, -13.8], [-3.75, -12.7]],
     [['下沉包点', 'Site Pit'], 'crouch', [-1.75, -1.05, -20.55], [-1.85, -15], [-0.85, -15]],
     [['船屋', 'Boat House'], 'standing', [-3.05, -1.05, -25.45], [-0.75, -15.5], [-0.75, -16.5]],
   ], [[[-3.25, -6.25], 1], [[-3.75, -13], 3]],
@@ -472,7 +370,7 @@ function bindAShort() {
   s.entrance('short-choke', -5.4, -1.2, -9, ['A 短入口', 'A Short']);
   s.room('lamps', [-7.8, 0, -12.25], 5.7, 3.45, '+x', 2.7, ['油灯房', 'Lamps']);
   s.block('close-box', [-4.75, 0, -13.45], [1.3, 1.7, 1.45], { kind: 'crate', surface: 'wood' });
-  truckAndTriple(s, [-1.35, -17.1], [2.85, -18.9], 1);
+  truckAndTriple(s, [-1.27, -16.98], [2.85, -18.9], 1);
   s.room('showers', [6.8, 0, -21.3], 4.6, 3.6, '+z', 2.65, ['浴室', 'Showers'], 'stone_tile', '#6397a4');
   s.floor('tower-floor', [-4.8, 1.5], [-27, -23.2], 2.65, ['高塔地板', 'Heaven Tower']);
   s.room('tower', [-1.65, 2.65, -25.1], 6.3, 3.8, '+z', 3.55, ['高塔窗口', 'Tower Window']);
@@ -489,7 +387,7 @@ const BIND_A_SHORT_ROUTE = makeClassicRoute(
     [['卡车平板', 'Truck'], 'head_glitch', [0.48, 0, -15.25], [-7.25, -10.25], [-8.25, -10.25]],
     [['三箱', 'Triple Box'], 'standing', [2.9, 0, -17.1], [-8.25, -10.5], [-7.25, -10.5]],
     [['浴室出口', 'Showers Exit'], 'standing', [7.15, 0, -19.4], [0.65, -15.45], [0.65, -14.45]],
-    [['高塔窗口', 'Heaven Tower'], 'standing', [-2.3, 2.65, -25.2], [0.25, -14.5], [0.25, -13.5]],
+    [['高塔窗口', 'Heaven Tower'], 'standing', [-2.3, 2.65, -25.2], [0.3, -14.5], [0.25, -13.5]],
   ], [[[-1.5, -8], 1], [[4.5, -16.5], 3]],
 );
 
@@ -532,11 +430,11 @@ const BIND_B_LONG_ROUTE = makeClassicRoute(
     'Cross Garden from the teleporter. Check Elbow and Hookah before the twin arches behind Tube.'],
   [-3.2, 0, 4], bindBLong(), [
     [['花园拱门', 'Garden Arch'], 'standing', [1.4, 0, -6.8], [-5.5, -1.3], [-4.5, -1.3]],
-    [['手肘', 'Elbow'], 'standing', [-5.65, 0, -15.6], [-2.95, -6.5], [-0.05, -6.5]],
-    [['钩子房窗口', 'Hookah Window'], 'standing', [5.85, 1.45, -12.65], [-3.05, -6.65], [-4.05, -6.65]],
-    [['后点柱', 'Back Site'], 'crouch', [-4.45, 0, -23.35], [-1.9, -12.2], [-2.9, -12.2]],
+    [['手肘', 'Elbow'], 'standing', [-5.65, 0, -15.6], [-3, -6.5], [0.05, -6.5]],
+    [['钩子房窗口', 'Hookah Window'], 'standing', [5.85, 1.45, -12.65], [-3.05, -6.6], [-4.05, -6.65]],
+    [['后点柱', 'Back Site'], 'crouch', [-4.45, 0, -23.35], [-1.95, -13.2], [-2.9, -12.2]],
     [['后厅矮墙', 'Hall Door'], 'head_glitch', [-2.8, 0.35, -25.55], [-2.25, -14], [-1.25, -14]],
-    [['警家门', 'CT Door'], 'standing', [6.05, 0.35, -25.65], [1.45, -14.5], [2.45, -14.5]],
+    [['警家门', 'CT Door'], 'standing', [6.05, 0.35, -25.65], [1.4, -14.55], [2.45, -14.5]],
   ], [[[-1.75, -8], 1], [[1.5, -12], 3]],
 );
 
@@ -566,9 +464,9 @@ const HAVEN_A_LONG_ROUTE = makeClassicRoute(
   [1.9, -0.75, 3.8], havenALong(), [
     [['沙袋', 'Sandbags'], 'head_glitch', [6.2, -0.75, -5.65], [0.35, 2.45], [1.35, 2.45]],
     [['涂鸦墙角', 'Graffiti Corner'], 'standing', [5.95, 0, -17.15], [4.25, -8.25], [3.65, -9.05]],
-    [['下水道', 'Sewer Exit'], 'standing', [-7.15, -0.65, -16.9], [3.7, -11.1], [3.5, -12]],
-    [['包点佛塔', 'Default Shrine'], 'standing', [-2.7, 0, -18.55], [3.7, -11.15], [2.9, -11.15]],
-    [['桥下', 'Hell'], 'crouch', [0.3, 0, -24.5], [2.8, -13.5], [3.8, -13.5]],
+    [['下水道', 'Sewer Exit'], 'standing', [-7.15, -0.65, -16.9], [3.05, -10.1], [3.45, -12]],
+    [['包点佛塔', 'Default Shrine'], 'standing', [-2.7, 0, -18.55], [3.65, -11.25], [3, -11.05]],
+    [['桥下', 'Hell'], 'crouch', [0.3, 0, -24.5], [2.85, -13.5], [3.8, -13.5]],
     [['二楼窗口', 'Heaven Window'], 'standing', [2.4, 2.65, -24.65], [2.85, -13.5], [1.85, -13.5]],
     [['警家连廊', 'CT Connector'], 'standing', [-6.3, 0, -24.15], [1.75, -13.5], [0.75, -13.5]],
   ], [[[3.25, -10.25], 1], [[4.75, -8.75], 3]],
@@ -585,12 +483,12 @@ function havenCLong() {
   s.entrance('long-choke', -5.45, -2.2, -9.6, ['C 长道出口', 'C Long']);
   timberLogs(s, 3.2, -13.8);
   garage(s, 7.2, -18.05, 1);
-  defaultStack(s, 1);
+  defaultStack(s, 1, [-0.71, -17.48]);
   s.floor('back-plat', [-6.9, -3], [-24.3, -20.6], 0.65, ['包点后高台', 'Back Plat']);
   s.crate('plat-crate', -4.8, -21.55, 0.65);
   s.ramp('plat-steps', 'z', [-6.9, -3], [-20.6, -18.6], 0.65, 0, ['高台石阶', 'Plat Steps']);
   s.arch('c-link', [5.4, 0, -22.6], 2.8, ['警家连廊', 'C Link']);
-  s.wall('corner-return', -9.3, -7.25, -24.6, -24.2);
+  s.wall('corner-return', -9.3, -7.2, -24.4, -24);
   return s;
 }
 
@@ -602,8 +500,8 @@ const HAVEN_C_LONG_ROUTE = makeClassicRoute(
     [['长道凹室', 'C Cubby'], 'standing', [0.25, 0, -5.15], [-3.65, -2.75], [-3.75, -3.75]],
     [['木堆', 'Logs'], 'head_glitch', [4.1, 0, -15.45], [-4.35, -7.15], [-4.45, -8.05]],
     [['车库侧门', 'Garage Side'], 'standing', [6.15, 0, -16.55], [-4.35, -7.3], [-4.55, -8.2]],
-    [['默认箱', 'Default Stack'], 'standing', [-1.13, 0, -19.05], [-2.85, -13.85], [-3.4, -14.95]],
-    [['后高台', 'Back Plat'], 'standing', [-5.65, 0.65, -23.5], [-5, -11.25], [-6, -11.25]],
+    [['默认箱', 'Default Stack'], 'standing', [-1.13, 0, -19.05], [-2.7, -13.85], [-3.4, -14.95]],
+    [['后高台', 'Back Plat'], 'standing', [-5.65, 0.65, -23.5], [-4.95, -11.1], [-6, -11.25]],
     [['深角', 'Site Corner'], 'crouch', [-7.8, 0, -26.95], [-5.25, -12], [-4.25, -12]],
     [['警家连廊', 'CT Cross'], 'standing', [4.75, 0, -24.1], [-4, -15.25], [-4, -16.25]],
   ], [[[-4.25, -8.75], 1], [[-6, -11.75], 3]],

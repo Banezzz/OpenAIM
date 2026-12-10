@@ -9,6 +9,9 @@ import {
   type FlashAgentSpec,
 } from '../core/flashMath';
 import {
+  coverFootprintDistance,
+  coverIntersectionParameter,
+  type AabbLike,
   decomposePreaimError,
   evaluateOverPeekExposure,
   getDefenderHeadPosition,
@@ -447,8 +450,7 @@ export class AimEngine {
   private readonly tmpOccDir = new THREE.Vector3();
   private readonly tmpLocalProbe = new THREE.Vector3();
   private readonly tmpWorldProbe = new THREE.Vector3();
-  private readonly tmpRay = new THREE.Ray();
-  private readonly tmpHitPt = new THREE.Vector3();
+  private readonly footprintNormal = { x: 0, z: 0 };
   private readonly tmpCoverBestPt = new THREE.Vector3();
   private readonly tmpCoverNormal = new THREE.Vector3();
   private readonly tmpCoverHit: CoverHitResult;
@@ -2762,9 +2764,10 @@ export class AimEngine {
       this.playerVel.z = Math.min(0, this.playerVel.z);
     }
 
-    // Circle vs AABB collision clamp against solid cover boxes (movement collision uses forShooting = false)
+    // Resolve side contacts at the current foot height before sweeping the head upward.
     const currentFootY = this.playerPos.y;
     const barriers = preaimRoute ? getPreaimVoidBarriers(preaimRoute) : [];
+    const previousFloorY = preaimRoute ? getFloorElevationAt(preaimRoute, previousX, previousZ) : 0;
     const stepUpHeight = 0.36;
     const playerHeadClearance = 1.72;
     const boxes = this.sceneBuilder.getCoverBoxes(false);
@@ -2774,49 +2777,21 @@ export class AimEngine {
         if (
           preaimRoute &&
           (box.max.y <= currentFootY + stepUpHeight ||
-            box.min.y >= currentFootY + playerHeadClearance)
+            box.min.y >= currentFootY + playerHeadClearance - 1e-8 ||
+            (box.min.y > currentFootY && box.min.y >= previousFloorY + playerHeadClearance &&
+              coverFootprintDistance(box, previousX, previousZ) < PLAYER_RADIUS - 1e-8))
         ) {
           continue;
         }
-        const closestX = clamp(this.playerPos.x, box.min.x, box.max.x);
-        const closestZ = clamp(this.playerPos.z, box.min.z, box.max.z);
-        const dx = this.playerPos.x - closestX;
-        const dz = this.playerPos.z - closestZ;
-        const distSq = dx * dx + dz * dz;
-        if (distSq < PLAYER_RADIUS * PLAYER_RADIUS) {
-          if (distSq > 1e-6) {
-            const dist = Math.sqrt(distSq);
-            const push = PLAYER_RADIUS - dist;
-            const nx = dx / dist;
-            const nz = dz / dist;
-            this.playerPos.x += nx * push;
-            this.playerPos.z += nz * push;
-            const vn = this.playerVel.x * nx + this.playerVel.z * nz;
-            if (vn < 0) {
-              this.playerVel.x -= vn * nx;
-              this.playerVel.z -= vn * nz;
-            }
-          } else {
-            // Player center somehow landed inside AABB; push out along nearest horizontal face
-            const dLeft = Math.abs(this.playerPos.x - box.min.x);
-            const dRight = Math.abs(box.max.x - this.playerPos.x);
-            const dFront = Math.abs(this.playerPos.z - box.min.z);
-            const dBack = Math.abs(box.max.z - this.playerPos.z);
-            const minFace = Math.min(dLeft, dRight, dFront, dBack);
-            if (minFace === dLeft) {
-              this.playerPos.x = box.min.x - PLAYER_RADIUS;
-              this.playerVel.x = Math.min(0, this.playerVel.x);
-            } else if (minFace === dRight) {
-              this.playerPos.x = box.max.x + PLAYER_RADIUS;
-              this.playerVel.x = Math.max(0, this.playerVel.x);
-            } else if (minFace === dFront) {
-              this.playerPos.z = box.min.z - PLAYER_RADIUS;
-              this.playerVel.z = Math.min(0, this.playerVel.z);
-            } else {
-              this.playerPos.z = box.max.z + PLAYER_RADIUS;
-              this.playerVel.z = Math.max(0, this.playerVel.z);
-            }
-          }
+        const dist = coverFootprintDistance(box, this.playerPos.x, this.playerPos.z, this.footprintNormal);
+        if (dist >= PLAYER_RADIUS) continue;
+        const { x: nx, z: nz } = this.footprintNormal;
+        this.playerPos.x += nx * (PLAYER_RADIUS - dist);
+        this.playerPos.z += nz * (PLAYER_RADIUS - dist);
+        const vn = this.playerVel.x * nx + this.playerVel.z * nz;
+        if (vn < 0) {
+          this.playerVel.x -= vn * nx;
+          this.playerVel.z -= vn * nz;
         }
       }
     }
@@ -2839,6 +2814,20 @@ export class AimEngine {
     if (!this.playerGrounded || this.playerVel.y > 0) {
       this.playerVel.y -= 16.8 * dt;
       this.playerPos.y += this.playerVel.y * dt;
+      if (preaimRoute) {
+        let ceilingMinY = Infinity;
+        for (const box of boxes) {
+          if (box.min.y <= targetFloorY + 0.5 || box.min.y <= currentFootY ||
+              box.max.y <= currentFootY + stepUpHeight || box.min.y >= this.playerPos.y + playerHeadClearance) continue;
+          if (coverFootprintDistance(box, this.playerPos.x, this.playerPos.z) < PLAYER_RADIUS - 1e-8) {
+            ceilingMinY = Math.min(ceilingMinY, box.min.y);
+          }
+        }
+        if (this.playerPos.y + playerHeadClearance > ceilingMinY) {
+          this.playerPos.y = ceilingMinY - playerHeadClearance;
+          this.playerVel.y = Math.min(0, this.playerVel.y);
+        }
+      }
       if (this.playerPos.y <= targetFloorY) {
         this.playerPos.y = targetFloorY;
         this.playerVel.y = 0;
@@ -3704,18 +3693,15 @@ export class AimEngine {
     const boxes = this.sceneBuilder.getCoverBoxes(forShooting);
     if (boxes.length === 0) return null;
 
-    this.tmpRay.set(origin, dir);
     let bestDist = maxDist;
     let bestBox: THREE.Box3 | null = null;
 
     for (let i = 0; i < boxes.length; i++) {
       const box = boxes[i];
-      const hit = this.tmpRay.intersectBox(box, this.tmpHitPt);
-      if (!hit) continue;
-      const d = origin.distanceTo(hit);
-      if (d > 0.01 && d < bestDist) {
+      const d = coverIntersectionParameter(origin, dir.x, dir.y, dir.z, box);
+      if (d !== null && d > 0.01 && d < bestDist) {
         bestDist = d;
-        this.tmpCoverBestPt.copy(hit);
+        this.tmpCoverBestPt.copy(origin).addScaledVector(dir, d);
         bestBox = box;
       }
     }
@@ -6141,7 +6127,7 @@ function worldPointToYawPitchDegInto(
 }
 
 function computeBoxHitNormalInto(
-  box: THREE.Box3,
+  box: AabbLike,
   pt: THREE.Vector3,
   out: THREE.Vector3,
 ): THREE.Vector3 {
@@ -6152,6 +6138,11 @@ function computeBoxHitNormalInto(
   const dMinZ = Math.abs(pt.z - box.min.z);
   const dMaxZ = Math.abs(pt.z - box.max.z);
   const minD = Math.min(dMinX, dMaxX, dMinY, dMaxY, dMinZ, dMaxZ);
+  if (box.octagonalCut) {
+    const bevelDistance = Math.abs(Math.min(dMinX, dMaxX) + Math.min(dMinZ, dMaxZ) - box.octagonalCut) * Math.SQRT1_2;
+    if (bevelDistance < minD) return out.set(dMinX < dMaxX ? -Math.SQRT1_2 : Math.SQRT1_2,
+      0, dMinZ < dMaxZ ? -Math.SQRT1_2 : Math.SQRT1_2);
+  }
   if (minD === dMinX) return out.set(-1, 0, 0);
   if (minD === dMaxX) return out.set(1, 0, 0);
   if (minD === dMinY) return out.set(0, -1, 0);

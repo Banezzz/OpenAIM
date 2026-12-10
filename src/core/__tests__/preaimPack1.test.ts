@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assertAuthenticRouteInvariants } from './preaimInvariants';
+import { assertAuthenticRouteInvariants, verifySegmentHitsCover } from './preaimInvariants';
 import {
   computeRouteCoverBoxes,
   evaluateOverPeekExposure,
@@ -22,44 +22,6 @@ import {
 } from '../preaimPack1';
 
 const CJK_REGEX = /[\u3400-\u9FFF\uF900-\uFAFF\u3000-\u303F\uFF00-\uFFEF]/;
-
-/**
- * Independent Kay-Kajiya 3D slab-method segment-vs-AABB verifier to cross-check sightline math.
- */
-function verifySegmentHitsAabb(
-  p0: readonly [number, number, number],
-  p1: readonly [number, number, number],
-  box: AabbLike,
-  eps = 1e-4,
-): boolean {
-  let tMin = eps;
-  let tMax = 1 - eps;
-  const mins = [box.min.x, box.min.y, box.min.z];
-  const maxs = [box.max.x, box.max.y, box.max.z];
-
-  for (let axis = 0; axis < 3; axis++) {
-    const d = p1[axis] - p0[axis];
-    if (Math.abs(d) < 1e-9) {
-      if (p0[axis] < mins[axis] || p0[axis] > maxs[axis]) {
-        return false;
-      }
-    } else {
-      let t1 = (mins[axis] - p0[axis]) / d;
-      let t2 = (maxs[axis] - p0[axis]) / d;
-      if (t1 > t2) {
-        const tmp = t1;
-        t1 = t2;
-        t2 = tmp;
-      }
-      tMin = Math.max(tMin, t1);
-      tMax = Math.min(tMax, t2);
-      if (tMin > tMax) {
-        return false;
-      }
-    }
-  }
-  return tMax >= tMin;
-}
 
 describe('preaimPack1 — Shard 1 Defender Tactical Greybox Routes (Ascent, Bind, Haven)', () => {
   it.each(ROUTES_PACK_1)('$id satisfies the shared route contract with 0.43m clearance', route => {
@@ -341,7 +303,7 @@ describe('preaimPack1 — Shard 1 Defender Tactical Greybox Routes (Ascent, Bind
           `${route.id} -> ${angle.id} must be occluded at safePos`,
         ).toBe(false);
         const safeBlockers = coverBoxes.filter((b) =>
-          verifySegmentHitsAabb(safeEye, headTuple, b),
+          verifySegmentHitsCover(safeEye, headTuple, b),
         );
         expect(
           safeBlockers.length,
@@ -354,7 +316,7 @@ describe('preaimPack1 — Shard 1 Defender Tactical Greybox Routes (Ascent, Bind
           `${route.id} -> ${angle.id} must be clear at peekPos`,
         ).toBe(true);
         const peekBlockers = coverBoxes.filter((b) =>
-          verifySegmentHitsAabb(peekEye, headTuple, b),
+          verifySegmentHitsCover(peekEye, headTuple, b),
         );
         expect(
           peekBlockers,

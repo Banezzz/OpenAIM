@@ -1,7 +1,7 @@
 import { Box3, Ray, Raycaster, Vector3 } from 'three';
 import { buildPreaimMapScene } from '../../engine/PreaimMapBuilder';
 import { DEFAULT_SETTINGS } from '../defaults';
-import { assertAuthenticRouteInvariants } from './preaimInvariants';
+import { assertAuthenticRouteInvariants, verifySegmentHitsCover } from './preaimInvariants';
 import { describe, expect, it } from 'vitest';
 import {
   computeRouteCoverBoxes,
@@ -20,49 +20,10 @@ import {
   ROUTES_PACK_2,
   segmentIntersectsAabb,
   type AabbBox,
-  type AabbLike,
 } from '../preaimPack2';
 
 const CJK_REGEX = /[\u3000-\u303F\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/;
 const HAS_HAN_REGEX = /[\u4E00-\u9FFF]/;
-
-/**
- * Independent pure Kay-Kajiya slab-method segment-vs-AABB oracle in the test suite
- * to cross-verify `segmentIntersectsAabb` and `hasLineOfSight` mathematically.
- */
-function oracleSegmentHitsBox(
-  p0: { x: number; y: number; z: number },
-  p1: { x: number; y: number; z: number },
-  box: AabbLike,
-  eps = 1e-4,
-): boolean {
-  let tMin = eps;
-  let tMax = 1 - eps;
-  const axes = ['x', 'y', 'z'] as const;
-
-  for (const axis of axes) {
-    const origin = p0[axis];
-    const delta = p1[axis] - origin;
-    const minB = box.min[axis];
-    const maxB = box.max[axis];
-
-    if (Math.abs(delta) < 1e-9) {
-      if (origin < minB || origin > maxB) return false;
-    } else {
-      let t1 = (minB - origin) / delta;
-      let t2 = (maxB - origin) / delta;
-      if (t1 > t2) {
-        const tmp = t1;
-        t1 = t2;
-        t2 = tmp;
-      }
-      tMin = Math.max(tMin, t1);
-      tMax = Math.min(tMax, t2);
-      if (tMin > tMax) return false;
-    }
-  }
-  return tMax >= tMin;
-}
 
 function pointInsideExpandedBox(
   pt: { x: number; y: number; z: number },
@@ -326,7 +287,7 @@ describe('Pre-Aim Tactical Sandbox Shard 2 (Split, Icebox, Breeze)', () => {
         expect(getPlayerEyeAt(route, angle.peekPos[0], angle.peekPos[2])).toEqual(peekEye);
 
         // 1. At safePos, line-of-sight MUST be occluded by >= 1 solid coverBox
-        const occludedByOracle = coverBoxes.some((b) => oracleSegmentHitsBox(safeEye, headPos, b));
+        const occludedByOracle = coverBoxes.some((b) => verifySegmentHitsCover(safeEye, headPos, b));
         expect(
           occludedByOracle,
           `Oracle expected ${angle.id} (${route.id}) to be occluded at safePos`,
@@ -338,7 +299,7 @@ describe('Pre-Aim Tactical Sandbox Shard 2 (Split, Icebox, Breeze)', () => {
 
         // 2. At peekPos, line-of-sight MUST be completely clear/unobstructed
         const blockedAtPeekByOracle = coverBoxes.some((b) =>
-          oracleSegmentHitsBox(peekEye, headPos, b),
+          verifySegmentHitsCover(peekEye, headPos, b),
         );
         expect(
           blockedAtPeekByOracle,
@@ -399,7 +360,7 @@ describe('Pre-Aim Tactical Sandbox Shard 2 (Split, Icebox, Breeze)', () => {
         for (const exposedId of evaluation.exposedAngleIds) {
           const targetAngle = unclearedAngles.find((a) => a.id === exposedId)!;
           const headPos = getDefenderHeadPosition(targetAngle);
-          expect(coverBoxes.some((b) => oracleSegmentHitsBox(wideEye, headPos, b))).toBe(false);
+          expect(coverBoxes.some((b) => verifySegmentHitsCover(wideEye, headPos, b))).toBe(false);
         }
 
         // Clearing all except the last angle resolves the over-peek state
@@ -551,6 +512,6 @@ describe('Pack 2 route geometry in the playable scene', () => {
     expect(depth('B Tunnel')).toBeLessThan(depth('B Elbow'));
     expect(depth('B Elbow')).toBeLessThan(depth('B Main Window'));
     expect(b.angles.find(a => a.nameEn === 'B Main Window')!.position[1]).toBe(1.1);
-    expect(b.boxes.find(box => box.id === 'ruined-pillar-east-west')!.size[0]).toBe(3);
+    expect(b.boxes.find(box => box.id === 'ruined-pillar-core')!.size[0]).toBe(3);
   });
 });

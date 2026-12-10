@@ -34,7 +34,7 @@ export type {
   PreaimArenaBounds,
   OverPeekEvaluation,
 } from './preaimTypes';
-import {
+import { hasLineOfSight,
   createArchwayPortalBoxes,
   createOctagonalPillarBoxes,
   PREAIM_BOT_STANDING_HEAD_OFFSET as PREAIM_PACK4_BOT_STANDING_HEAD_OFFSET,
@@ -73,14 +73,6 @@ export interface PreaimShardRoute extends PreaimMapRoute {
 // Pure Coordinate, Elevation & Kay-Kajiya Slab Sightline Helpers
 // ============================================================================
 
-function toVec3Obj(v: Vec3Like): { x: number; y: number; z: number } {
-  if (Array.isArray(v)) {
-    return { x: v[0], y: v[1], z: v[2] };
-  }
-  const obj = v as { readonly x: number; readonly y: number; readonly z: number };
-  return { x: obj.x, y: obj.y, z: obj.z };
-}
-
 function normalizeZero(v: number): number {
   return Math.abs(v) < 1e-12 ? 0 : v;
 }
@@ -112,95 +104,7 @@ export function getTargetHeadPosition(angle: PreaimDefenderAngle): {
   };
 }
 
-export { isSolidCoverBox, computeRouteCoverBoxes as computeShardRouteCoverBoxes } from './preaimTypes';
-
-/**
- * Exact 3D Kay-Kajiya slab-method line segment `[p0, p1]` vs AABB intersection test.
- */
-export function segmentIntersectsAabb(
-  p0: Vec3Like,
-  p1: Vec3Like,
-  box: AabbLike,
-  endpointEpsilon = 0,
-): boolean {
-  const a = toVec3Obj(p0);
-  const b = toVec3Obj(p1);
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const dz = b.z - a.z;
-
-  const eps = Math.max(0, Math.min(0.49, endpointEpsilon));
-  let tMin = eps;
-  let tMax = 1 - eps;
-
-  if (Math.abs(dx) < 1e-9) {
-    if (a.x < box.min.x || a.x > box.max.x) return false;
-  } else {
-    const inv = 1 / dx;
-    let t1 = (box.min.x - a.x) * inv;
-    let t2 = (box.max.x - a.x) * inv;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-    }
-    if (t1 > tMin) tMin = t1;
-    if (t2 < tMax) tMax = t2;
-    if (tMin > tMax) return false;
-  }
-
-  if (Math.abs(dy) < 1e-9) {
-    if (a.y < box.min.y || a.y > box.max.y) return false;
-  } else {
-    const inv = 1 / dy;
-    let t1 = (box.min.y - a.y) * inv;
-    let t2 = (box.max.y - a.y) * inv;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-    }
-    if (t1 > tMin) tMin = t1;
-    if (t2 < tMax) tMax = t2;
-    if (tMin > tMax) return false;
-  }
-
-  if (Math.abs(dz) < 1e-9) {
-    if (a.z < box.min.z || a.z > box.max.z) return false;
-  } else {
-    const inv = 1 / dz;
-    let t1 = (box.min.z - a.z) * inv;
-    let t2 = (box.max.z - a.z) * inv;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-    }
-    if (t1 > tMin) tMin = t1;
-    if (t2 < tMax) tMax = t2;
-    if (tMin > tMax) return false;
-  }
-
-  return tMax >= tMin;
-}
-
-export function hasLineOfSight(
-  eyePos: Vec3Like,
-  targetHeadPos: Vec3Like,
-  coverBoxes: readonly AabbLike[],
-): boolean {
-  const e = toVec3Obj(eyePos);
-  const t = toVec3Obj(targetHeadPos);
-  const distSq = (t.x - e.x) ** 2 + (t.y - e.y) ** 2 + (t.z - e.z) ** 2;
-  const eps = distSq > 1e-4 ? 1e-4 : 0;
-
-  for (let i = 0; i < coverBoxes.length; i++) {
-    if (segmentIntersectsAabb(e, t, coverBoxes[i], eps)) {
-      return false;
-    }
-  }
-  return true;
-}
+export { segmentIntersectsAabb, hasLineOfSight, isSolidCoverBox, computeRouteCoverBoxes as computeShardRouteCoverBoxes } from './preaimTypes';
 
 export function evaluateOverPeekExposure(
   eyePos: Vec3Like,
@@ -479,13 +383,13 @@ const sunsetB = buildSite({
     box('boba-neon-pink', 'trim', [0.8, 2.6, -25.7], [4.8, 0.12, 0.15], 'metal', { accentHex: '#F472B6' }),
   ],
   slices: [
-    slice('cubby', '主道左凹位', 'B Main Cubby', 'crouch', [-5, -4.9], [-2.45, 0.7], [-2.45, -0.8], 0,
+    slice('cubby', '主道左凹位', 'B Main Cubby', 'crouch', [-5, -4.9], [-2.55, 0.7], [-2.45, -0.8], 0,
       '左墙在屋檐下向后凹进一格。', 'The left wall steps back beneath the B Main roof.'),
     slice('outer', '外侧台阶', 'Outer Stairs', 'head_glitch', [-5.4, -16.1], [-2.5, -6.5], [-1, -6.5], 1,
       '外侧矮墙立在抬高的包点台面上。', 'The outer parapet rises from the raised site deck.'),
-    slice('pillar', '纪念柱侧面', 'Monument Flank', 'standing', [1.95, -18.1], [-0.35, -7.95], [0.15, -7.95], 1,
+    slice('pillar', '纪念柱侧面', 'Monument Flank', 'standing', [1.95, -18.1], [-0.4, -7.95], [0.15, -7.95], 1,
       '留意纪念柱右侧金属饰条旁的空隙。', 'Look along the right edge of the bronze-trimmed monument.'),
-    slice('market', '市场门', 'Market Door', 'standing', [6.6, -16.1], [-0.45, -9.3], [-0.65, -10], 2,
+    slice('market', '市场门', 'Market Door', 'standing', [6.6, -16.1], [-0.4, -9.25], [-0.65, -10], 2,
       '市场门在右侧，门槛比包点台面更高。', 'The Market threshold on the right sits above the site deck.'),
     slice('boba', '后院奶茶店', 'Rear Boba', 'head_glitch', [0.9, -24.6], [1.75, -12.5], [2.25, -12.5], 3,
       '穿过柱后看向霓虹招牌，后院比包点低 0.55 米。', 'Look past the pillar to the neon sign. The patio is 0.55 m below the site deck.'),
@@ -530,7 +434,7 @@ const sunsetA = buildSite({
       '联络门左侧的短墙围出一处低矮凹位。', 'The short wall left of Link shelters a low recess.'),
     slice('default', '默认箱', 'Default', 'head_glitch', [1.8, -18.35], [-0.75, -11.5], [-0.25, -11.5], 1,
       '绿色箱子带有橙色饰条，位置在防爆墙右边。', 'Find the green crate with the orange band beside the blast wall.'),
-    slice('alley', '小巷木箱', 'Alley Crate', 'standing', [-6.9, -17.6], [-4.4, -13.25], [-5, -13.25], 2,
+    slice('alley', '小巷木箱', 'Alley Crate', 'standing', [-6.9, -17.6], [-4.35, -13.3], [-5, -13.25], 2,
       '木箱位于左巷台阶顶端。', 'The wooden crate stands at the top of the left Alley steps.'),
     slice('elbow', '深处肘区', 'Deep Elbow', 'crouch', [5.4, -21.4], [-2.4, -17.25], [-3.5, -17.75], 3,
       '沿主道向后看，肘区藏在右侧砖墙拐角后。', 'Beyond Main, Elbow wraps behind the brick return on the right.'),
@@ -563,7 +467,7 @@ const abyssA = buildSite({
     box('recess-front-return', 'wall', [3.85, 1.9, -3.4], [2.3, 3.8, 0.3], 'basalt'),
     box('recess-back-return', 'wall', [3.85, 1.9, -6.4], [2.3, 3.8, 0.3], 'basalt'),
     box('recess-face', 'wall', [5, 2, -4.9], [0.5, 4, 3.8], 'basalt'),
-    ...createOctagonalPillarBoxes({ id: 'default-obelisk', origin: [-0.4, 0, -16.6], width: 2.7, height: 3.8,
+    ...createOctagonalPillarBoxes({ id: 'default-obelisk', origin: [-0.4, 0, -16.6], width: 2.86, height: 3.8,
       surface: 'basalt', accentHex: '#B58855' }),
     box('bridge-girder', 'platform', [5.6, -0.17, -17.6], [2, 0.3, 8.8], 'metal',
       { ...sign('悬桥桥面', 'A Bridge Deck'), visualArchetype: 'catwalk_deck' }),
@@ -577,11 +481,11 @@ const abyssA = buildSite({
       '主洞右壁在石门前向内凹进。', 'The recess breaks the right wall before the stone choke.'),
     slice('bridge', '吊桥护栏', 'Bridge Parapet', 'head_glitch', [5.25, -17.7], [0.6, -3.75], [0.5, -5.25], 1,
       '护栏沿吊桥内侧延伸，桥外是深渊。', 'The parapet follows the inner edge of the bridge above the chasm.'),
-    slice('tower-perch', '塔楼高台', 'Tower Perch', 'standing', [-6, -16.7], [0.2, -5.95], [0.2, -7.45], 1,
+    slice('tower-perch', '塔楼高台', 'Tower Perch', 'standing', [-6, -16.7], [0.15, -5.95], [0.2, -7.45], 1,
       '左侧玄武岩塔楼比孤岛高 2.45 米。', 'The basalt tower on the left stands 2.45 m above the island.'),
-    slice('security', '安保门', 'Security Door', 'standing', [-6.2, -23], [0.55, -8.55], [0.55, -9.8], 2,
+    slice('security', '安保门', 'Security Door', 'standing', [-6.2, -23], [0.5, -8.55], [0.55, -9.8], 2,
       '安保室的门在塔楼后方，门槛回到孤岛高度。', 'Security is beyond Tower, with its threshold back at island level.'),
-    slice('obelisk', '方尖碑', 'Default Obelisk', 'standing', [-1.9, -17.5], [-0.75, -12.5], [-1.5, -12.5], 3,
+    slice('obelisk', '方尖碑', 'Default Obelisk', 'standing', [-1.9, -17.5], [-0.75, -12.5], [-1.7, -12.5], 3,
       '方尖碑左侧的棱面贴近孤岛西缘。', 'The left facet of the obelisk faces the west edge of the island.'),
     slice('back-cliff', '后方崖边', 'Back Cliff', 'crouch', [1.6, -22.5], [-3.45, -14.45], [-3.75, -15.05], 4,
       '后方低角位于突出岩块与断崖之间。', 'The low rear corner lies between the basalt spur and the cliff edge.'),
@@ -620,7 +524,7 @@ const abyssB = buildSite({
     ...gate('main-choke', [2.8, 0, -23.1], 2.4, 'basalt', 0.7),
   ],
   slices: [
-    slice('low', '左侧低台', 'Low Platform', 'standing', [-6.9, -19.1], [1.6, -5.6], [0.5, -5.5], 0,
+    slice('low', '左侧低台', 'Low Platform', 'standing', [-6.9, -19.1], [1.65, -5.65], [0.5, -5.5], 0,
       '左侧岩阶通往比包点低 0.60 米的平台。', 'The stone steps lead to a platform 0.60 m below the site on the left.'),
     slice('danger', '右侧崖道', 'B Danger', 'head_glitch', [4.7, -15.75], [0.25, -6.9], [-1.25, -7], 1,
       '沿右侧护栏可看到崖道，护栏外缘紧贴深渊。', 'Find the narrow Danger ledge beside the right-hand parapet and chasm.'),
@@ -628,7 +532,7 @@ const abyssB = buildSite({
       '中央岩柱背面的左侧有一处低角。', 'The low corner is beside the rear-left face of the central pillar.'),
     slice('nest-window', '鸟巢窗台', 'Nest Window', 'head_glitch', [-0.4, -22.95], [-1, -11.5], [-0.25, -11.5], 3,
       '鸟巢窗台在主洞旁的高处，窗后地面高 1.85 米。', 'The Nest sill marks the window beside Main, 1.85 m above the site.'),
-    slice('crate', '源能箱', 'Radianite Box', 'standing', [2.75, -19.2], [1.15, -13.5], [1.65, -13.5], 4,
+    slice('crate', '源能箱', 'Radianite Box', 'standing', [2.75, -19.2], [1.1, -13.5], [1.65, -13.5], 4,
       '金属箱立在岩柱右后方与主洞入口之间。', 'The metal crate stands between the pillar and the rear entrance to Main.'),
     slice('b-main', '后方主洞', 'Back B Main', 'standing', [2.45, -24.35], [2.25, -15], [2.75, -15], 4,
       '主洞石门在鸟巢右边，门内地面低于窗台。', 'The stone gateway right of Nest returns to the lower floor of B Main.'),
@@ -674,15 +578,15 @@ const corrodeA = buildSite({
       { solidCover: false, minimapRole: 'roof', accentHex: '#D69B4A', ...sign('吊臂', 'Crane Boom') }),
   ],
   slices: [
-    slice('pocket', '石龛', 'A Pocket', 'crouch', [-4.75, -5.1], [-1.3, 1.7], [-1.2, 0.2], 0,
+    slice('pocket', '石龛', 'A Pocket', 'crouch', [-4.75, -5.1], [-1.35, 1.7], [-1.2, 0.2], 0,
       '从大厅看向左侧石龛，凹位上方有一小片屋顶。', 'The small roof marks the recessed stone pocket left of A Main.'),
-    slice('crane', '吊车平台', 'A Crane', 'standing', [4.7, -21.4], [-0.5, -2.5], [-0.5, -3.75], 1,
+    slice('crane', '吊车平台', 'A Crane', 'standing', [4.7, -21.4], [-0.75, -1.7], [-0.5, -3.75], 1,
       '右后方吊臂下的平台比包点高 2.45 米。', 'The deck beneath the far-right crane boom is 2.45 m above the site.'),
-    slice('elbow', '右侧肘区', 'Fortress Elbow', 'standing', [6, -16.35], [-0.25, -6.5], [-0.55, -7.25], 2,
+    slice('elbow', '右侧肘区', 'Fortress Elbow', 'standing', [6, -16.35], [-0.2, -6.5], [-0.35, -6.85], 2,
       '右边砖墙伸出的拐角通向肘区。', 'The projecting brick corner on the right marks Elbow.'),
-    slice('link', '中路石门', 'A Link', 'standing', [-7.2, -15.1], [-0.5, -7.1], [-0.5, -8.6], 2,
+    slice('link', '中路石门', 'A Link', 'standing', [-7.2, -15.1], [-0.35, -6.85], [-0.5, -8.6], 2,
       '通往中路的门洞位于盐仓左侧。', 'The opening to Mid lies left of the salt silo.'),
-    slice('rail', '栈道护栏', 'Catwalk Rail', 'head_glitch', [-4.2, -18.1], [1.2, -13.5], [0.7, -13.5], 3,
+    slice('rail', '栈道护栏', 'Catwalk Rail', 'head_glitch', [-4.2, -18.1], [1.2, -13.7], [0.7, -13.5], 3,
       '金属坡道接到栈道，护栏下方能看到落差。', 'The metal ramp meets the raised catwalk beside its rail.'),
     slice('silo', '盐仓侧面', 'Silo Flank', 'crouch', [1.75, -17.75], [1.25, -14.75], [1.75, -14.75], 4,
       '浅色盐仓在卤水渠前，右侧棱面后有一道空隙。', 'At the brine strip, look beside the right facet of the pale silo.'),
@@ -711,7 +615,7 @@ const corrodeB = buildSite({
     box('smokestack', 'pillar', [-7.4, 4.75, -14], [1, 2.5, 1], 'brick',
       { visualArchetype: 'kiln_furnace', accentHex: '#8A4133' }),
     box('brine-pipe', 'head_glitch', [-4.5, 0.7, -15.8], [3.1, 1.4, 0.68], 'metal', sign('卤水管', 'Brine Pipe')),
-    box('slag-crate', 'crate', [-0.35, 1.65, -17.4], [2.05, 2.4, 1.9], 'salt_crust',
+    box('slag-crate', 'crate', [-0.35, 1.65, -17.4], [2.13, 2.4, 1.9], 'salt_crust',
       { ...sign('盐晶箱', 'Salt Slag Crate'), accentHex: '#F1F5F9' }),
     box('pipe-bridge', 'trim', [-0.35, 4.4, -17.4], [14.6, 0.67, 0.78], 'metal', { solidCover: false, minimapRole: 'roof' }),
     box('tower-foot', 'platform', [4.6, 1.1, -20.5], [3.6, 2.2, 4], 'sandstone'),
@@ -722,7 +626,7 @@ const corrodeB = buildSite({
   slices: [
     slice('tower', '右后方石塔', 'B Tower', 'standing', [4.45, -20.3], [3.5, -0.9], [2.55, -0.9], 0,
       '右后的石塔位于高处，能从连接廊看见平台边。', 'The elevated lip of the rear-right tower is visible from Connector.'),
-    slice('elbow', '右侧肘区', 'B Elbow', 'crouch', [6.65, -15.2], [1.9, -3.85], [0.2, -4.05], 1,
+    slice('elbow', '右侧肘区', 'B Elbow', 'crouch', [6.65, -15.2], [1.95, -3.85], [0.15, -4.05], 1,
       '右侧近点在肘区扶壁后，低于塔楼。', 'The near Elbow recess lies below Tower, behind the right buttress.'),
     slice('pipe', '卤水管', 'Brine Pipe', 'head_glitch', [-4.75, -16.65], [-0.2, -6.9], [0.9, -7.55], 2,
       '横放的卤水管位于砖窑与盐渣堆之间。', 'The horizontal brine pipe runs between the kiln and the slag mound.'),
@@ -733,7 +637,7 @@ const corrodeB = buildSite({
     slice('gateway', '双墩石门', 'B Arch', 'crouch', [-1.1, -24.95], [-1.25, -15.25], [-1.75, -15.25], 3,
       '深处的主道由两座厚石墩围成。', 'The twin stone buttresses frame B Main at the back of the site.'),
   ],
-  wideSwings: [{ from: 0, at: [1.25, -1] }, { from: 1, at: [1, -6.25] }],
+  wideSwings: [{ from: 0, at: [1, -1] }, { from: 1, at: [1, -6.25] }],
 });
 
 export const ROUTES_PACK_4: readonly PreaimShardRoute[] = [sunsetB, sunsetA, abyssA, abyssB, corrodeA, corrodeB];

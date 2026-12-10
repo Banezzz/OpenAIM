@@ -30,7 +30,7 @@ export type {
   PreaimArenaBounds,
   OverPeekEvaluation,
 } from './preaimTypes';
-import {
+import { hasLineOfSight, toVec3Obj,
   createArchwayPortalBoxes, createEnclosedRoomBoxes, createHollowTubeContainerBoxes,
   createVehicleTruckBoxes, createOctagonalPillarBoxes,
   PREAIM_PLAYER_EYE_HEIGHT,
@@ -70,14 +70,6 @@ export interface PreaimShardRoute extends PreaimMapRoute {
 // ============================================================================
 // Pure Geometry & Slab-Method Sightline Helpers
 // ============================================================================
-
-function toVec3Obj(v: Vec3Like): { x: number; y: number; z: number } {
-  if (Array.isArray(v)) {
-    return { x: v[0], y: v[1], z: v[2] };
-  }
-  const obj = v as { readonly x: number; readonly y: number; readonly z: number };
-  return { x: obj.x, y: obj.y, z: obj.z };
-}
 
 function normalizeZero(v: number): number {
   return Math.abs(v) < 1e-12 ? 0 : v;
@@ -147,7 +139,7 @@ export function getPlayerEyeAt(
   };
 }
 
-export { isSolidCoverBox, computeRouteCoverBoxes } from './preaimTypes';
+export { segmentIntersectsAabb, hasLineOfSight, isSolidCoverBox, computeRouteCoverBoxes } from './preaimTypes';
 
 export function pointInsideAabb(point: Vec3Like, box: AabbLike, margin = 0): boolean {
   const p = toVec3Obj(point);
@@ -159,97 +151,6 @@ export function pointInsideAabb(point: Vec3Like, box: AabbLike, margin = 0): boo
     p.z >= box.min.z - margin &&
     p.z <= box.max.z + margin
   );
-}
-
-/**
- * Exact 3D Kay-Kajiya slab-method line segment `[p0, p1]` vs AABB intersection test.
- */
-export function segmentIntersectsAabb(
-  p0: Vec3Like,
-  p1: Vec3Like,
-  box: AabbLike,
-  endpointEpsilon = 0,
-): boolean {
-  const a = toVec3Obj(p0);
-  const b = toVec3Obj(p1);
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const dz = b.z - a.z;
-
-  const eps = Math.max(0, Math.min(0.49, endpointEpsilon));
-  let tMin = eps;
-  let tMax = 1 - eps;
-
-  // X slab
-  if (Math.abs(dx) < 1e-9) {
-    if (a.x < box.min.x || a.x > box.max.x) return false;
-  } else {
-    const inv = 1 / dx;
-    let t1 = (box.min.x - a.x) * inv;
-    let t2 = (box.max.x - a.x) * inv;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-    }
-    if (t1 > tMin) tMin = t1;
-    if (t2 < tMax) tMax = t2;
-    if (tMin > tMax) return false;
-  }
-
-  // Y slab
-  if (Math.abs(dy) < 1e-9) {
-    if (a.y < box.min.y || a.y > box.max.y) return false;
-  } else {
-    const inv = 1 / dy;
-    let t1 = (box.min.y - a.y) * inv;
-    let t2 = (box.max.y - a.y) * inv;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-    }
-    if (t1 > tMin) tMin = t1;
-    if (t2 < tMax) tMax = t2;
-    if (tMin > tMax) return false;
-  }
-
-  // Z slab
-  if (Math.abs(dz) < 1e-9) {
-    if (a.z < box.min.z || a.z > box.max.z) return false;
-  } else {
-    const inv = 1 / dz;
-    let t1 = (box.min.z - a.z) * inv;
-    let t2 = (box.max.z - a.z) * inv;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-    }
-    if (t1 > tMin) tMin = t1;
-    if (t2 < tMax) tMax = t2;
-    if (tMin > tMax) return false;
-  }
-
-  return tMax >= tMin;
-}
-
-export function hasLineOfSight(
-  eyePos: Vec3Like,
-  targetHeadPos: Vec3Like,
-  coverBoxes: readonly AabbLike[],
-): boolean {
-  const e = toVec3Obj(eyePos);
-  const t = toVec3Obj(targetHeadPos);
-  const distSq = (t.x - e.x) ** 2 + (t.y - e.y) ** 2 + (t.z - e.z) ** 2;
-  const eps = distSq > 1e-4 ? 1e-4 : 0;
-
-  for (let i = 0; i < coverBoxes.length; i++) {
-    if (segmentIntersectsAabb(e, t, coverBoxes[i], eps)) {
-      return false;
-    }
-  }
-  return true;
 }
 
 export function evaluateOverPeekExposure(
@@ -479,10 +380,10 @@ export function hookah(s: ClassicSite, x: number, z: number, mouth: '+x' | '-x')
     { kind: 'head_glitch', visualArchetype: 'window_sill', surface: 'wood' });
 }
 
-export function defaultStack(s: ClassicSite, sign: 1 | -1) {
-  s.crate('default-stack', -0.65 * sign, -17.6);
-  s.crate('default-upper', -0.65 * sign, -17.6, 2.05, 1.25);
-  s.crate('default-side', 1.05 * sign, -17.6 - 0.35 * sign);
+export function defaultStack(s: ClassicSite, sign: 1 | -1, [x, z]: XZ = [-0.65 * sign, -17.6]) {
+  s.crate('default-stack', x, z);
+  s.crate('default-upper', x, z, 2.05, 1.25);
+  s.crate('default-side', x + 1.7 * sign, z - 0.35 * sign);
 }
 
 export function garage(s: ClassicSite, x: number, z: number, side: 1 | -1) {
@@ -596,7 +497,7 @@ export const ASCENT_A_RETAKE_ROUTE = makeClassicRoute(
     [['桥下', 'Hell'], 'head_glitch', [-4.55, 0, -14.25], [7, -8.5], [6, -8.6]],
     [['二楼栈桥', 'Rafters'], 'standing', [-3.55, 2.55, -14.8], [6.25, -8.75], [5.25, -8.75]],
     [['骰子箱', 'Dice'], 'crouch', [-2.35, 0, -18.85], [6, -8.75], [5, -8.75]],
-    [['发电机', 'Generator'], 'standing', [1.95, 0, -18.55], [0.95, -15.25], [1.75, -14.65]],
+    [['发电机', 'Generator'], 'standing', [1.95, 0, -18.55], [0.95, -15.3], [1.75, -14.65]],
     [['A 大入口', 'A-Main Choke'], 'standing', [-3, 0, -24.2], [-2.1, -18], [-1.1, -18]],
     [['红酒', 'Wine'], 'standing', [-5.05, 0, -25.65], [-2, -21.75], [-2, -22.75]],
   ], [[[4.75, -8.75], 1], [[1.25, -13.75], 3]],
@@ -635,7 +536,7 @@ export const ASCENT_B_RETAKE_ROUTE = makeClassicRoute(
     [['木堆', 'Logs'], 'head_glitch', [-4.75, 0, -13.95], [1.75, -3.65], [1.75, -4.9]],
     [['船屋', 'Boat House'], 'standing', [3.9, -1.05, -20.75], [-1.85, -7.95], [-1.75, -7.65]],
     [['外道', 'Lane'], 'standing', [1.25, 0, -25.3], [-1.75, -7.75], [-0.75, -7.75]],
-    [['警家台阶', 'Stairs'], 'standing', [6.05, 0, -14.4], [2.05, -12.65], [0.8, -12.85]],
+    [['警家台阶', 'Stairs'], 'standing', [6.05, 0, -14.4], [2.05, -12.6], [0.8, -12.85]],
     [['B 大拱门', 'B-Main Arch'], 'standing', [-8.4, 0, -17.2], [0.25, -13.1], [-1, -13]],
   ], [[[1.75, -5.5], 1], [[-0.75, -8.25], 3]],
 );
@@ -669,10 +570,10 @@ export const BIND_A_DEFENSE_ROUTE = makeClassicRoute(
     'Check Bath from the tower, descend the right CT ramp and work around Triple and Truck toward Short.'],
   [-1.5, 2.65, 3.4], bindADefense(), [
     [['浴室凹位', 'Showers Cubby'], 'standing', [-6.65, 0, -12], [2, 1.75], [1, 1.75]],
-    [['长凳', 'Bench'], 'crouch', [-3.8, 0, -12.65], [4, -7.2], [4, -6.5]],
+    [['长凳', 'Bench'], 'crouch', [-3.8, 0, -12.65], [3.95, -7.2], [4, -6.5]],
     [['三箱', 'Triple'], 'standing', [-4.15, 0, -14.55], [-3.05, -11.8], [-3.8, -11.8]],
     [['卡车平板', 'Truck Head-Glitch'], 'head_glitch', [0.68, 0, -18.1], [8.05, -13.1], [7.65, -14]],
-    [['短道拐角', 'Short Corner'], 'standing', [2.9, 0, -24.45], [2.95, -14], [4.25, -14]],
+    [['短道拐角', 'Short Corner'], 'standing', [2.9, 0, -24.45], [2.95, -14], [4.3, -14]],
     [['油灯房出口', 'Lamps Exit'], 'standing', [5.9, 0, -21.55], [4.75, -15.75], [3.75, -15.75]],
   ], [[[4.5, -6.25], 1], [[6.75, -14.5], 3]],
 );
@@ -692,7 +593,7 @@ function bindBDefense() {
   s.wall('west-wing', -9.5, -3.75, -9.1, -8.5, 0.35);
   s.low('hall-parapet', [4.8, 0.35, -8.8], 1.8, 0.5, ['后厅矮墙', 'Hall Parapet']);
   s.wall('east-wing', 5.7, 9.5, -9.1, -8.5, 0.35);
-  backSitePillars(s, 5.1, -11.85, 1);
+  backSitePillars(s, 4.9, -11.65, 1);
   hookah(s, -6.9, -18.6, '+x');
   shippingTube(s, 0.05, -17.6);
   s.arch('garden-arch', [2.65, 0, -23.7], 4, ['花园拱门', 'Garden Arch']);
@@ -706,11 +607,11 @@ export const BIND_B_DEFENSE_ROUTE = makeClassicRoute(
   ['从警家转入后厅，从双拱之间观察后点柱，再绕橙色通道查看花园、手肘与窗口。',
     'Turn from CT into Hall and clear the pillars through the twin arches, then work around Tube toward Garden and Hookah.'],
   [5.2, 0.35, 3.8], bindBDefense(), [
-    [['后厅凹角', 'Cubby'], 'crouch', [5.55, 0.35, -7.4], [-1.5, -3.25], [-1.8, -7.05]],
+    [['后厅凹角', 'Cubby'], 'crouch', [5.55, 0.35, -7.4], [-1.55, -3.25], [-1.8, -7.05]],
     [['后点柱', 'Back Site'], 'standing', [6.9, 0, -11.9], [-1.8, -7.05], [-1.75, -5.75]],
-    [['手肘', 'Elbow'], 'standing', [5.65, 0, -19.55], [-0.4, -7.9], [-1.5, -7.9]],
+    [['手肘', 'Elbow'], 'standing', [5.65, 0, -19.55], [-0.4, -7.9], [-1.55, -7.85]],
     [['花园拱门', 'Garden Arch'], 'standing', [3.15, 0, -24.65], [0.3, -7.9], [1.3, -7.6]],
-    [['柱侧', 'Pillar'], 'standing', [5.02, 0, -13.2], [-1.65, -7.8], [-1.65, -8.8]],
+    [['柱侧', 'Pillar'], 'standing', [5.02, 0, -13.2], [-1.65, -7.8], [-1.85, -8.65]],
     [['钩子房窗口', 'Window/Hookah Drop'], 'head_glitch', [-5.85, 1.45, -18.75], [1.25, -8], [1.75, -8]],
   ], [[[-1.75, -5.25], 1], [[2, -7.5], 3]],
 );
@@ -742,9 +643,9 @@ export const HAVEN_A_DEFENSE_ROUTE = makeClassicRoute(
   ['从警家连廊贴近桥下，绕过佛塔查看短道下水道，再从坡顶向下清长道沙袋。',
     'Enter from A Link, clear Hell and work past the shrine to Sewer before looking down Long toward Sandbags.'],
   [2.9, 0, 3.6], havenADefense(), [
-    [['默认佛塔', 'Default Shrine'], 'standing', [-1.9, 0, -16.95], [-4.75, -6], [-3.95, -6.2]],
-    [['桥下', 'Hell'], 'crouch', [-6.2, 0, -11.6], [-4.55, -6.15], [-3.75, -6.65]],
-    [['短道下水道', 'Short Sewer Exit'], 'standing', [7.15, -0.65, -13.65], [-3.75, -6.65], [-3.75, -7.65]],
+    [['默认佛塔', 'Default Shrine'], 'standing', [-1.9, 0, -16.95], [-4.75, -6], [-4, -6.2]],
+    [['桥下', 'Hell'], 'crouch', [-6.2, 0, -11.6], [-4.55, -6.15], [-3.8, -6.65]],
+    [['短道下水道', 'Short Sewer Exit'], 'standing', [7.15, -0.65, -13.65], [-3.8, -6.65], [-3.75, -7.65]],
     [['长道坡顶', 'Ramp Top'], 'standing', [2.9, 0, -19.45], [-3.25, -8], [-2.25, -8]],
     [['长道低位', 'Long Cubby'], 'standing', [3.95, -0.75, -24.4], [1.9, -17.65], [1.9, -16.65]],
     [['沙袋', 'Sandbags'], 'head_glitch', [4.5, -0.75, -27.85], [2.25, -18.5], [3.25, -18.5]],
@@ -777,9 +678,9 @@ export const HAVEN_C_DEFENSE_ROUTE = makeClassicRoute(
   ['从连廊逐步查看左侧车库窗口和木堆，绕过默认箱反清长道及凹室。',
     'Slice from C Link to the left Garage window and Logs, then clear Long and its recessed Cubby beyond Default.'],
   [3.65, 0, 3.6], havenCDefense(), [
-    [['车库窗口', 'Garage Window'], 'head_glitch', [-6.1, 0.55, -12.65], [1.65, -5], [1.65, -6]],
-    [['后高台', 'Back Plat'], 'standing', [5.65, 0.65, -15.8], [1.4, -6.55], [0.9, -7.35]],
-    [['木堆', 'Logs'], 'crouch', [-3.55, 0, -17.85], [0.5, -8.65], [1.5, -8.75]],
+    [['车库窗口', 'Garage Window'], 'head_glitch', [-6.1, 0.55, -12.65], [1.65, -5], [1.55, -5.9]],
+    [['后高台', 'Back Plat'], 'standing', [5.65, 0.65, -15.8], [1.3, -6.5], [0.9, -7.4]],
+    [['木堆', 'Logs'], 'crouch', [-3.55, 0, -17.85], [0.85, -7.6], [1.5, -8.75]],
     [['默认箱', 'Center Plat'], 'standing', [1.15, 0, -19.05], [2.4, -14.25], [3.65, -14.25]],
     [['长道出口', 'C-Long Choke'], 'standing', [-3.6, 0, -22.6], [0, -13.25], [-1, -13.25]],
     [['长道凹室', 'Cubby'], 'standing', [-1.8, 0, -24.6], [-2.5, -19.5], [-3.5, -19.5]],
