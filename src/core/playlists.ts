@@ -1,4 +1,109 @@
-import type { TrainingPlaylist } from './types';
+import { BUILTIN_SCENARIOS } from './scenarios';
+import type { AppLanguage, TrainingPlaylist } from './types';
+
+const KNOWN_BUILTIN_SCENARIO_IDS = new Set(BUILTIN_SCENARIOS.map((s) => s.id));
+
+function resolveBuiltinScenarioId(preferred: string, fallback: string): string {
+  return KNOWN_BUILTIN_SCENARIO_IDS.has(preferred) ? preferred : fallback;
+}
+
+export interface BilingualPlaylistCopy {
+  zh: {
+    name: string;
+    subtitle: string;
+    description: string;
+    rankHint?: string;
+  };
+  en: {
+    name: string;
+    subtitle: string;
+    description: string;
+    rankHint?: string;
+  };
+}
+
+export const V6_PLAYLIST_BILINGUAL_COPY: Record<string, BilingualPlaylistCopy> = {
+  'pl-preaim-world-tour': {
+    zh: {
+      name: '名图实战随机预瞄巡礼',
+      subtitle: '6 张名图 · 实战随机布防',
+      description:
+        '巡回亚海悬城、源工重镇、隐世修所、霓虹町、莲华古城与日落之城 6 条经典进攻路线，开启实战随机布防与黄金反制压力，每图肃清 1 轮自动切图。',
+      rankHint: '黄金–神话',
+    },
+    en: {
+      name: 'Signature Maps Random Pre-Aim Tour',
+      subtitle: '6 Signature Routes · Random Hold',
+      description:
+        'Tour 6 signature attack entry routes across Ascent, Bind, Haven, Split, Lotus, and Sunset with Random Hold deployment and Gold counter-fire pressure (1 clear per map).',
+      rankHint: 'Gold–Immortal',
+    },
+  },
+  'pl-mid-control-mastery': {
+    zh: {
+      name: '中路控图与三包点攻坚',
+      subtitle: '6 条中路/B点新线 · 全点位清点',
+      description:
+        '专攻 v6.0 全新开放的亚海悬城、霓虹町、微风岛屿、日落之城四大中路夹击线，以及隐世修所 B 点与莲华古城 B 柱三包点核心攻坚路线。',
+      rankHint: '铂金–赋能',
+    },
+    en: {
+      name: 'Mid Control & 3-Site Entry Mastery',
+      subtitle: '6 Mid & B-Site Routes · Full Clear',
+      description:
+        'Master all 6 v6.0 Mid-control and 3-site B-Main attack corridors across Ascent Mid, Split Mid, Breeze Mid, Sunset Mid, Haven B, and Lotus B Pillars with dense full-angle clearing.',
+      rankHint: 'Platinum–Radiant',
+    },
+  },
+  'pl-valorant-combat-transfer': {
+    zh: {
+      name: '瓦式实战高转化五项',
+      subtitle: '5 项实战机制 · 4.5 分钟',
+      description:
+        '直击排位最常见五类枪战：突进位移跟点 → 首发补枪与连射转火 → 双人同拉抗压补枪 → 听声预判架枪宽度 → 烟雾边缘与单向烟颗秒。',
+      rankHint: '钻石–赋能',
+    },
+    en: {
+      name: 'Valorant Combat-Transfer 5-Pack',
+      subtitle: '5 Combat Mechanics · 4.5 Min',
+      description:
+        'High-transfer tactical combat circuit: Entry Dash & Slide tracking, Armored Burst & Spray Transfer, Double-Swing Trade Priority, 3D Audio-Cue Peek Width Hold, and Smoke-Edge / One-Way taps.',
+      rankHint: 'Diamond–Radiant',
+    },
+  },
+  'pl-eco-to-gunround': {
+    zh: {
+      name: '手枪 → 半起 → 长枪全经济局渐进',
+      subtitle: '5 把武器自动轮换 · 4 分钟',
+      description:
+        '按真实半场经济节奏自动切枪：正义手枪局颗秒 → 蜂刺半起近距转火 → 戍卫强起头皮点射 → 狂徒长枪大拉急停 → 冥驹大狙五窗残局架点。',
+      rankHint: '全经济局',
+    },
+    en: {
+      name: 'Pistol -> Half-Buy -> Full-Buy Progression',
+      subtitle: '5 Auto-Swapped Weapons · 4 Min',
+      description:
+        'Simulates a full match economy progression with automatic weapon overrides: Sheriff pistol taps -> Stinger half-buy switching -> Guardian force-buy head-glitch -> Vandal full-buy strafe -> Operator sniper hold.',
+      rankHint: 'Full Economy',
+    },
+  },
+};
+
+export function resolvePlaylistLocale(
+  playlist: TrainingPlaylist,
+  lang: AppLanguage | undefined = 'zh-CN',
+): TrainingPlaylist {
+  const entry = V6_PLAYLIST_BILINGUAL_COPY[playlist.id];
+  if (!entry) return playlist;
+  const copy = lang === 'en-US' ? entry.en : entry.zh;
+  return {
+    ...playlist,
+    name: copy.name,
+    subtitle: copy.subtitle,
+    description: copy.description,
+    ...(copy.rankHint ? { rankHint: copy.rankHint } : {}),
+  };
+}
 
 export const BUILTIN_PLAYLISTS: TrainingPlaylist[] = [
   // === Core Assessment & Warmup ===
@@ -376,6 +481,257 @@ export const BUILTIN_PLAYLISTS: TrainingPlaylist[] = [
       { scenarioId: 'number-focus', durationSec: 60, reps: 1 },
       { scenarioId: 'al-decisionshot', durationSec: 45, reps: 1 },
       { scenarioId: 'al-detection', durationSec: 45, reps: 1 },
+    ],
+  },
+
+  // === v6.0 Parameterized Tactical & Combat-Transfer Playlists ===
+  {
+    id: 'pl-preaim-world-tour',
+    name: V6_PLAYLIST_BILINGUAL_COPY['pl-preaim-world-tour'].en.name,
+    subtitle: V6_PLAYLIST_BILINGUAL_COPY['pl-preaim-world-tour'].en.subtitle,
+    description: V6_PLAYLIST_BILINGUAL_COPY['pl-preaim-world-tour'].en.description,
+    tier: 'intermediate',
+    rankHint: V6_PLAYLIST_BILINGUAL_COPY['pl-preaim-world-tour'].en.rankHint,
+    illustration: 'strafe',
+    builtIn: true,
+    items: [
+      {
+        scenarioId: 'preaim-peek',
+        preaimRouteId: 'ascent-a-main',
+        preaimSpawnMode: 'random',
+        preaimThreatLevel: 'normal',
+        goalReps: 1,
+        durationSec: 120,
+        reps: 1,
+        noteZh: '亚海悬城 A 大进攻 · 随机布防清完 1 轮',
+        noteEn: 'Ascent A Main Entry · 1 Random-Hold Clear',
+      },
+      {
+        scenarioId: 'preaim-peek',
+        preaimRouteId: 'bind-a-short',
+        preaimSpawnMode: 'random',
+        preaimThreatLevel: 'normal',
+        goalReps: 1,
+        durationSec: 120,
+        reps: 1,
+        noteZh: '源工重镇 A 小进攻 · 随机布防清完 1 轮',
+        noteEn: 'Bind A Short Entry · 1 Random-Hold Clear',
+      },
+      {
+        scenarioId: 'preaim-peek',
+        preaimRouteId: 'haven-c-long',
+        preaimSpawnMode: 'random',
+        preaimThreatLevel: 'normal',
+        goalReps: 1,
+        durationSec: 120,
+        reps: 1,
+        noteZh: '隐世修所 C 长进攻 · 随机布防清完 1 轮',
+        noteEn: 'Haven C Long Entry · 1 Random-Hold Clear',
+      },
+      {
+        scenarioId: 'preaim-peek',
+        preaimRouteId: 'split-a-attack',
+        preaimSpawnMode: 'random',
+        preaimThreatLevel: 'normal',
+        goalReps: 1,
+        durationSec: 120,
+        reps: 1,
+        noteZh: '霓虹町 A 点进攻 · 随机布防清完 1 轮',
+        noteEn: 'Split A Main Entry · 1 Random-Hold Clear',
+      },
+      {
+        scenarioId: 'preaim-peek',
+        preaimRouteId: 'lotus-a-attack',
+        preaimSpawnMode: 'random',
+        preaimThreatLevel: 'normal',
+        goalReps: 1,
+        durationSec: 120,
+        reps: 1,
+        noteZh: '莲华古城 A 大树屋 · 随机布防清完 1 轮',
+        noteEn: 'Lotus A Root & Tree · 1 Random-Hold Clear',
+      },
+      {
+        scenarioId: 'preaim-peek',
+        preaimRouteId: 'sunset-b-attack',
+        preaimSpawnMode: 'random',
+        preaimThreatLevel: 'normal',
+        goalReps: 1,
+        durationSec: 120,
+        reps: 1,
+        noteZh: '日落之城 B 大进攻 · 随机布防清完 1 轮',
+        noteEn: 'Sunset B Main Entry · 1 Random-Hold Clear',
+      },
+    ],
+  },
+  {
+    id: 'pl-mid-control-mastery',
+    name: V6_PLAYLIST_BILINGUAL_COPY['pl-mid-control-mastery'].en.name,
+    subtitle: V6_PLAYLIST_BILINGUAL_COPY['pl-mid-control-mastery'].en.subtitle,
+    description: V6_PLAYLIST_BILINGUAL_COPY['pl-mid-control-mastery'].en.description,
+    tier: 'advanced',
+    rankHint: V6_PLAYLIST_BILINGUAL_COPY['pl-mid-control-mastery'].en.rankHint,
+    illustration: 'headshot',
+    builtIn: true,
+    items: [
+      {
+        scenarioId: 'preaim-peek',
+        preaimRouteId: 'ascent-mid-attack',
+        preaimSpawnMode: 'full',
+        goalReps: 1,
+        durationSec: 150,
+        reps: 1,
+        noteZh: '亚海悬城中路控图 → 披萨房/市场夹 B',
+        noteEn: 'Ascent Mid Courtyard -> Pizza & Market Split',
+      },
+      {
+        scenarioId: 'preaim-peek',
+        preaimRouteId: 'split-mid-attack',
+        preaimSpawnMode: 'full',
+        goalReps: 1,
+        durationSec: 150,
+        reps: 1,
+        noteZh: '霓虹町中路邮件室 → 通风管/B 二楼攻坚',
+        noteEn: 'Split Mid Mailroom -> Vents & B Heaven Push',
+      },
+      {
+        scenarioId: 'preaim-peek',
+        preaimRouteId: 'breeze-mid-attack',
+        preaimSpawnMode: 'full',
+        goalReps: 1,
+        durationSec: 150,
+        reps: 1,
+        noteZh: '微风岛屿中路石柱 → 巢穴/双扇门远距预瞄',
+        noteEn: 'Breeze Mid Pillar -> Nest & Double Doors Clear',
+      },
+      {
+        scenarioId: 'preaim-peek',
+        preaimRouteId: 'sunset-mid-attack',
+        preaimSpawnMode: 'full',
+        goalReps: 1,
+        durationSec: 150,
+        reps: 1,
+        noteZh: '日落之城中路庭院 → 市场夹 B 切角',
+        noteEn: 'Sunset Mid Courtyard -> Tiles & Market Entry',
+      },
+      {
+        scenarioId: 'preaim-peek',
+        preaimRouteId: 'haven-b-attack',
+        preaimSpawnMode: 'full',
+        goalReps: 1,
+        durationSec: 150,
+        reps: 1,
+        noteZh: '隐世修所中窗 → B 包点与左右连廊清点',
+        noteEn: 'Haven Mid Window -> B Site & Link Clearing',
+      },
+      {
+        scenarioId: 'preaim-peek',
+        preaimRouteId: 'lotus-b-attack',
+        preaimSpawnMode: 'full',
+        goalReps: 1,
+        durationSec: 150,
+        reps: 1,
+        noteZh: '莲华古城 B 柱正面突破 → 高台与 A/C 连廊',
+        noteEn: 'Lotus B Pillars Breach -> Upper & Link Angles',
+      },
+    ],
+  },
+  {
+    id: 'pl-valorant-combat-transfer',
+    name: V6_PLAYLIST_BILINGUAL_COPY['pl-valorant-combat-transfer'].en.name,
+    subtitle: V6_PLAYLIST_BILINGUAL_COPY['pl-valorant-combat-transfer'].en.subtitle,
+    description: V6_PLAYLIST_BILINGUAL_COPY['pl-valorant-combat-transfer'].en.description,
+    tier: 'advanced',
+    rankHint: V6_PLAYLIST_BILINGUAL_COPY['pl-valorant-combat-transfer'].en.rankHint,
+    illustration: 'iso',
+    builtIn: true,
+    items: [
+      {
+        scenarioId: resolveBuiltinScenarioId('val-entry-dash', 'kinetic-track'),
+        durationSec: 45,
+        reps: 1,
+        noteZh: '高速位移突进 + 滑铲急停微横移跟点',
+        noteEn: 'High-velocity entry dash & slide deceleration tracking',
+      },
+      {
+        scenarioId: resolveBuiltinScenarioId('val-spray-transfer', 'burst-recoil-control'),
+        durationSec: 60,
+        reps: 1,
+        noteZh: '双甲靶首发压枪击杀与 750ms 内连射转火',
+        noteEn: 'Dual 150 HP burst pull-down & 750ms spray transfer',
+      },
+      {
+        scenarioId: resolveBuiltinScenarioId('val-double-swing', 'adad-duel'),
+        durationSec: 60,
+        reps: 1,
+        noteZh: '大小身位双人同拉抗压与优先威胁换血',
+        noteEn: 'Wide + tight double-swing trade priority under pressure',
+      },
+      {
+        scenarioId: resolveBuiltinScenarioId('val-audio-hold', 'angle-hold'),
+        durationSec: 45,
+        reps: 1,
+        noteZh: '3D 脚步声辨别大拉或静步窄探预放准星宽度',
+        noteEn: '3D footstep audio cue for wide swing vs tight slice hold',
+      },
+      {
+        scenarioId: resolveBuiltinScenarioId('val-smoke-edge', 'head-glitch-tap'),
+        durationSec: 60,
+        reps: 1,
+        noteZh: '封烟边缘混烟出点与单向烟看脚修头线颗秒',
+        noteEn: 'Smoke-rim emergence & one-way smoke head-height taps',
+      },
+    ],
+  },
+  {
+    id: 'pl-eco-to-gunround',
+    name: V6_PLAYLIST_BILINGUAL_COPY['pl-eco-to-gunround'].en.name,
+    subtitle: V6_PLAYLIST_BILINGUAL_COPY['pl-eco-to-gunround'].en.subtitle,
+    description: V6_PLAYLIST_BILINGUAL_COPY['pl-eco-to-gunround'].en.description,
+    tier: 'specialty',
+    rankHint: V6_PLAYLIST_BILINGUAL_COPY['pl-eco-to-gunround'].en.rankHint,
+    illustration: 'sniper',
+    builtIn: true,
+    items: [
+      {
+        scenarioId: 'pistol-tap-rhythm',
+        weaponOverride: 'sheriff',
+        durationSec: 45,
+        reps: 1,
+        noteZh: '第 1 局手枪/ECO：正义匀速节奏颗秒',
+        noteEn: 'Round 1 Pistol/Eco: Sheriff disciplined head-taps',
+      },
+      {
+        scenarioId: 'target-switch',
+        weaponOverride: 'stinger',
+        durationSec: 45,
+        reps: 1,
+        noteZh: '第 2 局半起抗压：蜂刺高射速近中距连杀转火',
+        noteEn: 'Round 2 Half-Buy: Stinger high-ROF multi-target transfer',
+      },
+      {
+        scenarioId: 'head-glitch-tap',
+        weaponOverride: 'guardian',
+        durationSec: 45,
+        reps: 1,
+        noteZh: '第 3 局强起穿射：戍卫 1.5× 精准头皮位点射',
+        noteEn: 'Round 3 Force-Buy: Guardian precision head-glitch taps',
+      },
+      {
+        scenarioId: 'wide-swing-strafe',
+        weaponOverride: 'vandal',
+        durationSec: 60,
+        reps: 1,
+        noteZh: '第 4 局长枪决胜：狂徒大拉急停一发入魂',
+        noteEn: 'Round 4 Gun-Round: Vandal wide-swing counter-strafe taps',
+      },
+      {
+        scenarioId: 'five-window-sniper',
+        weaponOverride: 'operator',
+        durationSec: 45,
+        reps: 1,
+        noteZh: '第 5 局大狙统治：冥驹五窗口瞬镜架点转点',
+        noteEn: 'Round 5 Sniper Anchor: Operator 5-window scoped holds',
+      },
     ],
   },
 ];
