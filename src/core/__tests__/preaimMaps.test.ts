@@ -1,6 +1,6 @@
 import React from 'react';
 import * as THREE from 'three';
-import { assertAuthenticRouteInvariants } from './preaimInvariants';
+import { assertAuthenticRouteInvariants, walkPreaimPath } from './preaimInvariants';
 import { drawPreaimMinimap, PreaimMinimap } from '../../components/common/PreaimMinimap';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
@@ -37,6 +37,8 @@ import {
   minWalkableFloorY,
   coverFootprintDistance,
   PREAIM_PLAYER_EYE_HEIGHT,
+  PREAIM_PLAYER_RADIUS,
+  PREAIM_STEP_UP_HEIGHT,
   PREAIM_ROUTES,
   segmentIntersectsAabb,
   type AabbBox,
@@ -463,36 +465,7 @@ describe('decomposePreaimError & getFloorElevationAt Math', () => {
   it('strokes the outer Corrode A plant perimeter and leaves every shared minimap edge clear', () => {
     const route = getPreaimRouteById('corrode-a-attack');
     const zones = route.floorZones.filter(zone => zone.plantZone);
-    type Segment = [number, number, number, number];
-    const strokes: Segment[] = [];
-    let path: Segment[] = [];
-    let x = 0, z = 0, centerX = 0, centerZ = 0;
-    let projection: { scale: number; x0: number; z0: number } | undefined;
-    const floor = {
-      strokeStyle: '', fillStyle: '', save() {}, restore() {}, scale() {}, rotate() {},
-      translate(tx: number, tz: number) { centerX = tx; centerZ = tz; },
-      fillRect(_x: number, _z: number, width: number) {
-        if (this.fillStyle !== '#437D78' || projection) return;
-        const { xRange, zRange } = zones[0];
-        const scale = width / (xRange[1] - xRange[0]);
-        projection = { scale, x0: centerX - scale * (xRange[0] + xRange[1]) / 2,
-          z0: centerZ - scale * (zRange[0] + zRange[1]) / 2 };
-      },
-      strokeRect() { expect(this.strokeStyle).not.toBe('#99F6E4'); },
-      beginPath() { path = []; },
-      moveTo(tx: number, tz: number) { x = tx; z = tz; },
-      lineTo(tx: number, tz: number) { path.push([x, z, tx, tz]); x = tx; z = tz; },
-      stroke() { if (this.strokeStyle === '#99F6E4') strokes.push(...path); },
-    };
-    const overlay = { setTransform() {}, fillRect() {}, drawImage() {}, beginPath() {},
-      moveTo() {}, arc() {}, closePath() {}, fill() {} };
-    vi.stubGlobal('document', { createElement: () => ({ getContext: () => floor }) });
-    try {
-      drawPreaimMinimap(overlay as unknown as CanvasRenderingContext2D,
-        { route, lang: 'zh-CN', teachingMode: false, actualHfovDeg: 90 });
-    } finally { vi.unstubAllGlobals(); }
-    expect(projection).toBeDefined();
-    const { scale, x0, z0 } = projection!;
+    const hasBorder = minimapPlantBorderAt(route);
     // Count the tiles sharing each half-metre edge independently of the renderer's clipping.
     const edges = new Map<string, number>();
     const count = (x: number, z: number) => {
@@ -506,12 +479,14 @@ describe('decomposePreaimError & getFloorElevationAt Math', () => {
     expect([...edges.values()]).toContain(2);
     for (const [key, owners] of edges) {
       const [x, z] = key.split(',').map(Number);
-      const px = x0 + x * scale, pz = z0 + z * scale;
-      const painted = strokes.some(([ax, az, bx, bz]) =>
-        px >= Math.min(ax, bx) - 1e-6 && px <= Math.max(ax, bx) + 1e-6 &&
-        pz >= Math.min(az, bz) - 1e-6 && pz <= Math.max(az, bz) + 1e-6);
-      expect(painted, 'plant edge at ' + key).toBe(owners === 1);
+      expect(hasBorder(x, z), 'plant edge at ' + key).toBe(owners === 1);
     }
+  });
+
+  it('keeps the Lotus C minimap perimeter and omits the stepped seam', () => {
+    const hasBorder = minimapPlantBorderAt(getPreaimRouteById('lotus-c-defense'));
+    expect(hasBorder(-11.5, 4.5)).toBe(true);
+    for (let z = 2.75; z < 6.5; z += 0.25) expect(hasBorder(-7, z)).toBe(false);
   });
 
   it('renders a localized tactical minimap without exam spoilers', () => {
@@ -683,8 +658,13 @@ describe('Shared 3D site terrain', () => {
     } finally { scene.dispose(); }
   });
 
-  it('draws only the exposed part of a shared Corrode plant-zone edge', () => {
-    const scene = buildPreaimMapScene(getPreaimRouteById('corrode-a-attack'), DEFAULT_SETTINGS.scene);
+  it.each([
+    { id: 'corrode-a-attack', edgeX: 6, fromZ: -4.875, toZ: 5, outerX: 6.025, outerZ: -5.75 },
+    { id: 'lotus-c-defense', edgeX: -7, fromZ: 2.75, toZ: 6.5, outerX: -11.475, outerZ: 4.5 },
+  ] as const)('$id draws the outer plant perimeter and clears both sides of the shared edge', ({
+    id, edgeX, fromZ, toZ, outerX, outerZ,
+  }) => {
+    const scene = buildPreaimMapScene(getPreaimRouteById(id), DEFAULT_SETTINGS.scene);
     try {
       scene.group.updateMatrixWorld(true);
       const borders: THREE.Mesh[] = [];
@@ -697,16 +677,42 @@ describe('Shared 3D site terrain', () => {
         ray.ray.origin.set(x, 1, z);
         return ray.intersectObjects(borders, false).length > 0;
       };
-      // At x=6 the eastern tile extends one metre beyond its western neighbor.
-      expect(hasBorder(6.025, -5.75)).toBe(true);
-      for (let z = -4.875; z < 5; z += 0.25) {
-        expect(hasBorder(5.975, z) || hasBorder(6.025, z)).toBe(false);
+      expect(hasBorder(outerX, outerZ)).toBe(true);
+      for (let z = fromZ; z < toZ; z += 0.25) {
+        expect(hasBorder(edgeX - 0.025, z) || hasBorder(edgeX + 0.025, z)).toBe(false);
       }
     } finally { scene.dispose(); }
   });
 
   it.each(PREAIM_ROUTES)('$id can reach every authored position from spawn and walk each tight slice', route => {
-    assertConnectedApproach(route);
+    const { walkTo, canReach } = walkablePathsFrom(route);
+    const required = [...route.waypoints.map(w => w.position), ...route.overPeekProbes.map(p => p.wideFloorPos)];
+    for (const angle of route.angles) {
+      required.push(angle.safePos, angle.peekPos);
+      const [x, y, z] = angle.safePos;
+      expect(walkTo(x, z, y, angle.peekPos[0], angle.peekPos[2]), angle.id).toBeCloseTo(angle.peekPos[1], 4);
+    }
+    for (const pos of required) expect(canReach(pos), route.id + ' unreachable ' + pos).toBe(true);
+  });
+
+  it('walks from Lotus C spawn to every defense anchor through the stepped terrain', () => {
+    const route = getPreaimRouteById('lotus-c-defense');
+    const anchors = route.anchorControlPoints ?? [];
+    expect(anchors.map(point => point.callout)).toEqual(['C Door', 'C Waterfall', 'C Link', 'C Mound', 'C Main']);
+    const ledge: Vec3Tuple = [6.25, -0.75, -0.75];
+    expect(walkablePathsFrom(route).canReach(ledge)).toBe(true);
+    // The grounded BFS snaps to each floor. Walk the drop with gravity, then resume at the actual landing.
+    const landing = walkPreaimPath(route, ledge, [[6.25, 3]]);
+    expect(landing.y).toBe(-2);
+    const basin = walkablePathsFrom(route, [landing.x, landing.y, landing.z]);
+    for (const anchor of anchors) expect(basin.canReach(anchor.position), anchor.callout).toBe(true);
+  });
+
+  it('walks from Corrode B spawn past the eastern crates to the northern landing', () => {
+    const route = getPreaimRouteById('corrode-b-defense');
+    const passage: Vec3Tuple = [26.25, 1, -15.25];
+    expect(walkablePathsFrom(route).canReach(passage)).toBe(true);
+    expect(walkablePathsFrom(route, passage).canReach([17, 0, -24])).toBe(true);
   });
 
   it.each(classicRoutes)('$id keeps rendered floors, ramps and platforms out of every tight head sightline', route => {
@@ -733,8 +739,51 @@ describe('Shared 3D site terrain', () => {
   });
 });
 
+function minimapPlantBorderAt(route: PreaimMapRoute) {
+  const zones = route.floorZones.filter(zone => zone.plantZone);
+  type Segment = [number, number, number, number];
+  const strokes: Segment[] = [];
+  let path: Segment[] = [];
+  let x = 0, z = 0, centerX = 0, centerZ = 0;
+  let projection: { scale: number; x0: number; z0: number } | undefined;
+  const floor = {
+    strokeStyle: '', fillStyle: '', save() {}, restore() {}, scale() {}, rotate() {},
+    translate(tx: number, tz: number) { centerX = tx; centerZ = tz; },
+    fillRect(_x: number, _z: number, width: number) {
+      if (this.fillStyle !== '#437D78' || projection) return;
+      const { xRange, zRange } = zones[0];
+      const scale = width / (xRange[1] - xRange[0]);
+      projection = { scale, x0: centerX - scale * (xRange[0] + xRange[1]) / 2,
+        z0: centerZ - scale * (zRange[0] + zRange[1]) / 2 };
+    },
+    strokeRect() { expect(this.strokeStyle).not.toBe('#99F6E4'); },
+    beginPath() { path = []; },
+    moveTo(tx: number, tz: number) { x = tx; z = tz; },
+    lineTo(tx: number, tz: number) { path.push([x, z, tx, tz]); x = tx; z = tz; },
+    stroke() { if (this.strokeStyle === '#99F6E4') strokes.push(...path); },
+  };
+  const overlay = { setTransform() {}, fillRect() {}, drawImage() {}, beginPath() {},
+    moveTo() {}, arc() {}, closePath() {}, fill() {} };
+  vi.stubGlobal('document', { createElement: () => ({ getContext: () => floor }) });
+  try {
+    drawPreaimMinimap(overlay as unknown as CanvasRenderingContext2D,
+      { route, lang: 'zh-CN', teachingMode: false, actualHfovDeg: 90 });
+  } finally { vi.unstubAllGlobals(); }
+  expect(projection).toBeDefined();
+  const { scale, x0, z0 } = projection!;
+  return (x: number, z: number) => {
+    const px = x0 + x * scale, pz = z0 + z * scale;
+    return strokes.some(([ax, az, bx, bz]) =>
+      px >= Math.min(ax, bx) - 1e-6 && px <= Math.max(ax, bx) + 1e-6 &&
+      pz >= Math.min(az, bz) - 1e-6 && pz <= Math.max(az, bz) + 1e-6);
+  };
+}
+
 /** Flood-fill with a player-sized disc. Sample edges too, so a thin wall or cliff can't join two cells. */
-function assertConnectedApproach(route: PreaimMapRoute) {
+function walkablePathsFrom(
+  route: PreaimMapRoute,
+  [sx, sy, sz]: Vec3Tuple | PreaimMapRoute['playerSpawn'] = route.playerSpawn,
+) {
   const boxes = [...computeRouteCoverBoxes(route), ...getPreaimVoidBarriers(route)];
   const { xMin, xMax, zMin, zMax } = route.arenaBounds;
   const step = 0.25;
@@ -751,8 +800,8 @@ function assertConnectedApproach(route: PreaimMapRoute) {
       rect.yawRad || (rect.xRange[0] <= right && rect.xRange[1] >= left && rect.zRange[0] <= far && rect.zRange[1] >= near);
     return {
       terrain: { ...route, floorZones: route.floorZones.filter(intersects), ramps: route.ramps.filter(intersects) },
-      boxes: boxes.filter(b => b.min.x < right + 0.42 && b.max.x > left - 0.42 &&
-        b.min.z < far + 0.42 && b.max.z > near - 0.42),
+      boxes: boxes.filter(b => b.min.x < right + PREAIM_PLAYER_RADIUS && b.max.x > left - PREAIM_PLAYER_RADIUS &&
+        b.min.z < far + PREAIM_PLAYER_RADIUS && b.max.z > near - PREAIM_PLAYER_RADIUS),
     };
   };
   const tiles = new Map<string, ReturnType<typeof geometryInTile>>();
@@ -761,23 +810,23 @@ function assertConnectedApproach(route: PreaimMapRoute) {
     let py = fromY;
     for (let i = 1; i <= steps; i++) {
       const sx = x + (tx - x) * i / steps, sz = z + (tz - z) * i / steps;
-      if (sx < xMin + 0.42 || sx > xMax - 0.42 || sz < zMin + 0.42 || sz > zMax - 0.42) return;
+      if (sx < xMin + PREAIM_PLAYER_RADIUS || sx > xMax - PREAIM_PLAYER_RADIUS ||
+        sz < zMin + PREAIM_PLAYER_RADIUS || sz > zMax - PREAIM_PLAYER_RADIUS) return;
       const tileX = Math.floor(sx / 4), tileZ = Math.floor(sz / 4), tileKey = tileX + ',' + tileZ;
       let tile = tiles.get(tileKey);
       if (!tile) { tile = geometryInTile(tileX, tileZ); tiles.set(tileKey, tile); }
       if (!hasWalkableFloorAt(tile.terrain, sx, sz)) return;
       const y = getFloorElevationAt(tile.terrain, sx, sz, py);
-      if (y - py > 0.36 + 1e-4 || py - y > 2.2) return;
-      if (tile.boxes.some(b => b.max.y > y + 0.36 && b.min.y < y + 1.72 &&
-        coverFootprintDistance(b, sx, sz) < 0.42)) return;
+      if (y - py > PREAIM_STEP_UP_HEIGHT + 1e-4 || py - y > 2.2) return;
+      if (tile.boxes.some(b => b.max.y > y + PREAIM_STEP_UP_HEIGHT && b.min.y < y + 1.72 &&
+        coverFootprintDistance(b, sx, sz) < PREAIM_PLAYER_RADIUS)) return;
       py = y;
     }
     return py;
   };
-  const [sx, sy, sz] = route.playerSpawn;
   const start = cell(sx, sz);
   const startY = walkTo(sx, sz, sy, xAt(start), zAt(start));
-  expect(startY, route.id + ' spawn').toBeDefined();
+  expect(startY, route.id + ' path start').toBeCloseTo(sy, 4);
   const queue = [{ k: start, y: startY! }];
   // Each horizontal cell can be reached on more than one floor.
   const reached = new Map<number, Map<number, number>>([[start, new Map([[Math.round(startY! * 2), startY!]])]]);
@@ -797,19 +846,13 @@ function assertConnectedApproach(route: PreaimMapRoute) {
       }
     }
   }
-  const required = [...route.waypoints.map(w => w.position), ...route.overPeekProbes.map(p => p.wideFloorPos)];
-  for (const angle of route.angles) {
-    required.push(angle.safePos, angle.peekPos);
-    const [x, y, z] = angle.safePos;
-    expect(walkTo(x, z, y, angle.peekPos[0], angle.peekPos[2]), angle.id).toBeCloseTo(angle.peekPos[1], 4);
-  }
-  for (const [x, y, z] of required) {
+  const canReach = ([x, y, z]: Vec3Tuple) => {
     const k = cell(x, z);
-    const reachable = [k, ...offsets.map(offset => k + offset)].some(n =>
+    return [k, ...offsets.map(offset => k + offset)].some(n =>
       [...(reached.get(n)?.values() ?? [])].some(startHeight => {
         const endY = walkTo(xAt(n), zAt(n), startHeight, x, z);
         return endY !== undefined && Math.abs(endY - y) <= 1e-4;
       }));
-    expect(reachable, route.id + ' unreachable ' + [x, y, z]).toBe(true);
-  }
+  };
+  return { walkTo, canReach };
 }

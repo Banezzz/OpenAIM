@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { clipFloorEdge, floorRectContains, isSolidCoverBox, type PreaimMapRoute } from '../../core/preaimMaps';
+import { clipFloorEdge, floorRectContains, isSolidCoverBox, PREAIM_STEP_UP_HEIGHT, type PreaimMapRoute } from '../../core/preaimMaps';
 import type { AppLanguage, LivePreaimHudState } from '../../core/types';
 
 interface MinimapProps {
@@ -86,7 +86,7 @@ function floorplan(route: PreaimMapRoute, bounds: Bounds, scale: number, refY: n
   ctx.strokeStyle = '#99F6E4';
   ctx.lineWidth = 1;
   for (const zone of plantZones) {
-    const neighbors = plantZones.filter(other => other !== zone && Math.abs(other.elevationY - zone.elevationY) <= 0.08);
+    const neighbors = plantZones.filter(other => other !== zone && Math.abs(other.elevationY - zone.elevationY) <= PREAIM_STEP_UP_HEIGHT);
     const cx = (zone.xRange[0] + zone.xRange[1]) / 2, cz = (zone.zRange[0] + zone.zRange[1]) / 2;
     const hx = zone.xRange[1] - cx, hz = zone.zRange[1] - cz;
     const cos = Math.cos(zone.yawRad ?? 0), sin = Math.sin(zone.yawRad ?? 0);

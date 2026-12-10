@@ -13,6 +13,7 @@ import {
   PREAIM_STANDARD_GREYBOX as studio,
   PREAIM_BIOMES,
   PREAIM_PLAYER_EYE_HEIGHT,
+  PREAIM_STEP_UP_HEIGHT,
   type PreaimBoxSpec,
   type PreaimDefenderAngle,
   type PreaimFloorZoneSpec,
@@ -224,7 +225,7 @@ export function buildPreaimMapScene(
   }
 
   function isInsideOtherPlantZone(self: PreaimFloorZoneSpec, wx: number, wz: number, y: number) {
-    return plantZones.some(other => other !== self && Math.abs(other.elevationY - y) <= 0.08 &&
+    return plantZones.some(other => other !== self && Math.abs(other.elevationY - y) <= PREAIM_STEP_UP_HEIGHT &&
       floorRectContains(other, wx, wz, 1e-5));
   }
 
@@ -240,7 +241,7 @@ export function buildPreaimMapScene(
         const probeX = edgeX + nx * 0.04, probeZ = edgeZ + nz * 0.04;
         const cuts = new Set([-half, half]);
         for (const other of plantZones) {
-          if (other === zone || Math.abs(other.elevationY - y) > 0.08) continue;
+          if (other === zone || Math.abs(other.elevationY - y) > PREAIM_STEP_UP_HEIGHT) continue;
           const clipped = clipFloorEdge(other, probeX, probeZ, tx, tz, half, 1e-5);
           if (clipped) { cuts.add(clipped[0]); cuts.add(clipped[1]); }
         }
