@@ -27,6 +27,7 @@ export interface PreaimTeachingStateOptions {
   teachingMode?: boolean;
   activeWaypointIdx?: number;
   nextAngleId?: string | null;
+  activeAngleIds?: readonly string[];
   clearedAngleIds?: ReadonlySet<string> | readonly string[];
   language?: AppLanguage;
 }
@@ -841,10 +842,20 @@ export function buildPreaimMapScene(
   // Persistent state inside closure so partial `updateTeachingState` calls preserve omitted fields
   let currentTeachingMode = Boolean(options?.teachingMode);
   let currentWaypointIdx = options?.activeWaypointIdx ?? 0;
+  let currentActiveAngleIds: readonly string[] | null = options?.activeAngleIds?.length
+    ? [...options.activeAngleIds]
+    : null;
+  const resolveActiveAngles = (): readonly PreaimDefenderAngle[] => {
+    if (currentActiveAngleIds && currentActiveAngleIds.length > 0) {
+      const subset = route.angles.filter((a) => currentActiveAngleIds!.includes(a.id));
+      if (subset.length > 0) return subset;
+    }
+    return route.angles;
+  };
   let currentNextAngleId: string | null =
     options?.nextAngleId !== undefined
       ? options.nextAngleId
-      : (route.angles[0]?.id ?? null);
+      : (resolveActiveAngles()[0]?.id ?? null);
   let lastRenderedAngleId: string | null = null;
 
   const tmpStart = new THREE.Vector3();
@@ -879,11 +890,14 @@ export function buildPreaimMapScene(
     }
 
     // 2. Update Teaching Mode X-ray ghost marker & sightline corridor
+    const activeAngles = resolveActiveAngles();
     let targetAngle: PreaimDefenderAngle | undefined;
     if (currentNextAngleId) {
-      targetAngle = route.angles.find((a) => a.id === currentNextAngleId);
+      targetAngle =
+        activeAngles.find((a) => a.id === currentNextAngleId) ??
+        route.angles.find((a) => a.id === currentNextAngleId);
     } else if (currentTeachingMode) {
-      targetAngle = route.angles[0];
+      targetAngle = activeAngles[0];
     }
 
     if (!currentTeachingMode || !targetAngle) {
@@ -925,16 +939,18 @@ export function buildPreaimMapScene(
 
     peekSpotRingMesh.position.set(px, py + 0.024, pz);
 
-    // Redraw dynamic ghost callout texture only when target angle or language changes
+    // Redraw dynamic ghost callout texture only when target angle, display order, or language changes
     ghostPlacardMesh.position.set(head.x, head.y + 0.42, head.z);
     ghostPlacardMesh.rotation.y = targetAngle.facingYawRad;
-    const idxTag = `#${String(targetAngle.order).padStart(2, '0')}`;
+    const activeOrderIdx = activeAngles.findIndex((a) => a.id === targetAngle.id);
+    const displayOrder = activeOrderIdx >= 0 ? activeOrderIdx + 1 : targetAngle.order;
+    const idxTag = `#${String(displayOrder).padStart(2, '0')}`;
     const ghostText =
       activeLanguage === 'en-US'
         ? `${idxTag} ${targetAngle.calloutEn.toUpperCase()}`
         : `${idxTag} ${targetAngle.calloutZh} · ${targetAngle.calloutEn.toUpperCase()}`;
     ghostPlacardMesh.userData.placardText = ghostText;
-    const renderCacheKey = `${activeLanguage}::${targetAngle.id}`;
+    const renderCacheKey = `${activeLanguage}::${targetAngle.id}::${displayOrder}`;
     if (ghostCanvas && ghostPlacardTex && lastRenderedAngleId !== renderCacheKey) {
       drawCalloutPlacardCanvas(ghostCanvas, ghostText, '#22D3EE');
       ghostPlacardTex.needsUpdate = true;
@@ -992,6 +1008,12 @@ export function buildPreaimMapScene(
         if (optionsOrTeachingMode.activeWaypointIdx !== undefined) {
           currentWaypointIdx = optionsOrTeachingMode.activeWaypointIdx;
         }
+        if (optionsOrTeachingMode.activeAngleIds !== undefined) {
+          currentActiveAngleIds =
+            optionsOrTeachingMode.activeAngleIds.length > 0
+              ? [...optionsOrTeachingMode.activeAngleIds]
+              : null;
+        }
         if (optionsOrTeachingMode.nextAngleId !== undefined) {
           currentNextAngleId = optionsOrTeachingMode.nextAngleId;
         } else if (optionsOrTeachingMode.clearedAngleIds) {
@@ -999,7 +1021,7 @@ export function buildPreaimMapScene(
             optionsOrTeachingMode.clearedAngleIds instanceof Set
               ? optionsOrTeachingMode.clearedAngleIds
               : new Set(optionsOrTeachingMode.clearedAngleIds);
-          const firstUncleared = route.angles.find((a) => !cleared.has(a.id));
+          const firstUncleared = resolveActiveAngles().find((a) => !cleared.has(a.id));
           currentNextAngleId = firstUncleared ? firstUncleared.id : null;
         }
       }

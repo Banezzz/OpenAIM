@@ -359,7 +359,13 @@ export const RightSidebar = React.memo(function RightSidebar({
                 color: 'var(--accent-teal)',
               }}
             >
-              {isEn ? `${preaimRoute.angles.length} ANGLES` : `${preaimRoute.angles.length} 架点`}
+              {preaimSpawnMode === 'random'
+                ? isEn
+                  ? `${Math.max(3, Math.round(preaimRoute.angles.length * 0.6))}/${preaimRoute.angles.length} ANGLES`
+                  : `${Math.max(3, Math.round(preaimRoute.angles.length * 0.6))}/${preaimRoute.angles.length} 架点`
+                : isEn
+                  ? `${preaimRoute.angles.length} ANGLES`
+                  : `${preaimRoute.angles.length} 架点`}
             </span>
           </div>
 
@@ -461,7 +467,9 @@ export const RightSidebar = React.memo(function RightSidebar({
                   <div className="flex w-full items-center justify-between gap-1 text-[11px] font-bold">
                     <span className="truncate">{isEn ? r.nameEn : r.nameZh}</span>
                     <span className="font-mono-num shrink-0 text-[9.5px] opacity-80">
-                      {r.angles.length}
+                      {preaimSpawnMode === 'random'
+                        ? `${Math.max(3, Math.round(r.angles.length * 0.6))}/${r.angles.length}`
+                        : r.angles.length}
                     </span>
                   </div>
                   <div

@@ -342,10 +342,22 @@ export function ViewportHud({
   }, [isPreaimCorridor, hud.phase]);
   const preaimState = hud.preaimState;
   const activePreaimRouteId = preaimState?.routeId ?? settings.training.preaimRouteId;
+  const activePreaimRoute = getPreaimRouteById(activePreaimRouteId);
   const activePreaimTeaching =
     preaimState?.teachingMode ?? Boolean(settings.training.preaimTeachingMode);
   const activePreaimSpawnMode: PreaimSpawnMode =
     preaimState?.spawnMode ?? (settings.training.preaimSpawnMode === 'random' ? 'random' : 'full');
+  const minimapPreaimState = preaimState
+    ? hud.phase === 'idle'
+      ? {
+          ...preaimState,
+          playerX: activePreaimRoute.playerSpawn[0],
+          playerY: activePreaimRoute.playerSpawn[1],
+          playerZ: activePreaimRoute.playerSpawn[2],
+          playerYawRad: activePreaimRoute.playerSpawn[3],
+        }
+      : preaimState
+    : null;
   const showRunningPreaimBar =
     isPreaimCorridor && (hud.phase === 'running' || hud.phase === 'countdown');
 
@@ -672,7 +684,7 @@ export function ViewportHud({
     return (
       <div ref={rootRef} className="pointer-events-none absolute inset-0">
         <div className="absolute right-4 top-4">
-          <PreaimMinimap route={previewRoute} lang={lang} teachingMode={activePreaimTeaching} actualHfovDeg={hud.actualHfovDeg} />
+          <PreaimMinimap route={previewRoute} lang={lang} teachingMode={activePreaimTeaching} state={minimapPreaimState} actualHfovDeg={hud.actualHfovDeg} />
         </div>
         <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex justify-center">
           <div className="pointer-events-auto mb-3 flex items-center gap-3 self-center rounded-xl border border-white/15 bg-[#0B1118]/86 px-3.5 py-2 text-sm text-white shadow-xl backdrop-blur-md">
@@ -1155,8 +1167,8 @@ export function ViewportHud({
             )}
           </button>
           {isPreaimCorridor && hud.phase !== 'finished' && (
-            <PreaimMinimap route={getPreaimRouteById(activePreaimRouteId)} lang={lang}
-              teachingMode={activePreaimTeaching} state={hud.phase === 'idle' ? null : preaimState} actualHfovDeg={hud.actualHfovDeg} />
+            <PreaimMinimap route={activePreaimRoute} lang={lang}
+              teachingMode={activePreaimTeaching} state={minimapPreaimState} actualHfovDeg={hud.actualHfovDeg} />
           )}
         </div>
       </div>

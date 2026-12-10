@@ -1472,6 +1472,7 @@ export class AimEngine {
     teachingMode: boolean;
     activeWaypointIdx: number;
     nextAngleId: string | null;
+    activeAngleIds: string[];
     clearedAngleIds: ReadonlySet<string>;
     language: AppSettings['display']['language'];
   } {
@@ -1484,6 +1485,7 @@ export class AimEngine {
       teachingMode: Boolean(this.settings.training.preaimTeachingMode),
       activeWaypointIdx: wpIdx,
       nextAngleId: nextAngle ? nextAngle.id : null,
+      activeAngleIds: activeAngles.map((a) => a.id),
       clearedAngleIds: this.preaimClearedAngleIds,
       language: this.settings.display.language,
     };

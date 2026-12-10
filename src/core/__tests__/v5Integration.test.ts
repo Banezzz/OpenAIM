@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { ModalShell } from '../../components/common/ModalShell';
+import { drawPreaimMinimap } from '../../components/common/PreaimMinimap';
 import { PreaimRouteBar } from '../../components/common/PreaimRouteBar';
 import { SettingsModal } from '../../components/modals/settings/SettingsModal';
 import { ViewportHud } from '../../components/shell/ViewportHud';
@@ -146,8 +147,19 @@ function withHeadlessBrowserDom<T>(run: (harness: HeadlessDomHarness) => T): T {
       },
       addEventListener: target.addEventListener,
       removeEventListener: target.removeEventListener,
-      getContext() {
-        // Return null so AimEngine falls back cleanly to headless Three.js scene simulation in Node
+      getContext(contextId?: string) {
+        if (contextId === '2d') {
+          return new Proxy({} as CanvasRenderingContext2D, {
+            get(t, prop) {
+              if (prop in t) return Reflect.get(t, prop);
+              return () => ({ addColorStop: () => {}, width: 40 });
+            },
+            set(t, prop, val) {
+              return Reflect.set(t, prop, val);
+            },
+          });
+        }
+        // Return null for WebGL so AimEngine falls back cleanly to headless Three.js scene simulation in Node
         return null;
       },
       requestPointerLock() {
@@ -843,14 +855,55 @@ describe('Pre-Aim route movement, shooting and visible geometry', () => {
           ),
         ).toBe(true);
 
-        // Clear all deployed angles sequentially and verify rep completion + fresh deployment on rep 2!
+        // Clear all deployed angles sequentially and verify 3D Teaching Ghost #01..#07 numbering, minimap active-subset dots, rep completion & fresh deployment on rep 2!
         const state = engine as unknown as {
           playerPos: THREE.Vector3;
           yawRad: number;
           pitchRad: number;
+          scene: THREE.Scene;
           tryFire(initial: boolean): void;
         };
-        for (const angle of deployedAngles) {
+        const getGhostPlacardText = (): string => {
+          let found = '';
+          state.scene.traverse((obj) => {
+            if (typeof obj.userData?.placardText === 'string' && obj.userData.placardText.startsWith('#')) {
+              found = obj.userData.placardText;
+            }
+          });
+          return found;
+        };
+        const minimapTexts: string[] = [];
+        const recordingCtx = new Proxy({} as CanvasRenderingContext2D, {
+          get(target, prop) {
+            if (prop === 'fillText') {
+              return (text: string) => {
+                minimapTexts.push(text);
+              };
+            }
+            if (prop in target) return Reflect.get(target, prop);
+            return () => ({ addColorStop: () => {} });
+          },
+          set(target, prop, value) {
+            return Reflect.set(target, prop, value);
+          },
+        });
+        drawPreaimMinimap(recordingCtx, {
+          route: fullRoute,
+          lang: 'en-US',
+          teachingMode: true,
+          state: latestHud()?.preaimState ?? null,
+          actualHfovDeg: 103,
+        });
+        expect(minimapTexts).toEqual([
+          ...deployedAngles.map((_, idx) => String(idx + 1)),
+          `1 · ${deployedAngles[0].calloutEn}`,
+        ]);
+
+        for (let stepIdx = 0; stepIdx < deployedAngles.length; stepIdx++) {
+          const angle = deployedAngles[stepIdx];
+          expect(getGhostPlacardText()).toContain(
+            `#${String(stepIdx + 1).padStart(2, '0')}`,
+          );
           state.playerPos.set(...angle.peekPos);
           dom.tickFrames(20);
           const eye = state.playerPos.clone();
