@@ -60,35 +60,17 @@ describe('preaimPack1 — Shard 1 Defender Tactical Greybox Routes (Ascent, Bind
     expect(segmentIntersectsAabb([0, 1.58, 0], [0, 0.95, -10], headGlitch)).toBe(true);
   });
 
-  it('exports all 3 classic maps and 6 defender routes with complete tactical callouts', () => {
+  it('exports all 3 classic maps and 6 defender routes with high-density (>= 10) tactical callouts and crate-top holds', () => {
     expect(MAP_META_PACK_1.map((m) => m.id)).toEqual(['ascent', 'bind', 'haven']);
     expect(ROUTES_PACK_1).toHaveLength(6);
 
-    const expectedRoutes: Record<string, { mapId: string; callouts: string[] }> = {
-      'ascent-a-retake': {
-        mapId: 'ascent',
-        callouts: ['A Site', 'A Site Flank', 'A Wine', 'A Site Corner', 'A Window', 'A Main'],
-      },
-      'ascent-b-retake': {
-        mapId: 'ascent',
-        callouts: ['B Right', 'B Right Flank', 'B Right Corner', 'B Main', 'B High Ground', 'B Back'],
-      },
-      'bind-a-defense': {
-        mapId: 'bind',
-        callouts: ['A Perimeter', 'A Site', 'A Tower', 'A Teleporter', 'A Short', 'A Lamps'],
-      },
-      'bind-b-defense': {
-        mapId: 'bind',
-        callouts: ['B Elbow', 'B Hall', 'B Site', 'B Site Flank', 'B Teleporter', 'B Site Corner'],
-      },
-      'haven-a-defense': {
-        mapId: 'haven',
-        callouts: ['A Link', 'A Perimeter', 'A Site', 'A Low Ground', 'A Site Flank', 'A Lobby'],
-      },
-      'haven-c-defense': {
-        mapId: 'haven',
-        callouts: ['C Site', 'C Site Flank', 'C Site Corner', 'Mid Doors', 'C Garage', 'C Window'],
-      },
+    const expectedRoutes: Record<string, string> = {
+      'ascent-a-retake': 'ascent',
+      'ascent-b-retake': 'ascent',
+      'bind-a-defense': 'bind',
+      'bind-b-defense': 'bind',
+      'haven-a-defense': 'haven',
+      'haven-c-defense': 'haven',
     };
 
     expect(ROUTES_PACK_1.map((r) => r.id)).toEqual(Object.keys(expectedRoutes));
@@ -103,11 +85,11 @@ describe('preaimPack1 — Shard 1 Defender Tactical Greybox Routes (Ascent, Bind
 
     for (const route of ROUTES_PACK_1) {
       expect(route.side).toBe('defense');
-      expect(route.mapId).toBe(expectedRoutes[route.id].mapId);
-      expect(route.angles).toHaveLength(6);
-      expect(route.angles.map((a) => a.order)).toEqual([1, 2, 3, 4, 5, 6]);
-      expect(route.angles.map((a) => a.calloutEn)).toEqual(expectedRoutes[route.id].callouts);
-      expect(route.waypoints.length).toBeGreaterThanOrEqual(3);
+      expect(route.mapId).toBe(expectedRoutes[route.id]);
+      expect(route.angles.length).toBeGreaterThanOrEqual(10);
+      expect(route.angles.length).toBeLessThanOrEqual(16);
+      expect(route.angles.map((a) => a.order)).toEqual(route.angles.map((_, i) => i + 1));
+      expect(route.waypoints).toHaveLength(route.angles.length);
       expect(route.overPeekProbes.length).toBeGreaterThanOrEqual(2);
 
       const stances = new Set(route.angles.map((a) => a.stance));

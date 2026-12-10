@@ -144,8 +144,9 @@ describe('Pre-Aim Pack 4 (Sunset, Abyss, Corrode — Attack + Defense Routes)', 
         expect(route.hasOpenChasm).toBe(route.mapId === 'abyss');
         expect(route.anchorControlPoints).toHaveLength(5);
         expect(route.boxes.filter(box => box.id.includes('-bound-'))).toHaveLength(0);
-        expect(route.waypoints).toHaveLength(6);
-        expect(route.angles).toHaveLength(6);
+        expect(route.angles.length).toBeGreaterThanOrEqual(10);
+        expect(route.angles.length).toBeLessThanOrEqual(16);
+        expect(route.waypoints).toHaveLength(route.angles.length);
         expect(route.overPeekProbes).toHaveLength(2);
         route.angles.forEach((angle, index) => {
           const wp = route.waypoints[index];

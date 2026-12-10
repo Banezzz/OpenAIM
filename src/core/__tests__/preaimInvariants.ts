@@ -5,7 +5,7 @@ import { buildPreaimMapScene } from '../../engine/PreaimMapBuilder';
 import { DEFAULT_SETTINGS } from '../defaults';
 import {
   coverFootprintDistance, computeRouteCoverBoxes, evaluateOverPeekExposure, getDefenderHeadPosition,
-  getFloorElevationAt, getPreaimFloorSurface, getPreaimVoidBarriers, getPlayerEyeAt, hasWalkableFloorAt, hasLineOfSight, PREAIM_TORSO_PROBE_OFFSET,
+  getFloorElevationAt, getPreaimFloorSurface, getPreaimSupportElevationAt, getPreaimVoidBarriers, getPlayerEyeAt, hasWalkableFloorAt, hasLineOfSight, PREAIM_TORSO_PROBE_OFFSET,
   PREAIM_BOT_STANDING_HEAD_OFFSET, type PreaimMapRoute, type AabbLike, type Vec3Like, toVec3Obj,
 } from '../preaimMaps';
 
@@ -86,8 +86,8 @@ export function headSamples(eye: Point, head: Point): Point[] {
 }
 
 export function assertAuthenticRouteInvariants(route: PreaimMapRoute, minClearance = 0.43): void {
-  expect(route.angles.length).toBeGreaterThanOrEqual(6);
-  expect(route.angles.length).toBeLessThanOrEqual(8);
+  expect(route.angles.length).toBeGreaterThanOrEqual(10);
+  expect(route.angles.length).toBeLessThanOrEqual(16);
   const objects = [...route.angles, ...route.waypoints, ...route.floorZones, ...route.ramps,
     ...route.boxes, ...route.overPeekProbes, ...(route.roofRects ?? [])];
   expect(new Set(objects.map(o => o.id)).size).toBe(objects.length);
@@ -141,7 +141,7 @@ export function assertAuthenticRouteInvariants(route: PreaimMapRoute, minClearan
       if (callout !== name && !callout.startsWith(name + ' ')) continue;
       const [ax, ay, az] = angle.position;
       expect(Math.hypot(ax - x, az - z), angle.id + ' distance to ' + name).toBeLessThanOrEqual(16);
-      expect(Math.abs(ay - y), angle.id + ' elevation above ' + name).toBeLessThanOrEqual(1.9);
+      expect(Math.abs(ay - y), angle.id + ' elevation above ' + name).toBeLessThanOrEqual(2.85);
     }
   }
   checkFloor(route.playerSpawn);
@@ -161,6 +161,8 @@ export function assertAuthenticRouteInvariants(route: PreaimMapRoute, minClearan
       (angle.peekPos[2] - angle.safePos[2]) * wp.peekVector[2]).toBeGreaterThan(0);
     checkFloor(angle.safePos);
     checkFloor(angle.peekPos);
+    const supportY = getPreaimSupportElevationAt(route, angle.position[0], angle.position[2], angle.position[1]);
+    expect(Math.abs(angle.position[1] - supportY), angle.id + ' physical floor or crate-top support').toBeLessThanOrEqual(0.08);
     const head = getDefenderHeadPosition(angle);
     for (const b of boxes) {
       const distance = Math.hypot(Math.max(0, coverFootprintDistance(b, head.x, head.z)),
@@ -184,6 +186,12 @@ export function assertAuthenticRouteInvariants(route: PreaimMapRoute, minClearan
       expect(hasLineOfSight(peek, { ...head, y: angle.position[1] + PREAIM_TORSO_PROBE_OFFSET }, boxes)).toBe(false);
     }
   });
+  expect(
+    route.angles.some(
+      (a) => a.position[1] > getFloorElevationAt(route, a.position[0], a.position[2], a.position[1]) + 0.25,
+    ),
+    route.id + ' includes at least one elevated crate-top defender',
+  ).toBe(true);
   expect(route.overPeekProbes.length).toBeGreaterThan(0);
   for (const probe of route.overPeekProbes) {
     bilingual(probe.descriptionZh, probe.descriptionEn);
