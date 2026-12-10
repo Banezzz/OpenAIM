@@ -416,6 +416,7 @@ export class AimEngine {
   private preaimLastSplitError: PreaimErrorDecomposition | null = null;
   private preaimClearedAngleIds = new Set<string>();
   private preaimActiveWaypointIdx = 0;
+  private preaimReachedWaypointIdx = 0;
   private preaimRepsCompleted = 0;
   private preaimOverPeekHoldSec = 0;
   private preaimOverPeekFlagged = false;
@@ -664,6 +665,7 @@ export class AimEngine {
         const nextRoute = getPreaimRouteById(nextRouteId);
         this.preaimClearedAngleIds.clear();
         this.preaimActiveWaypointIdx = 0;
+        this.preaimReachedWaypointIdx = 0;
         this.preaimLastSplitError = null;
         this.preaimOverPeekHoldSec = 0;
         this.preaimOverPeekFlagged = false;
@@ -1487,6 +1489,7 @@ export class AimEngine {
       const route = getPreaimRouteById(this.settings.training.preaimRouteId);
       this.preaimClearedAngleIds.clear();
       this.preaimActiveWaypointIdx = 0;
+      this.preaimReachedWaypointIdx = 0;
       this.sceneBuilder.configurePreaimRoute(route, this.buildPreaimTeachingOptions(route));
     }
     this.sceneBuilder.setArena(this.scenario.arena, this.settings.scene);
@@ -1581,6 +1584,7 @@ export class AimEngine {
     this.preaimLastSplitError = null;
     this.preaimClearedAngleIds.clear();
     this.preaimActiveWaypointIdx = 0;
+    this.preaimReachedWaypointIdx = 0;
     this.preaimRepsCompleted = 0;
     this.preaimOverPeekHoldSec = 0;
     this.preaimOverPeekFlagged = false;
@@ -2724,7 +2728,7 @@ export class AimEngine {
 
     const preaimRoute = this.isPreaimCorridorMode() ? this.getActivePreaimRoute() : null;
     if (preaimRoute && this.playerPos.y < minWalkableFloorY(preaimRoute) - 2.5) {
-      const [x, y, z] = preaimRoute.waypoints[this.preaimActiveWaypointIdx]?.position ?? preaimRoute.playerSpawn;
+      const [x, y, z] = preaimRoute.waypoints[this.preaimReachedWaypointIdx]?.position ?? preaimRoute.playerSpawn;
       this.playerPos.set(x, y, z);
       this.playerVel.set(0, 0, 0);
       this.playerGrounded = true;
@@ -3907,6 +3911,7 @@ export class AimEngine {
     const route = this.getActivePreaimRoute();
     this.preaimClearedAngleIds.clear();
     this.preaimActiveWaypointIdx = 0;
+    this.preaimReachedWaypointIdx = 0;
     this.preaimOverPeekHoldSec = 0;
     this.preaimOverPeekFlagged = false;
     this.preaimOverPeekCount = 0;
@@ -4015,9 +4020,9 @@ export class AimEngine {
     let nextWpIdx = this.preaimActiveWaypointIdx;
     for (let i = 0; i < route.waypoints.length; i++) {
       const wp = route.waypoints[i];
-      if (wp.index < nextWpIdx) continue;
       const dist = Math.hypot(this.playerPos.x - wp.position[0], this.playerPos.z - wp.position[2]);
       if (dist <= wp.radius + 0.35 && Math.abs(this.playerPos.y - wp.position[1]) <= 1.35) {
+        this.preaimReachedWaypointIdx = Math.max(this.preaimReachedWaypointIdx, wp.index);
         nextWpIdx = Math.max(nextWpIdx, wp.index);
       }
     }

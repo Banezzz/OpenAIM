@@ -412,6 +412,33 @@ describe('Pre-Aim route movement, shooting and visible geometry', () => {
     });
   });
 
+  it('respawns on the last visited Abyss A waypoint when the guide advances to the upper ledge', () => {
+    withRunningRoute('abyss-a-attack', (dom, engine) => {
+      const route = getPreaimRouteById('abyss-a-attack');
+      const state = engine as unknown as {
+        playerPos: THREE.Vector3; yawRad: number; pitchRad: number; preaimActiveWaypointIdx: number;
+        tryFire(initial: boolean): void; kills: number;
+      };
+      for (const angle of route.angles.slice(0, 4)) {
+        dom.tickFrames(30);
+        state.playerPos.set(...angle.peekPos);
+        const dir = new THREE.Vector3().copy(getDefenderHeadPosition(angle)).sub(state.playerPos);
+        dir.y -= PREAIM_PLAYER_EYE_HEIGHT;
+        dir.normalize();
+        state.yawRad = Math.atan2(-dir.x, -dir.z);
+        state.pitchRad = Math.asin(dir.y);
+        state.tryFire(true);
+      }
+      expect(state.kills).toBe(4);
+      expect(state.preaimActiveWaypointIdx).toBe(4);
+      // The hit advanced the guide before this frame can register the lower waypoint.
+      dom.tickFrames(1);
+      state.playerPos.y = minWalkableFloorY(route) - 2.6;
+      dom.tickFrames(1);
+      expect(state.playerPos.toArray()).toEqual(route.waypoints[3].position);
+    });
+  });
+
   it('blocks a jump into the Bind Tower wall and permits movement on its deck', () => {
     withRunningRoute('bind-a-short', (dom, engine) => {
       const state = engine as unknown as { playerPos: THREE.Vector3; yawRad: number };
