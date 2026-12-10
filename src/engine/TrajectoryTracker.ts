@@ -18,6 +18,7 @@ export interface ShotRecordInput {
   headshot: boolean;
   isKill: boolean;
   targetRadiusDeg?: number;
+  moving?: boolean;
 }
 
 export interface TrajectorySummary {
@@ -292,6 +293,7 @@ export class TrajectoryTracker {
         dyDeg,
         hit: input.hit,
         headshot: input.headshot,
+        ...(input.moving !== undefined ? { moving: input.moving } : {}),
       },
       MAX_SAMPLES,
     );

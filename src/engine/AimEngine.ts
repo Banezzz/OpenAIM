@@ -33,6 +33,15 @@ import {
   type PreaimSpawnMode,
 } from '../core/preaimMaps';
 import {
+  PREAIM_THREAT_REACTION_MS,
+  type CustomPreaimAngleInput,
+  type PreaimAngleTelemetry,
+  type PreaimRouteId,
+  type PreaimThreatLevel,
+  type PreaimWaypoint,
+  type Vec3Tuple,
+} from '../core/preaimTypes';
+import {
   ADAPTIVE_SCALE_DEFAULT,
   createSeededRng,
   normalizeSeedCode,
@@ -61,6 +70,7 @@ import type {
   FlashAgentType,
   LiveHudSnapshot,
   PointerLockStatus,
+  PreaimRecorderDraftState,
   QuickTweak,
   RunTelemetry,
   ScenarioConfig,
@@ -71,10 +81,13 @@ import type {
 import { AudioSynth } from './AudioSynth';
 import { EffectsManager } from './EffectsManager';
 import {
+  AUDIO_HOLD_CORNER_EDGE_X,
   FIVE_WINDOW_XS,
   getSlopeRampHeightAt,
   HEAD_GLITCH_WALL_Y,
   SceneBuilder,
+  SMOKE_GROUNDED_SPEC,
+  SMOKE_ONEWAY_SPEC,
 } from './SceneBuilder';
 import { createTarget, type TargetHandle, type TargetUserData } from './TargetFactory';
 import { TrajectoryTracker, wrapDeg } from './TrajectoryTracker';
@@ -150,11 +163,24 @@ interface ActiveTarget {
   gridCleared: boolean;
   gridErrorTimer: number;
 
-  // Preaim peek tracking
+  // Preaim peek & reactive threat tracking
   wasOccluded: boolean;
   preaimMeasured: boolean;
   preaimAngle?: PreaimDefenderAngle;
   crouched?: boolean;
+  exposedAccumSec?: number;
+  threatExposureSec?: number;
+
+  // v6.0 Combat-transfer mechanics state
+  dashPhase?: 'windup' | 'burst' | 'settle';
+  dashTimer?: number;
+  dashStyle?: 'jet_dash' | 'satchel_hop' | 'neon_slide';
+  dashVelX?: number;
+  dashVelZ?: number;
+  peekLeadTimer?: number;
+  isPrimaryThreat?: boolean;
+  silentTightPeek?: boolean;
+  smokeLane?: 'grounded' | 'oneway';
 
   // Previous angular position for tracking velocity computation
   prevYawDeg: number;
@@ -164,6 +190,22 @@ interface ActiveTarget {
 
 interface PendingSpawn {
   delaySec: number;
+  smokeLane?: 'grounded' | 'oneway';
+  doubleSwingPair?: boolean;
+}
+
+interface PreaimAngleRunStat {
+  angle: PreaimDefenderAngle;
+  cleared: boolean;
+  errorSumDeg: number;
+  yawErrorSumDeg: number;
+  pitchErrorSumDeg: number;
+  errorSamples: number;
+  exposureMsSum: number;
+  exposureSamples: number;
+  liveExposedSec: number;
+  overPeeked: boolean;
+  counterFired: number;
 }
 
 interface ActiveFlashOrb {
@@ -277,13 +319,22 @@ export class AimEngine {
   private scenario: ScenarioConfig;
   private quickTweak: QuickTweak;
 
-  // Session run overrides (sensitivity tuner, sniper lock, PB pacing, forced finite runs)
+  // Session run overrides (sensitivity tuner, sniper lock, PB pacing, Pre-Aim & playlist quotas)
   private baseSensOverride: number | null = null;
   private sniperMultOverride: number | null = null;
   private forcedWeaponOverride: WeaponId | null = null;
   private requireScopeOverride = false;
   private disableFreeplayOverride = false;
   private pbTargetScore: number | null = null;
+  private preaimRouteIdOverride: PreaimRouteId | null = null;
+  private preaimSpawnModeOverride: PreaimSpawnMode | null = null;
+  private preaimThreatLevelOverride: PreaimThreatLevel | null = null;
+  private preaimCheckpointIndex: number | null = null;
+  private preaimFocusAngleIds: string[] | null = null;
+  private customPreaimAngles: CustomPreaimAngleInput[] | null = null;
+  private flashEnabledOverride: boolean | null = null;
+  private goalRepsOverride: number | null = null;
+  private goalKillsOverride: number | null = null;
 
   // Cached rendered projection FOV
   private actualHfovDeg = 103;
@@ -426,6 +477,19 @@ export class AimEngine {
   private preaimOverPeekSoundPlayed = false;
   private preaimActiveAngles: PreaimDefenderAngle[] = [];
   private readonly tmpLivingPreaimAngles: PreaimDefenderAngle[] = [];
+  private preaimOverPeekAngleIds: string[] = [];
+  private preaimMaxThreatRatio = 0;
+  private preaimCounterFireCount = 0;
+  private preaimCounterFireSeq = 0;
+  private preaimCounterFireAngle: PreaimDefenderAngle | null = null;
+  private preaimRecorderDraft: PreaimRecorderDraftState = {
+    active: false,
+    stance: 'standing',
+    botPos: null,
+    safePos: null,
+  };
+  private readonly preaimRunAngleStats = new Map<string, PreaimAngleRunStat>();
+  private lastSprayTransferKillMs: number | null = null;
   private hitMarker: LiveHudSnapshot['hitMarker'] = { kind: 'none', seq: 0 };
 
   // Flash-dodge subsystem
@@ -647,9 +711,10 @@ export class AimEngine {
     const prevFpsCap = this.settings.display.fpsCap;
     const prevChaos = Boolean(this.settings.flash.chaosMode);
     const prevLanguage = this.settings.display.language;
-    const prevPreaimRouteId = this.settings.training.preaimRouteId;
+    const prevPreaimRouteId = this.getEffectivePreaimRouteId();
     const prevPreaimTeaching = Boolean(this.settings.training.preaimTeachingMode);
     const prevPreaimSpawnMode = this.getEffectivePreaimSpawnMode();
+    const prevPreaimThreat = this.getEffectivePreaimThreatLevel();
     this.settings = structuredClone(settings);
     this.audio.updateSettings(this.settings.audio);
     this.sceneBuilder.updateColors(this.settings.scene);
@@ -662,39 +727,30 @@ export class AimEngine {
     }
 
     if (this.isPreaimCorridorMode()) {
-      const nextRouteId = this.settings.training.preaimRouteId;
+      const nextRouteId = this.getEffectivePreaimRouteId();
       const nextTeaching = Boolean(this.settings.training.preaimTeachingMode);
       const nextSpawnMode = this.getEffectivePreaimSpawnMode();
+      const nextThreat = this.getEffectivePreaimThreatLevel();
       const nextLanguage = this.settings.display.language;
       if (nextRouteId !== prevPreaimRouteId) {
-        const nextRoute = getPreaimRouteById(nextRouteId);
-        this.preaimActiveAngles = [];
-        this.preaimClearedAngleIds.clear();
-        this.preaimActiveWaypointIdx = 0;
-        this.preaimReachedWaypointIdx = 0;
-        this.preaimLastSplitError = null;
-        this.preaimOverPeekHoldSec = 0;
-        this.preaimOverPeekFlagged = false;
-        this.preaimOverPeekCount = 0;
-        this.preaimOverPeekSoundPlayed = false;
-        this.sceneBuilder.setPreaimRoute(
-          nextRoute,
-          this.settings.scene,
-          this.buildPreaimTeachingOptions(nextRoute),
-        );
-        const forIdle = this.phase === 'idle';
-        this.resetPlayerTransform(forIdle);
-        this.spawnPreaimRouteTargets(forIdle);
-        this.applyCameraTransform(forIdle ? this.idleTimeSec : 0);
+        this.preaimCheckpointIndex = null;
+        this.preaimFocusAngleIds = null;
+        this.customPreaimAngles = null;
+        this.refreshPreaimRouteAndTargets(this.phase === 'idle', false);
       } else if (nextSpawnMode !== prevPreaimSpawnMode) {
         const forIdle = this.phase === 'idle';
         this.preaimActiveAngles = [];
         this.resetPlayerTransform(forIdle);
         this.spawnPreaimRouteTargets(forIdle);
-        this.applyCameraTransform(forIdle ? this.idleTimeSec : 0);
+        this.applyCameraTransform(forIdle && !this.preaimRecorderDraft.active ? this.idleTimeSec : 0);
         this.emitHud(true);
-      } else if (nextLanguage !== prevLanguage || nextTeaching !== prevPreaimTeaching) {
-        this.syncPreaimTeachingState();
+      } else {
+        if (nextThreat !== prevPreaimThreat && nextThreat === 'off') {
+          this.preaimMaxThreatRatio = 0;
+        }
+        if (nextLanguage !== prevLanguage || nextTeaching !== prevPreaimTeaching) {
+          this.syncPreaimTeachingState();
+        }
       }
     }
 
@@ -756,10 +812,24 @@ export class AimEngine {
   public setScenario(scenario: ScenarioConfig, quickTweak: QuickTweak): void {
     if (this.disposed) return;
     const prevLayout = this.sceneBuilder.getLayout();
+    const prevMechanic = this.sceneBuilder.getCombatMechanic();
     this.scenario = structuredClone(scenario);
     this.quickTweak = normalizeQuickTweak(quickTweak);
 
-    if (prevLayout !== this.scenario.arena || this.isPreaimCorridorMode()) {
+    if (!this.isPreaimCorridorMode() && this.preaimRecorderDraft.active) {
+      this.preaimRecorderDraft = {
+        active: false,
+        stance: 'standing',
+        botPos: null,
+        safePos: null,
+      };
+    }
+
+    if (
+      prevLayout !== this.scenario.arena ||
+      prevMechanic !== this.scenario.combatMechanic ||
+      this.isPreaimCorridorMode()
+    ) {
       this.applyArenaAndSky();
     } else {
       this.updateIsoShieldForIdle();
@@ -778,10 +848,16 @@ export class AimEngine {
   }
 
   /**
-   * Applies run-scoped overrides (tuner blind-test sensitivity, forced sniper scope, PB ghost target, freeplay lock).
+   * Applies run-scoped overrides (tuner blind-test sensitivity, forced sniper scope, PB ghost target, Pre-Aim & playlist quotas).
    */
   public setRunOverrides(overrides: EngineRunOverrides | null): void {
     if (this.disposed) return;
+    const prevRouteId = this.getEffectivePreaimRouteId();
+    const prevSpawnMode = this.getEffectivePreaimSpawnMode();
+    const prevCheckpoint = this.preaimCheckpointIndex;
+    const prevFocusKey = this.preaimFocusAngleIds ? this.preaimFocusAngleIds.join('|') : '';
+    const prevCustomKey = this.customPreaimAngles ? JSON.stringify(this.customPreaimAngles) : '';
+
     if (!overrides) {
       this.baseSensOverride = null;
       this.sniperMultOverride = null;
@@ -789,6 +865,15 @@ export class AimEngine {
       this.requireScopeOverride = false;
       this.disableFreeplayOverride = false;
       this.pbTargetScore = null;
+      this.preaimRouteIdOverride = null;
+      this.preaimSpawnModeOverride = null;
+      this.preaimThreatLevelOverride = null;
+      this.preaimCheckpointIndex = null;
+      this.preaimFocusAngleIds = null;
+      this.customPreaimAngles = null;
+      this.flashEnabledOverride = null;
+      this.goalRepsOverride = null;
+      this.goalKillsOverride = null;
     } else {
       this.baseSensOverride =
         typeof overrides.baseSens === 'number' && Number.isFinite(overrides.baseSens)
@@ -807,6 +892,71 @@ export class AimEngine {
         overrides.pbTargetScore > 0
           ? overrides.pbTargetScore
           : null;
+      this.preaimRouteIdOverride = overrides.preaimRouteId ?? null;
+      this.preaimSpawnModeOverride = overrides.preaimSpawnMode ?? null;
+      this.preaimThreatLevelOverride = overrides.preaimThreatLevel ?? null;
+      this.preaimCheckpointIndex =
+        typeof overrides.preaimCheckpointIndex === 'number' &&
+        Number.isFinite(overrides.preaimCheckpointIndex) &&
+        overrides.preaimCheckpointIndex >= 0
+          ? Math.floor(overrides.preaimCheckpointIndex)
+          : null;
+      this.preaimFocusAngleIds =
+        overrides.preaimFocusAngleIds && overrides.preaimFocusAngleIds.length > 0
+          ? [...overrides.preaimFocusAngleIds]
+          : null;
+      this.customPreaimAngles =
+        overrides.customPreaimAngles && overrides.customPreaimAngles.length > 0
+          ? overrides.customPreaimAngles.map((a) => ({
+              calloutZh: a.calloutZh,
+              calloutEn: a.calloutEn,
+              stance: a.stance,
+              position: [a.position[0], a.position[1], a.position[2]],
+              safePos: [a.safePos[0], a.safePos[1], a.safePos[2]],
+              peekPos: [a.peekPos[0], a.peekPos[1], a.peekPos[2]],
+            }))
+          : null;
+      this.flashEnabledOverride =
+        typeof overrides.flashEnabledOverride === 'boolean' ? overrides.flashEnabledOverride : null;
+      this.goalRepsOverride =
+        typeof overrides.goalReps === 'number' &&
+        Number.isFinite(overrides.goalReps) &&
+        overrides.goalReps > 0
+          ? Math.floor(overrides.goalReps)
+          : null;
+      this.goalKillsOverride =
+        typeof overrides.goalKills === 'number' &&
+        Number.isFinite(overrides.goalKills) &&
+        overrides.goalKills > 0
+          ? Math.floor(overrides.goalKills)
+          : null;
+    }
+
+    if (this.getEffectivePreaimThreatLevel() === 'off') {
+      this.preaimMaxThreatRatio = 0;
+    }
+
+    if (this.isPreaimCorridorMode()) {
+      const nextRouteId = this.getEffectivePreaimRouteId();
+      const nextSpawnMode = this.getEffectivePreaimSpawnMode();
+      const nextFocusKey = this.preaimFocusAngleIds ? this.preaimFocusAngleIds.join('|') : '';
+      const nextCustomKey = this.customPreaimAngles ? JSON.stringify(this.customPreaimAngles) : '';
+      if (
+        nextRouteId !== prevRouteId ||
+        nextCustomKey !== prevCustomKey
+      ) {
+        this.refreshPreaimRouteAndTargets(this.phase === 'idle', false);
+      } else if (
+        nextSpawnMode !== prevSpawnMode ||
+        this.preaimCheckpointIndex !== prevCheckpoint ||
+        nextFocusKey !== prevFocusKey
+      ) {
+        const forIdle = this.phase === 'idle';
+        this.preaimActiveAngles = [];
+        this.resetPlayerTransform(forIdle);
+        this.spawnPreaimRouteTargets(forIdle);
+        this.applyCameraTransform(forIdle && !this.preaimRecorderDraft.active ? this.idleTimeSec : 0);
+      }
     }
 
     if (this.forcedWeaponOverride !== null && this.activeSlot === 'secondary') {
@@ -852,7 +1002,172 @@ export class AimEngine {
       requireScope: this.requireScopeOverride,
       disableFreeplay: this.disableFreeplayOverride,
       pbTargetScore: this.pbTargetScore,
+      preaimRouteId: this.preaimRouteIdOverride,
+      preaimSpawnMode: this.preaimSpawnModeOverride,
+      preaimThreatLevel: this.preaimThreatLevelOverride,
+      preaimCheckpointIndex: this.preaimCheckpointIndex,
+      preaimFocusAngleIds: this.preaimFocusAngleIds,
+      customPreaimAngles: this.customPreaimAngles,
+      flashEnabledOverride: this.flashEnabledOverride,
+      goalReps: this.goalRepsOverride,
+      goalKills: this.goalKillsOverride,
     });
+  }
+
+  public setPreaimCheckpoint(checkpointIndex: number | null): void {
+    if (this.disposed) return;
+    this.preaimCheckpointIndex =
+      typeof checkpointIndex === 'number' &&
+      Number.isFinite(checkpointIndex) &&
+      checkpointIndex >= 0
+        ? Math.floor(checkpointIndex)
+        : null;
+    if (this.isPreaimCorridorMode()) {
+      const forIdle = this.phase === 'idle';
+      this.resetPlayerTransform(forIdle);
+      this.spawnPreaimRouteTargets(forIdle);
+      this.applyCameraTransform(forIdle && !this.preaimRecorderDraft.active ? this.idleTimeSec : 0);
+    }
+    this.emitHud(true);
+  }
+
+  public setPreaimFocusAngles(angleIds: readonly string[] | null): void {
+    if (this.disposed) return;
+    this.preaimFocusAngleIds = angleIds && angleIds.length > 0 ? [...angleIds] : null;
+    this.preaimCheckpointIndex = null;
+    if (this.isPreaimCorridorMode()) {
+      const forIdle = this.phase === 'idle';
+      this.preaimActiveAngles = [];
+      this.resetPlayerTransform(forIdle);
+      this.spawnPreaimRouteTargets(forIdle);
+      this.applyCameraTransform(forIdle && !this.preaimRecorderDraft.active ? this.idleTimeSec : 0);
+    }
+    this.emitHud(true);
+  }
+
+  public setCustomPreaimAngles(angles: readonly CustomPreaimAngleInput[] | null): void {
+    if (this.disposed) return;
+    this.customPreaimAngles =
+      angles && angles.length > 0
+        ? angles.map((a) => ({
+            calloutZh: a.calloutZh,
+            calloutEn: a.calloutEn,
+            stance: a.stance,
+            position: [a.position[0], a.position[1], a.position[2]],
+            safePos: [a.safePos[0], a.safePos[1], a.safePos[2]],
+            peekPos: [a.peekPos[0], a.peekPos[1], a.peekPos[2]],
+          }))
+        : null;
+    this.preaimCheckpointIndex = null;
+    this.preaimFocusAngleIds = null;
+    if (this.isPreaimCorridorMode()) {
+      this.refreshPreaimRouteAndTargets(this.phase === 'idle', this.preaimRecorderDraft.active);
+    }
+    this.emitHud(true);
+  }
+
+  public recordCustomPreaimStep(step: 'bot' | 'safe' | 'peek'): CustomPreaimAngleInput | null {
+    if (this.disposed || !this.isPreaimCorridorMode()) return null;
+    if (this.phase !== 'idle' && this.phase !== 'paused' && this.phase !== 'running') {
+      return null;
+    }
+
+    const pos: [number, number, number] = [
+      round2(this.playerPos.x),
+      round2(this.playerPos.y),
+      round2(this.playerPos.z),
+    ];
+
+    if (step === 'bot') {
+      const stance = this.isCrouched() ? 'crouch' : 'standing';
+      this.preaimRecorderDraft = {
+        ...this.preaimRecorderDraft,
+        botPos: pos,
+        stance,
+      };
+      this.audio.playRecorderStep('bot');
+      this.emitHud(true);
+      return null;
+    }
+
+    if (step === 'safe') {
+      this.preaimRecorderDraft = {
+        ...this.preaimRecorderDraft,
+        safePos: pos,
+      };
+      this.audio.playRecorderStep('safe');
+      this.emitHud(true);
+      return null;
+    }
+
+    // step === 'peek': finalize custom angle with sensible fallbacks if botPos or safePos was skipped
+    const baseRoute = getPreaimRouteById(this.getEffectivePreaimRouteId());
+    const bounds = baseRoute.arenaBounds;
+    const clampX = (x: number) =>
+      round2(clamp(x, bounds.xMin + PLAYER_RADIUS, bounds.xMax - PLAYER_RADIUS));
+    const clampZ = (z: number) =>
+      round2(clamp(z, bounds.zMin + PLAYER_RADIUS, bounds.zMax - PLAYER_RADIUS));
+
+    const peekPos: [number, number, number] = pos;
+    let botPos = this.preaimRecorderDraft.botPos;
+    if (!botPos) {
+      const bx = clampX(peekPos[0] - Math.sin(this.yawRad) * 7.5);
+      const bz = clampZ(peekPos[2] - Math.cos(this.yawRad) * 7.5);
+      const by = round2(getFloorElevationAt(baseRoute, bx, bz, peekPos[1]));
+      botPos = [bx, by, bz];
+    }
+
+    let safePos = this.preaimRecorderDraft.safePos;
+    if (!safePos) {
+      const toBotX = botPos[0] - peekPos[0];
+      const toBotZ = botPos[2] - peekPos[2];
+      const len = Math.hypot(toBotX, toBotZ);
+      const latX = len > 1e-4 ? -toBotZ / len : Math.cos(this.yawRad);
+      const latZ = len > 1e-4 ? toBotX / len : -Math.sin(this.yawRad);
+      const sx = clampX(peekPos[0] - latX * 1.15);
+      const sz = clampZ(peekPos[2] - latZ * 1.15);
+      const sy = round2(getFloorElevationAt(baseRoute, sx, sz, peekPos[1]));
+      safePos = [sx, sy, sz];
+    }
+
+    const nextIdx = (this.customPreaimAngles?.length ?? 0) + 1;
+    const created: CustomPreaimAngleInput = {
+      calloutZh: `自定义架点 #${nextIdx}`,
+      calloutEn: `Custom Hold #${nextIdx}`,
+      stance: this.preaimRecorderDraft.stance,
+      position: [botPos[0], botPos[1], botPos[2]],
+      safePos: [safePos[0], safePos[1], safePos[2]],
+      peekPos: [peekPos[0], peekPos[1], peekPos[2]],
+    };
+
+    this.customPreaimAngles = [...(this.customPreaimAngles ?? []), created];
+    this.preaimRecorderDraft = {
+      ...this.preaimRecorderDraft,
+      botPos: null,
+      safePos: null,
+    };
+
+    this.refreshPreaimRouteAndTargets(this.phase === 'idle', true);
+    this.audio.playRecorderStep('peek');
+    this.emitHud(true);
+    return created;
+  }
+
+  public togglePreaimRecorder(active?: boolean): void {
+    if (this.disposed) return;
+    const next = typeof active === 'boolean' ? active : !this.preaimRecorderDraft.active;
+    this.preaimRecorderDraft = {
+      active: next,
+      stance: next ? (this.isCrouched() ? 'crouch' : 'standing') : 'standing',
+      botPos: next ? (this.preaimRecorderDraft.botPos ?? null) : null,
+      safePos: next ? (this.preaimRecorderDraft.safePos ?? null) : null,
+    };
+    if (!next && this.phase === 'idle') {
+      this.clearTransientInputs();
+      this.exitPointerLockSafely();
+    }
+    this.audio.playRecorderStep('toggle');
+    this.emitHud(true);
   }
 
   /**
@@ -1177,7 +1492,22 @@ export class AimEngine {
   }
 
   private isPlayerMoveAllowed(): boolean {
+    if (this.isPreaimCorridorMode() && this.preaimRecorderDraft.active) {
+      return true;
+    }
     return Boolean(this.scenario.allowPlayerMove || this.quickTweak.forceCounterStrafe);
+  }
+
+  private isCrouched(): boolean {
+    const binds = this.settings.controls.keybinds;
+    return this.settings.controls.crouchMode === 'toggle'
+      ? this.crouchToggled
+      : this.pressedKeys.has(binds.crouch);
+  }
+
+  private isFlashEnabled(): boolean {
+    if (this.flashEnabledOverride !== null) return this.flashEnabledOverride;
+    return Boolean(this.settings.flash.enabled);
   }
 
   private isCounterStrafeRequired(): boolean {
@@ -1452,8 +1782,178 @@ export class AimEngine {
     return this.sceneBuilder.getActivePreaimRoute();
   }
 
+  private getEffectivePreaimRouteId(): PreaimRouteId {
+    return this.preaimRouteIdOverride ?? this.settings.training.preaimRouteId;
+  }
+
   private getEffectivePreaimSpawnMode(): PreaimSpawnMode {
-    return this.settings.training.preaimSpawnMode === 'random' ? 'random' : 'full';
+    const mode = this.preaimSpawnModeOverride ?? this.settings.training.preaimSpawnMode;
+    return mode === 'random' ? 'random' : 'full';
+  }
+
+  private getEffectivePreaimThreatLevel(): PreaimThreatLevel {
+    const level = this.preaimThreatLevelOverride ?? this.settings.training.preaimThreatLevel;
+    if (level === 'normal' || level === 'hard' || level === 'radiant') return level;
+    return 'off';
+  }
+
+  private buildEffectivePreaimRoute(): PreaimMapRoute {
+    const baseRoute = getPreaimRouteById(this.getEffectivePreaimRouteId());
+    if (!this.customPreaimAngles || this.customPreaimAngles.length === 0) {
+      return baseRoute;
+    }
+
+    const waypoints: PreaimWaypoint[] = [];
+    const angles: PreaimDefenderAngle[] = [];
+
+    for (let i = 0; i < this.customPreaimAngles.length; i++) {
+      const item = this.customPreaimAngles[i];
+      const dxPeek = item.peekPos[0] - item.safePos[0];
+      const dzPeek = item.peekPos[2] - item.safePos[2];
+      const peekLen = Math.hypot(dxPeek, dzPeek);
+      const peekVector: Vec3Tuple =
+        peekLen > 1e-4 ? [dxPeek / peekLen, 0, dzPeek / peekLen] : [1, 0, 0];
+
+      const toBotX = item.position[0] - item.peekPos[0];
+      const toBotZ = item.position[2] - item.peekPos[2];
+      const guideYawRad =
+        Math.hypot(toBotX, toBotZ) > 1e-4 ? Math.atan2(-toBotX, -toBotZ) : 0;
+      const facingYawRad =
+        Math.hypot(toBotX, toBotZ) > 1e-4
+          ? Math.atan2(item.peekPos[0] - item.position[0], item.peekPos[2] - item.position[2])
+          : 0;
+
+      const labelZh = item.calloutZh?.trim() || `自定义架点 #${i + 1}`;
+      const labelEn = item.calloutEn?.trim() || `Custom Hold #${i + 1}`;
+
+      waypoints.push({
+        index: i,
+        id: `${baseRoute.id}-custom-wp-${i + 1}`,
+        nameZh: labelZh,
+        nameEn: labelEn,
+        position: [item.safePos[0], item.safePos[1], item.safePos[2]],
+        radius: 1.45,
+        guideYawRad,
+        peekVector,
+      });
+
+      angles.push({
+        id: `${baseRoute.id}-custom-ang-${i + 1}`,
+        order: i + 1,
+        nameZh: labelZh,
+        nameEn: labelEn,
+        calloutZh: labelZh,
+        calloutEn: labelEn,
+        stance: item.stance,
+        waypointIndex: i,
+        position: [item.position[0], item.position[1], item.position[2]],
+        facingYawRad,
+        safePos: [item.safePos[0], item.safePos[1], item.safePos[2]],
+        peekPos: [item.peekPos[0], item.peekPos[1], item.peekPos[2]],
+        tipZh: '自定义点位：从安全掩体点小身位拉出预瞄头部',
+        tipEn: 'Custom recorded angle: slice cleanly from safe cover to head height',
+      });
+    }
+
+    const first = angles[0];
+    const firstWp = waypoints[0];
+    return {
+      ...baseRoute,
+      playerSpawn: [first.safePos[0], first.safePos[1], first.safePos[2], firstWp.guideYawRad],
+      waypoints,
+      angles,
+    };
+  }
+
+  private refreshPreaimRouteAndTargets(forIdle: boolean, preservePlayer: boolean): void {
+    const nextRoute = this.buildEffectivePreaimRoute();
+    this.preaimActiveAngles = [];
+    this.preaimClearedAngleIds.clear();
+    this.preaimActiveWaypointIdx = 0;
+    this.preaimReachedWaypointIdx = 0;
+    this.preaimLastSplitError = null;
+    this.preaimOverPeekHoldSec = 0;
+    this.preaimOverPeekFlagged = false;
+    this.preaimOverPeekCount = 0;
+    this.preaimOverPeekSoundPlayed = false;
+    this.preaimOverPeekAngleIds = [];
+    this.preaimMaxThreatRatio = 0;
+    this.sceneBuilder.setPreaimRoute(
+      nextRoute,
+      this.settings.scene,
+      this.buildPreaimTeachingOptions(nextRoute),
+    );
+    if (!preservePlayer) {
+      this.resetPlayerTransform(forIdle);
+    }
+    this.spawnPreaimRouteTargets(forIdle, preservePlayer);
+    this.applyCameraTransform(forIdle && !this.preaimRecorderDraft.active ? this.idleTimeSec : 0);
+  }
+
+  private teleportPlayerToAngleSafePos(route: PreaimMapRoute, angle: PreaimDefenderAngle): void {
+    const [sx, sy, sz] = angle.safePos;
+    const floorY = getFloorElevationAt(route, sx, sz, sy);
+    this.playerPos.set(sx, floorY, sz);
+    let dx = angle.position[0] - angle.peekPos[0];
+    let dz = angle.position[2] - angle.peekPos[2];
+    if (Math.hypot(dx, dz) < 0.05) {
+      dx = angle.peekPos[0] - sx;
+      dz = angle.peekPos[2] - sz;
+    }
+    if (Math.hypot(dx, dz) > 0.01) {
+      this.yawRad = Math.atan2(-dx, -dz);
+    }
+    this.pitchRad = 0;
+    this.playerVel.set(0, 0, 0);
+    this.playerGrounded = true;
+    this.currentEyeY = STAND_EYE_Y;
+  }
+
+  private ensurePreaimRunAngleStat(angle: PreaimDefenderAngle): PreaimAngleRunStat {
+    let stat = this.preaimRunAngleStats.get(angle.id);
+    if (!stat) {
+      stat = {
+        angle,
+        cleared: false,
+        errorSumDeg: 0,
+        yawErrorSumDeg: 0,
+        pitchErrorSumDeg: 0,
+        errorSamples: 0,
+        exposureMsSum: 0,
+        exposureSamples: 0,
+        liveExposedSec: 0,
+        overPeeked: false,
+        counterFired: 0,
+      };
+      this.preaimRunAngleStats.set(angle.id, stat);
+    } else {
+      stat.angle = angle;
+    }
+    return stat;
+  }
+
+  private buildPreaimAnglesTelemetry(): PreaimAngleTelemetry[] {
+    const entries = Array.from(this.preaimRunAngleStats.values()).sort(
+      (a, b) => a.angle.order - b.angle.order,
+    );
+    return entries.map((st) => ({
+      angleId: st.angle.id,
+      order: st.angle.order,
+      calloutZh: st.angle.calloutZh,
+      calloutEn: st.angle.calloutEn,
+      cleared: st.cleared,
+      errorDeg: st.errorSamples > 0 ? round1(st.errorSumDeg / st.errorSamples) : null,
+      yawErrorDeg: st.errorSamples > 0 ? round1(st.yawErrorSumDeg / st.errorSamples) : null,
+      pitchErrorDeg: st.errorSamples > 0 ? round1(st.pitchErrorSumDeg / st.errorSamples) : null,
+      exposureMs:
+        st.exposureSamples > 0
+          ? Math.round(st.exposureMsSum / st.exposureSamples)
+          : st.liveExposedSec > 0
+            ? Math.round(st.liveExposedSec * 1000)
+            : null,
+      overPeeked: st.overPeeked,
+      counterFired: st.counterFired,
+    }));
   }
 
   private getActivePreaimAngles(
@@ -1502,6 +2002,7 @@ export class AimEngine {
     pitchRad: number,
     targetHeadPos: { x: number; y: number; z: number },
     now?: number,
+    angle?: PreaimDefenderAngle,
   ): void {
     const decomp = decomposePreaimError(eye, yawRad, pitchRad, targetHeadPos);
     const totalRounded = Math.round(decomp.totalDeg * 10) / 10;
@@ -1513,19 +2014,30 @@ export class AimEngine {
     this.preaimLastErrorDeg = totalRounded;
     this.preaimErrorTimerSec = PREAIM_BADGE_DURATION_SEC;
     this.tracker.recordPreaimError(decomp.totalDeg);
+    if (angle && this.phase === 'running') {
+      const stat = this.ensurePreaimRunAngleStat(angle);
+      stat.errorSumDeg += decomp.totalDeg;
+      stat.yawErrorSumDeg += decomp.horizDeg;
+      stat.pitchErrorSumDeg += decomp.vertDeg;
+      stat.errorSamples += 1;
+    }
     this.emitHud(true, now);
   }
 
   private applyArenaAndSky(): void {
     if (this.isPreaimCorridorMode()) {
-      const route = getPreaimRouteById(this.settings.training.preaimRouteId);
+      const route = this.buildEffectivePreaimRoute();
       this.preaimActiveAngles = [];
       this.preaimClearedAngleIds.clear();
       this.preaimActiveWaypointIdx = 0;
       this.preaimReachedWaypointIdx = 0;
       this.sceneBuilder.configurePreaimRoute(route, this.buildPreaimTeachingOptions(route));
     }
-    this.sceneBuilder.setArena(this.scenario.arena, this.settings.scene);
+    this.sceneBuilder.setArena(
+      this.scenario.arena,
+      this.settings.scene,
+      this.scenario.combatMechanic,
+    );
     this.updateIsoShieldForIdle();
     this.updateSkyColor();
   }
@@ -1623,6 +2135,13 @@ export class AimEngine {
     this.preaimOverPeekFlagged = false;
     this.preaimOverPeekCount = 0;
     this.preaimOverPeekSoundPlayed = false;
+    this.preaimOverPeekAngleIds = [];
+    this.preaimMaxThreatRatio = 0;
+    this.preaimCounterFireCount = 0;
+    this.preaimCounterFireSeq = 0;
+    this.preaimCounterFireAngle = null;
+    this.preaimRunAngleStats.clear();
+    this.lastSprayTransferKillMs = null;
     this.earlyFireByMs = null;
     this.earlyFireTimerSec = 0;
     this.adaptiveScale = ADAPTIVE_SCALE_DEFAULT;
@@ -2032,7 +2551,9 @@ export class AimEngine {
 
   private handlePointerRawUpdate(e: Event): void {
     if (this.disposed || !this.pointerLocked) return;
-    if (this.phase !== 'running' && this.phase !== 'countdown') return;
+    const recorderFreeRoam =
+      this.phase === 'idle' && this.isPreaimCorridorMode() && this.preaimRecorderDraft.active;
+    if (this.phase !== 'running' && this.phase !== 'countdown' && !recorderFreeRoam) return;
     const pe = e as PointerEvent;
     if (pe.pointerType && pe.pointerType !== 'mouse') return;
 
@@ -2043,7 +2564,9 @@ export class AimEngine {
 
   private handleMouseMove(e: MouseEvent): void {
     if (this.disposed || !this.pointerLocked) return;
-    if (this.phase !== 'running' && this.phase !== 'countdown') return;
+    const recorderFreeRoam =
+      this.phase === 'idle' && this.isPreaimCorridorMode() && this.preaimRecorderDraft.active;
+    if (this.phase !== 'running' && this.phase !== 'countdown' && !recorderFreeRoam) return;
 
     const now = performance.now();
     // Suppress mousemove while pointerrawupdate is actively delivering deltas to avoid double-counting
@@ -2101,6 +2624,18 @@ export class AimEngine {
     if (this.phase === 'paused') {
       if (e.button === 0) {
         this.resume();
+      }
+      return;
+    }
+
+    if (
+      this.phase === 'idle' &&
+      this.isPreaimCorridorMode() &&
+      this.preaimRecorderDraft.active
+    ) {
+      this.audio.unlock();
+      if (!this.pointerLocked && e.button === 0) {
+        this.requestPointerLock();
       }
       return;
     }
@@ -2171,10 +2706,11 @@ export class AimEngine {
 
     const binds = this.settings.controls.keybinds;
     const code = e.code;
+    const dialogOpen =
+      typeof document !== 'undefined' && Boolean(document.querySelector('[role="dialog"]'));
 
     // Quick restart shortcut (R)
     if (code === binds.restart && !e.repeat) {
-      const dialogOpen = Boolean(document.querySelector('[role="dialog"]'));
       if (
         this.phase === 'running' ||
         this.phase === 'countdown' ||
@@ -2186,7 +2722,33 @@ export class AimEngine {
       }
     }
 
-    if (this.phase !== 'running' && this.phase !== 'countdown') return;
+    // Custom Pre-Aim Recorder shortcuts ([B] bot -> [N] safe -> [M] peek) in idle / paused / running
+    if (
+      this.isPreaimCorridorMode() &&
+      !e.repeat &&
+      !dialogOpen &&
+      (this.phase === 'idle' || this.phase === 'paused' || this.phase === 'running')
+    ) {
+      if (code === 'KeyB') {
+        e.preventDefault();
+        this.recordCustomPreaimStep('bot');
+        return;
+      }
+      if (code === 'KeyN') {
+        e.preventDefault();
+        this.recordCustomPreaimStep('safe');
+        return;
+      }
+      if (code === 'KeyM') {
+        e.preventDefault();
+        this.recordCustomPreaimStep('peek');
+        return;
+      }
+    }
+
+    const recorderFreeRoam =
+      this.phase === 'idle' && this.isPreaimCorridorMode() && this.preaimRecorderDraft.active;
+    if (this.phase !== 'running' && this.phase !== 'countdown' && !recorderFreeRoam) return;
 
     if (this.phase === 'countdown' && this.clickToStartWaiting && code === 'Space' && !e.repeat) {
       e.preventDefault();
@@ -2197,7 +2759,12 @@ export class AimEngine {
 
     if (code === binds.jump) {
       e.preventDefault();
-      if (this.phase === 'running' && this.isPlayerMoveAllowed() && this.playerGrounded && !e.repeat) {
+      if (
+        (this.phase === 'running' || recorderFreeRoam) &&
+        this.isPlayerMoveAllowed() &&
+        this.playerGrounded &&
+        !e.repeat
+      ) {
         this.playerVel.y = 5.65;
         this.playerGrounded = false;
       }
@@ -2451,6 +3018,21 @@ export class AimEngine {
     this.fireErrorNorm = Math.max(0, this.fireErrorNorm - dt * 4.2);
 
     if (this.phase === 'idle') {
+      if (this.isPreaimCorridorMode() && this.preaimRecorderDraft.active) {
+        const strafeSign = this.updatePlayerMovement(dt);
+        const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
+        this.applyCameraTransform(0);
+        this.viewmodel.update(dt, {
+          speedNorm: clamp(horizSpeed / 5.4, 0, 1),
+          strafeSign,
+          grounded: this.playerGrounded,
+          isAds: false,
+          isScopedSniper: false,
+          showViewmodel: this.settings.display.showViewmodel,
+          leftHanded: this.settings.display.leftHanded,
+        });
+        return;
+      }
       this.updateIdleTargets(dt);
       this.applyCameraTransform(this.idleTimeSec);
       this.viewmodel.update(dt, {
@@ -2572,8 +3154,8 @@ export class AimEngine {
     for (let i = this.pendingSpawns.length - 1; i >= 0; i--) {
       this.pendingSpawns[i].delaySec -= dt;
       if (this.pendingSpawns[i].delaySec <= 0) {
-        this.pendingSpawns.splice(i, 1);
-        this.spawnSingleTarget(false);
+        const [spawnReq] = this.pendingSpawns.splice(i, 1);
+        this.fulfillPendingSpawn(spawnReq);
       }
     }
 
@@ -3129,6 +3711,7 @@ export class AimEngine {
           worldNormal,
           shotYawDeg,
           shotPitchDeg,
+          cleanShot,
         );
         resolvedTargetHit = true;
       }
@@ -3191,6 +3774,7 @@ export class AimEngine {
           headshot: false,
           isKill: false,
           targetRadiusDeg: approxRadiusDeg,
+          moving: !cleanShot,
         });
       }
     }
@@ -3285,6 +3869,7 @@ export class AimEngine {
       headshot: false,
       isKill: true,
       targetRadiusDeg: this.computeTargetRadiusDeg(target, false, dist),
+      moving: !cleanShot,
     });
 
     const speedBonus = Math.round(clamp((650 - rtMs) / 4, 0, 120));
@@ -3299,6 +3884,11 @@ export class AimEngine {
     }
 
     this.removeTarget(target);
+
+    if (this.goalKillsOverride !== null && this.kills >= this.goalKillsOverride) {
+      this.finishRun(0);
+      return;
+    }
 
     if (
       !this.isFreeplayActive() &&
@@ -3338,6 +3928,7 @@ export class AimEngine {
     hitNormal: THREE.Vector3,
     shotYawDeg: number,
     shotPitchDeg: number,
+    cleanShot = true,
   ): void {
     const eye = this.getEyePosition(this.tmpEye);
     const runNow = this.runClockMs;
@@ -3391,7 +3982,13 @@ export class AimEngine {
           headshot: false,
           isKill: true,
           targetRadiusDeg: this.computeTargetRadiusDeg(target, false, dist),
+          moving: !cleanShot,
         });
+
+        if (this.goalKillsOverride !== null && this.kills >= this.goalKillsOverride) {
+          this.finishRun(0);
+          return;
+        }
 
         if (this.schulteNext >= 16) {
           const remaining = Math.max(0, this.runDurationSec - this.elapsedSec);
@@ -3435,6 +4032,7 @@ export class AimEngine {
           headshot: false,
           isKill: false,
           targetRadiusDeg: this.computeTargetRadiusDeg(target, false, dist),
+          moving: !cleanShot,
         });
         this.clearTargets();
         this.spawnDecisionChoice(false);
@@ -3474,8 +4072,13 @@ export class AimEngine {
           headshot: false,
           isKill: true,
           targetRadiusDeg: this.computeTargetRadiusDeg(target, false, dist),
+          moving: !cleanShot,
         });
         this.clearTargets();
+        if (this.goalKillsOverride !== null && this.kills >= this.goalKillsOverride) {
+          this.finishRun(0);
+          return;
+        }
         if (
           !this.isFreeplayActive() &&
           this.scenario.totalTargetsLimit &&
@@ -3512,6 +4115,7 @@ export class AimEngine {
           headshot: false,
           isKill: false,
           targetRadiusDeg: this.computeTargetRadiusDeg(matchTarget, false, matchDist),
+          moving: !cleanShot,
         });
       }
       this.clearTargets();
@@ -3543,6 +4147,7 @@ export class AimEngine {
         headshot: false,
         isKill: false,
         targetRadiusDeg: this.computeTargetRadiusDeg(target, true, dist),
+        moving: !cleanShot,
       });
       return;
     }
@@ -3592,6 +4197,7 @@ export class AimEngine {
       headshot: isHead,
       isKill,
       targetRadiusDeg: this.computeTargetRadiusDeg(target, preferHead, dist),
+      moving: !cleanShot,
     });
 
     if (isKill) {
@@ -3607,7 +4213,21 @@ export class AimEngine {
         this.scenario.scoringMode === 'reaction' || this.scenario.scoringMode === 'duel'
           ? Math.round(clamp((850 - ttkMs) / 8, 0, 90))
           : Math.min(40, this.streak * 2);
-      this.score += basePts + headBonus + speedBonus;
+      let mechanicBonus = 0;
+      if (this.scenario.combatMechanic === 'spray_transfer') {
+        if (this.lastSprayTransferKillMs !== null && runNow - this.lastSprayTransferKillMs <= 750) {
+          mechanicBonus += 35;
+        }
+        this.lastSprayTransferKillMs = runNow;
+      } else if (
+        this.scenario.combatMechanic === 'double_swing' &&
+        target.isPrimaryThreat &&
+        this.targets.length >= 2
+      ) {
+        // Primary threat eliminated first before trade partner
+        mechanicBonus += 45;
+      }
+      this.score += basePts + headBonus + speedBonus + mechanicBonus;
 
       this.triggerHitMarker('kill');
       this.audio.playHit(isHead, false, { pan, comboStreak: this.killStreak });
@@ -3636,10 +4256,27 @@ export class AimEngine {
             shotYawDeg * DEG_TO_RAD,
             shotPitchDeg * DEG_TO_RAD,
             headPos,
+            undefined,
+            target.preaimAngle,
           );
         }
+        const stat = this.ensurePreaimRunAngleStat(target.preaimAngle);
+        stat.cleared = true;
+        const exposedMs = Math.round((target.exposedAccumSec ?? 0) * 1000);
+        stat.exposureMsSum += exposedMs;
+        stat.exposureSamples += 1;
+        stat.liveExposedSec = 0;
+        if (this.preaimOverPeekAngleIds.includes(target.preaimAngle.id)) {
+          stat.overPeeked = true;
+        }
+
         this.preaimClearedAngleIds.add(target.preaimAngle.id);
         this.removeTarget(target);
+
+        if (this.goalKillsOverride !== null && this.kills >= this.goalKillsOverride) {
+          this.finishRun(0);
+          return;
+        }
 
         if (
           !this.isFreeplayActive() &&
@@ -3655,6 +4292,13 @@ export class AimEngine {
         if (this.targets.length === 0 || this.preaimClearedAngleIds.size >= activeAngles.length) {
           this.preaimRepsCompleted += 1;
           this.score += 150;
+          if (
+            this.goalRepsOverride !== null &&
+            this.preaimRepsCompleted >= this.goalRepsOverride
+          ) {
+            this.finishRun(0);
+            return;
+          }
           this.resetPlayerTransform(false);
           this.spawnPreaimRouteTargets(false);
           this.applyCameraTransform(0);
@@ -3671,7 +4315,13 @@ export class AimEngine {
         return;
       }
 
+      const killedSmokeLane = target.smokeLane;
       this.removeTarget(target);
+
+      if (this.goalKillsOverride !== null && this.kills >= this.goalKillsOverride) {
+        this.finishRun(0);
+        return;
+      }
 
       // Check finite target kill limit (bypassed only in active freeplay mode without session override)
       if (
@@ -3683,7 +4333,7 @@ export class AimEngine {
         return;
       }
 
-      this.scheduleReplacementSpawn();
+      this.scheduleReplacementSpawn(killedSmokeLane);
     } else {
       // Non-lethal hit (e.g. target switching / duel body shot)
       this.score += isHead ? 35 : 18;
@@ -3910,6 +4560,23 @@ export class AimEngine {
       this.decisionPhase = 'cue';
       return;
     }
+    if (this.scenario.combatMechanic === 'spray_transfer') {
+      this.spawnSprayTransferPair(true);
+      return;
+    }
+    if (this.scenario.combatMechanic === 'double_swing') {
+      this.spawnDoubleSwingPair(true);
+      return;
+    }
+    if (this.scenario.combatMechanic === 'audio_hold') {
+      this.spawnAudioHoldTarget(true);
+      return;
+    }
+    if (this.scenario.combatMechanic === 'smoke_edge') {
+      this.spawnSmokeEdgeTarget('grounded', true);
+      this.spawnSmokeEdgeTarget('oneway', true);
+      return;
+    }
     if (this.scenario.lineTraceGuide) {
       this.lineTraceAnchor.set(
         -2.6,
@@ -3942,6 +4609,39 @@ export class AimEngine {
       const minMs = Math.max(250, this.scenario.spawnDelayMinMs || 800);
       const maxMs = Math.max(minMs, this.scenario.spawnDelayMaxMs || 2600);
       this.pendingSpawns.push({ delaySec: this.targetRandRange(minMs, maxMs) / 1000 });
+      return;
+    }
+    if (this.scenario.combatMechanic === 'spray_transfer') {
+      this.spawnSprayTransferPair(false);
+      return;
+    }
+    if (this.scenario.combatMechanic === 'double_swing') {
+      if (allowDelays && this.scenario.spawnDelayMaxMs > 0) {
+        const delayMs = this.targetRandRange(
+          Math.min(240, this.scenario.spawnDelayMinMs),
+          Math.min(520, this.scenario.spawnDelayMaxMs),
+        );
+        this.pendingSpawns.push({ delaySec: delayMs / 1000, doubleSwingPair: true });
+      } else {
+        this.spawnDoubleSwingPair(false);
+      }
+      return;
+    }
+    if (this.scenario.combatMechanic === 'audio_hold') {
+      if (allowDelays && this.scenario.spawnDelayMaxMs > 0) {
+        const delayMs = this.targetRandRange(
+          Math.min(260, this.scenario.spawnDelayMinMs),
+          Math.min(620, this.scenario.spawnDelayMaxMs),
+        );
+        this.pendingSpawns.push({ delaySec: delayMs / 1000 });
+      } else {
+        this.spawnAudioHoldTarget(false);
+      }
+      return;
+    }
+    if (this.scenario.combatMechanic === 'smoke_edge') {
+      this.spawnSmokeEdgeTarget('grounded', false);
+      this.spawnSmokeEdgeTarget('oneway', false);
       return;
     }
 
@@ -3981,10 +4681,69 @@ export class AimEngine {
     }
   }
 
-  private scheduleReplacementSpawn(): void {
+  private fulfillPendingSpawn(req: PendingSpawn): void {
+    if (req.smokeLane) {
+      this.spawnSmokeEdgeTarget(req.smokeLane, false);
+      return;
+    }
+    if (req.doubleSwingPair || this.scenario.combatMechanic === 'double_swing') {
+      this.spawnDoubleSwingPair(false);
+      return;
+    }
+    if (this.scenario.combatMechanic === 'spray_transfer') {
+      if (this.targets.length === 0) {
+        this.spawnSprayTransferPair(false);
+      }
+      return;
+    }
+    if (this.scenario.combatMechanic === 'audio_hold') {
+      this.spawnAudioHoldTarget(false);
+      return;
+    }
+    this.spawnSingleTarget(false);
+  }
+
+  private scheduleReplacementSpawn(smokeLane?: 'grounded' | 'oneway'): void {
     if (this.scenario.arena === 'iso_duel' && this.scenario.allowPlayerMove) {
       // Briefly pulse up the player-side hex barrier between attack rounds
       this.setIsoPlayerShield(false, true);
+    }
+    if (this.scenario.combatMechanic === 'spray_transfer') {
+      // Wait until both bots of the simultaneous spray-transfer pair are cleared
+      if (this.targets.length === 0 && this.pendingSpawns.length === 0) {
+        this.pendingSpawns.push({ delaySec: 0.14 });
+      }
+      return;
+    }
+    if (this.scenario.combatMechanic === 'double_swing') {
+      // Spawn next coordinated 2-man corner swing once both swingers are cleared/retreated
+      if (this.targets.length === 0 && this.pendingSpawns.length === 0) {
+        const delayMs =
+          this.scenario.spawnDelayMaxMs > 0
+            ? this.targetRandRange(this.scenario.spawnDelayMinMs, this.scenario.spawnDelayMaxMs)
+            : 360;
+        this.pendingSpawns.push({ delaySec: delayMs / 1000, doubleSwingPair: true });
+      }
+      return;
+    }
+    if (this.scenario.combatMechanic === 'smoke_edge') {
+      const laneToSpawn: 'grounded' | 'oneway' =
+        smokeLane ??
+        (this.targets.some((t) => t.smokeLane === 'grounded') ? 'oneway' : 'grounded');
+      const delayMs =
+        this.scenario.spawnDelayMaxMs > 0
+          ? this.targetRandRange(this.scenario.spawnDelayMinMs, this.scenario.spawnDelayMaxMs)
+          : 180;
+      this.pendingSpawns.push({ delaySec: delayMs / 1000, smokeLane: laneToSpawn });
+      return;
+    }
+    if (this.scenario.combatMechanic === 'audio_hold') {
+      const delayMs =
+        this.scenario.spawnDelayMaxMs > 0
+          ? this.targetRandRange(this.scenario.spawnDelayMinMs, this.scenario.spawnDelayMaxMs)
+          : 420;
+      this.pendingSpawns.push({ delaySec: delayMs / 1000 });
+      return;
     }
     if (this.scenario.detectionMode) {
       const minMs = Math.max(250, this.scenario.spawnDelayMinMs || 800);
@@ -4003,7 +4762,487 @@ export class AimEngine {
     }
   }
 
-  private spawnPreaimRouteTargets(forIdlePreview: boolean): void {
+  private spawnSprayTransferPair(forIdlePreview: boolean): void {
+    const sizeMult = clamp(this.quickTweak.sizeMultiplier || 1, QUICK_MULT_MIN, QUICK_MULT_MAX);
+    const speedMult = clamp(this.quickTweak.speedMultiplier || 1, QUICK_MULT_MIN, QUICK_MULT_MAX);
+    const effRadius = this.scenario.targetRadius * sizeMult;
+    const botScale = clamp(effRadius, 0.45, 2.2);
+    const maxHp = Math.max(1, this.scenario.targetHp);
+    const distMin = Math.max(8, this.scenario.distanceMin);
+    const distMax = Math.max(distMin, this.scenario.distanceMax);
+    const midZ = -this.targetRandRange(distMin, distMax, forIdlePreview);
+    // Practical 8°–22° spray-transfer angular separation
+    const sepDeg = forIdlePreview ? 13.5 : this.targetRandRange(8.5, 21.5, false);
+    const sepMeters = clamp(
+      2 * Math.abs(midZ) * Math.tan(sepDeg * 0.5 * DEG_TO_RAD),
+      Math.max(1.85, this.scenario.minSpacing),
+      6.2,
+    );
+    const halfW = Math.max(2.6, this.scenario.spawnWidth * 0.5);
+    const maxOffset = Math.max(0, halfW - sepMeters * 0.5);
+    const centerX = forIdlePreview ? 0 : this.targetRandRange(-maxOffset, maxOffset, false);
+    const xs = [centerX - sepMeters * 0.5, centerX + sepMeters * 0.5];
+    const eye = this.getEyePosition(this.tmpEye);
+    const runNow = this.runClockMs;
+
+    for (let k = 0; k < 2; k++) {
+      const id = `t-${++this.targetSeq}`;
+      const x = xs[k];
+      const z = clamp(
+        midZ + (forIdlePreview ? (k === 0 ? -0.3 : 0.3) : this.targetRandRange(-0.55, 0.55, false)),
+        -distMax - 0.5,
+        -distMin + 0.5,
+      );
+      const handle = createTarget({
+        targetId: id,
+        shape: 'bot',
+        radius: effRadius,
+        maxHp,
+        sceneSettings: this.settings.scene,
+        tacticalArmor: true,
+      });
+      const initialGroupScale = handle.group.scale.x || 1;
+      handle.group.position.set(x, 0, z);
+      handle.group.scale.setScalar(initialGroupScale * this.smoothAdaptiveScale);
+      handle.group.rotation.y = Math.atan2(this.playerPos.x - x, this.playerPos.z - z);
+      this.targetsGroup.add(handle.group);
+      handle.group.updateMatrixWorld();
+      handle.updateOutlineDistance?.(eye.distanceTo(handle.group.position));
+
+      const speed =
+        this.targetRandRange(this.scenario.speedMin, this.scenario.speedMax, forIdlePreview) *
+        speedMult;
+      const strafeDir = k === 0 ? -1 : 1;
+
+      this.targets.push({
+        id,
+        handle,
+        position: new THREE.Vector3(x, 0, z),
+        velocity: new THREE.Vector3(),
+        hp: maxHp,
+        maxHp,
+        baseRadius: 0.22 * botScale,
+        initialGroupScale,
+        targetGroupScale: initialGroupScale,
+        smoothQuickScale: initialGroupScale,
+        dynamicScaleFactor: 1,
+        spawnSizeMult: sizeMult,
+        hitFlash: 0,
+        spawnedAtMs: runNow,
+        visibleAtMs: runNow,
+        firstHitAtMs: null,
+        initialLifetimeSec: 0,
+        lifetimeRemainingSec: 0,
+        hasLifetime: false,
+        strafeDir,
+        strafeSpeed: speed,
+        strafeTimer: this.targetRandRange(0.45, 0.95, forIdlePreview),
+        pauseTimer: 0,
+        stridePhase: this.targetRandom(forIdlePreview) * Math.PI * 2,
+        smoothLeanRad: 0,
+        footstepAccumDist: 0,
+        verticalVel: 0,
+        jumpTimer: 99,
+        orbitPhase: 0,
+        orbitFreqX: 1,
+        orbitFreqY: 1,
+        orbitFreqZ: 1,
+        orbitCenterZ: z,
+        isStaticAnchor: false,
+        gridCell: -1,
+        windowIndex: -1,
+        isRing360: false,
+        ringAngle: 0,
+        ringRadius: Math.abs(z),
+        decisionRole: 'none',
+        colorOverrideHex: null,
+        popWarningActive: false,
+        peekStage: 'holding',
+        peekSide: 1,
+        peekHideX: x - 0.85,
+        peekTargetX: x + 0.85,
+        peekHoldTimer: 0,
+        gridNumber: -1,
+        gridRow: -1,
+        gridCol: -1,
+        gridCleared: false,
+        gridErrorTimer: 0,
+        wasOccluded: false,
+        preaimMeasured: true,
+        prevYawDeg: 0,
+        prevPitchDeg: 0,
+        hasPrevAngles: false,
+      });
+    }
+  }
+
+  private spawnDoubleSwingPair(forIdlePreview: boolean): void {
+    const sizeMult = clamp(this.quickTweak.sizeMultiplier || 1, QUICK_MULT_MIN, QUICK_MULT_MAX);
+    const speedMult = clamp(this.quickTweak.speedMultiplier || 1, QUICK_MULT_MIN, QUICK_MULT_MAX);
+    const effRadius = this.scenario.targetRadius * sizeMult;
+    const botScale = clamp(effRadius, 0.45, 2.2);
+    const maxHp = Math.max(1, this.scenario.targetHp);
+    const eye = this.getEyePosition(this.tmpEye);
+    const runNow = this.runClockMs;
+
+    const staggerSec = forIdlePreview ? 0 : this.targetRandRange(0, 0.14, false);
+    const wideLeads = forIdlePreview ? true : this.targetRandom(false) < 0.5;
+    const primaryIsWide = forIdlePreview ? true : this.targetRandom(false) < 0.5;
+
+    const configs = [
+      {
+        isWide: true,
+        hideX: -2.45,
+        targetX: forIdlePreview ? 2.25 : this.targetRandRange(2.05, 3.25, false),
+        z: -16.45,
+        speed: 5.4 * speedMult,
+        leadSec: wideLeads ? 0 : staggerSec,
+        isPrimary: primaryIsWide,
+      },
+      {
+        isWide: false,
+        hideX: -1.98,
+        targetX: forIdlePreview ? 0.38 : this.targetRandRange(0.24, 0.66, false),
+        z: -15.65,
+        speed: 4.6 * speedMult,
+        leadSec: wideLeads ? staggerSec : 0,
+        isPrimary: !primaryIsWide,
+      },
+    ];
+
+    for (const cfg of configs) {
+      const id = `t-${++this.targetSeq}`;
+      const handle = createTarget({
+        targetId: id,
+        shape: 'bot',
+        radius: effRadius,
+        maxHp,
+        sceneSettings: this.settings.scene,
+        tacticalArmor: true,
+      });
+      const initialGroupScale = handle.group.scale.x || 1;
+      const startX = forIdlePreview ? cfg.targetX : cfg.hideX;
+      const stage: PeekStage = forIdlePreview
+        ? 'holding'
+        : cfg.leadSec > 0.002
+          ? 'hidden'
+          : 'peeking_out';
+
+      const colorHex = cfg.isPrimary ? '#FF2E4C' : null;
+      if (colorHex) {
+        handle.setColorOverride?.(colorHex);
+        handle.setHitFlash(0.32, colorHex, colorHex);
+      }
+
+      handle.group.position.set(startX, 0, cfg.z);
+      handle.group.scale.setScalar(initialGroupScale * this.smoothAdaptiveScale);
+      handle.group.rotation.y = Math.atan2(this.playerPos.x - startX, this.playerPos.z - cfg.z);
+      this.targetsGroup.add(handle.group);
+      handle.group.updateMatrixWorld();
+      handle.updateOutlineDistance?.(eye.distanceTo(handle.group.position));
+
+      const occluded = this.isTargetOccludedFromEye(eye, handle);
+      this.targets.push({
+        id,
+        handle,
+        position: new THREE.Vector3(startX, 0, cfg.z),
+        velocity: new THREE.Vector3(),
+        hp: maxHp,
+        maxHp,
+        baseRadius: 0.22 * botScale,
+        initialGroupScale,
+        targetGroupScale: initialGroupScale,
+        smoothQuickScale: initialGroupScale,
+        dynamicScaleFactor: 1,
+        spawnSizeMult: sizeMult,
+        hitFlash: 0,
+        spawnedAtMs: runNow,
+        visibleAtMs: occluded ? null : runNow,
+        firstHitAtMs: null,
+        initialLifetimeSec: this.scenario.targetLifetimeSec,
+        lifetimeRemainingSec: this.scenario.targetLifetimeSec,
+        hasLifetime: false,
+        strafeDir: 1,
+        strafeSpeed: cfg.speed,
+        strafeTimer: 0.6,
+        pauseTimer: 0,
+        stridePhase: this.targetRandom(forIdlePreview) * Math.PI * 2,
+        smoothLeanRad: 0,
+        footstepAccumDist: 0.7,
+        verticalVel: 0,
+        jumpTimer: 99,
+        orbitPhase: 0,
+        orbitFreqX: 1,
+        orbitFreqY: 1,
+        orbitFreqZ: 1,
+        orbitCenterZ: cfg.z,
+        isStaticAnchor: false,
+        gridCell: -1,
+        windowIndex: -1,
+        isRing360: false,
+        ringAngle: 0,
+        ringRadius: Math.abs(cfg.z),
+        decisionRole: 'none',
+        colorOverrideHex: colorHex,
+        popWarningActive: false,
+        peekStage: stage,
+        peekSide: 1,
+        peekHideX: cfg.hideX,
+        peekTargetX: cfg.targetX,
+        peekHoldTimer: Math.max(1.15, (this.scenario.targetLifetimeSec || 2.0) * 0.72),
+        peekLeadTimer: cfg.leadSec,
+        isPrimaryThreat: cfg.isPrimary,
+        gridNumber: -1,
+        gridRow: -1,
+        gridCol: -1,
+        gridCleared: false,
+        gridErrorTimer: 0,
+        wasOccluded: occluded,
+        preaimMeasured: !occluded,
+        prevYawDeg: 0,
+        prevPitchDeg: 0,
+        hasPrevAngles: false,
+      });
+    }
+  }
+
+  private spawnAudioHoldTarget(forIdlePreview: boolean): void {
+    const id = `t-${++this.targetSeq}`;
+    const sizeMult = clamp(this.quickTweak.sizeMultiplier || 1, QUICK_MULT_MIN, QUICK_MULT_MAX);
+    const speedMult = clamp(this.quickTweak.speedMultiplier || 1, QUICK_MULT_MIN, QUICK_MULT_MAX);
+    const effRadius = this.scenario.targetRadius * sizeMult;
+    const botScale = clamp(effRadius, 0.45, 2.2);
+    const maxHp = Math.max(1, this.scenario.targetHp);
+    const eye = this.getEyePosition(this.tmpEye);
+    const runNow = this.runClockMs;
+
+    const side: -1 | 1 = forIdlePreview ? -1 : this.targetRandom(false) < 0.5 ? -1 : 1;
+    const isWideSprint = forIdlePreview ? true : this.targetRandom(false) < 0.5;
+    const z = -16.0;
+    const sightCornerX = side * (AUDIO_HOLD_CORNER_EDGE_X * (16.0 / 14.5));
+    const peekHideX = side * 3.75;
+    const peekOffset = isWideSprint ? 1.55 : 0.42;
+    const peekTargetX = sightCornerX - side * peekOffset;
+    const speed = (isWideSprint ? 5.4 : 3.6) * speedMult;
+
+    const handle = createTarget({
+      targetId: id,
+      shape: 'bot',
+      radius: effRadius,
+      maxHp,
+      sceneSettings: this.settings.scene,
+      tacticalArmor: true,
+    });
+    const initialGroupScale = handle.group.scale.x || 1;
+    const startX = forIdlePreview ? peekTargetX : peekHideX;
+    const stage: PeekStage = forIdlePreview ? 'holding' : 'hidden';
+
+    handle.group.position.set(startX, 0, z);
+    handle.group.scale.setScalar(initialGroupScale * this.smoothAdaptiveScale);
+    handle.group.rotation.y = Math.atan2(this.playerPos.x - startX, this.playerPos.z - z);
+    this.targetsGroup.add(handle.group);
+    handle.group.updateMatrixWorld();
+    handle.updateOutlineDistance?.(eye.distanceTo(handle.group.position));
+
+    if (!forIdlePreview && this.phase === 'running') {
+      const cuePan = computeStereoPan(
+        eye,
+        this.yawRad,
+        this.tmpAuxPt.set(side * 3.25, 1.2, -15.0),
+      );
+      this.audio.playAudioHoldCue(isWideSprint ? 'wide_sprint' : 'tight_slice', {
+        pan: cuePan,
+        distanceAtten: 0.92,
+      });
+    }
+
+    const occluded = this.isTargetOccludedFromEye(eye, handle);
+    this.targets.push({
+      id,
+      handle,
+      position: new THREE.Vector3(startX, 0, z),
+      velocity: new THREE.Vector3(),
+      hp: maxHp,
+      maxHp,
+      baseRadius: 0.22 * botScale,
+      initialGroupScale,
+      targetGroupScale: initialGroupScale,
+      smoothQuickScale: initialGroupScale,
+      dynamicScaleFactor: 1,
+      spawnSizeMult: sizeMult,
+      hitFlash: 0,
+      spawnedAtMs: runNow,
+      visibleAtMs: occluded ? null : runNow,
+      firstHitAtMs: null,
+      initialLifetimeSec: this.scenario.targetLifetimeSec,
+      lifetimeRemainingSec: this.scenario.targetLifetimeSec,
+      hasLifetime: false,
+      strafeDir: -side,
+      strafeSpeed: speed,
+      strafeTimer: 0.6,
+      pauseTimer: 0,
+      stridePhase: this.targetRandom(forIdlePreview) * Math.PI * 2,
+      smoothLeanRad: 0,
+      footstepAccumDist: isWideSprint ? 0.85 : 0,
+      verticalVel: 0,
+      jumpTimer: 99,
+      orbitPhase: 0,
+      orbitFreqX: 1,
+      orbitFreqY: 1,
+      orbitFreqZ: 1,
+      orbitCenterZ: z,
+      isStaticAnchor: false,
+      gridCell: -1,
+      windowIndex: -1,
+      isRing360: false,
+      ringAngle: 0,
+      ringRadius: Math.abs(z),
+      decisionRole: 'none',
+      colorOverrideHex: null,
+      popWarningActive: false,
+      peekStage: stage,
+      peekSide: side,
+      peekHideX,
+      peekTargetX,
+      peekHoldTimer: isWideSprint ? 1.15 : 1.35,
+      peekLeadTimer: forIdlePreview ? 0 : 0.45,
+      silentTightPeek: !isWideSprint,
+      gridNumber: -1,
+      gridRow: -1,
+      gridCol: -1,
+      gridCleared: false,
+      gridErrorTimer: 0,
+      wasOccluded: occluded,
+      preaimMeasured: forIdlePreview ? true : !occluded,
+      prevYawDeg: 0,
+      prevPitchDeg: 0,
+      hasPrevAngles: false,
+    });
+  }
+
+  private spawnSmokeEdgeTarget(lane: 'grounded' | 'oneway', forIdlePreview: boolean): void {
+    const id = `t-${++this.targetSeq}`;
+    const sizeMult = clamp(this.quickTweak.sizeMultiplier || 1, QUICK_MULT_MIN, QUICK_MULT_MAX);
+    const speedMult = clamp(this.quickTweak.speedMultiplier || 1, QUICK_MULT_MIN, QUICK_MULT_MAX);
+    const effRadius = this.scenario.targetRadius * sizeMult;
+    const botScale = clamp(effRadius, 0.45, 2.2);
+    const maxHp = Math.max(1, this.scenario.targetHp);
+    const eye = this.getEyePosition(this.tmpEye);
+    const runNow = this.runClockMs;
+
+    const isCrouch =
+      lane === 'oneway' && !forIdlePreview ? this.targetRandom(false) < 0.28 : false;
+
+    let x = 0;
+    let z = -15.5;
+    let peekHideX = 0;
+    let peekTargetX = 0;
+    let strafeDir = 1;
+
+    if (lane === 'grounded') {
+      z = SMOKE_GROUNDED_SPEC.z - 0.16;
+      const outSide = forIdlePreview ? 1 : this.targetRandom(false) < 0.5 ? -1 : 1;
+      peekHideX = SMOKE_GROUNDED_SPEC.x + outSide * 0.42;
+      peekTargetX =
+        SMOKE_GROUNDED_SPEC.x +
+        outSide * (SMOKE_GROUNDED_SPEC.radius + this.targetRandRange(0.02, 0.34, forIdlePreview));
+      x = forIdlePreview ? SMOKE_GROUNDED_SPEC.x + SMOKE_GROUNDED_SPEC.radius + 0.12 : peekHideX;
+      strafeDir = outSide;
+    } else {
+      z = SMOKE_ONEWAY_SPEC.z - 0.55;
+      peekHideX = SMOKE_ONEWAY_SPEC.x - 1.32;
+      peekTargetX = SMOKE_ONEWAY_SPEC.x + 1.32;
+      x = forIdlePreview
+        ? SMOKE_ONEWAY_SPEC.x
+        : this.targetRandRange(peekHideX + 0.15, peekTargetX - 0.15, false);
+      strafeDir = this.targetRandom(forIdlePreview) < 0.5 ? -1 : 1;
+    }
+
+    const handle = createTarget({
+      targetId: id,
+      shape: 'bot',
+      radius: effRadius,
+      maxHp,
+      sceneSettings: this.settings.scene,
+      crouched: isCrouch,
+      tacticalArmor: true,
+    });
+    const initialGroupScale = handle.group.scale.x || 1;
+    handle.group.position.set(x, 0, z);
+    handle.group.scale.setScalar(initialGroupScale * this.smoothAdaptiveScale);
+    handle.group.rotation.y = Math.atan2(this.playerPos.x - x, this.playerPos.z - z);
+    this.targetsGroup.add(handle.group);
+    handle.group.updateMatrixWorld();
+    handle.updateOutlineDistance?.(eye.distanceTo(handle.group.position));
+
+    const speed =
+      this.targetRandRange(this.scenario.speedMin, this.scenario.speedMax, forIdlePreview) *
+      speedMult;
+
+    this.targets.push({
+      id,
+      handle,
+      position: new THREE.Vector3(x, 0, z),
+      velocity: new THREE.Vector3(),
+      hp: maxHp,
+      maxHp,
+      baseRadius: 0.22 * botScale,
+      initialGroupScale,
+      targetGroupScale: initialGroupScale,
+      smoothQuickScale: initialGroupScale,
+      dynamicScaleFactor: 1,
+      spawnSizeMult: sizeMult,
+      hitFlash: 0,
+      spawnedAtMs: runNow,
+      visibleAtMs: runNow,
+      firstHitAtMs: null,
+      initialLifetimeSec: 0,
+      lifetimeRemainingSec: 0,
+      hasLifetime: false,
+      strafeDir,
+      strafeSpeed: speed,
+      strafeTimer: this.targetRandRange(0.55, 1.15, forIdlePreview),
+      pauseTimer: 0,
+      stridePhase: this.targetRandom(forIdlePreview) * Math.PI * 2,
+      smoothLeanRad: 0,
+      footstepAccumDist: 0,
+      verticalVel: 0,
+      jumpTimer: 99,
+      orbitPhase: 0,
+      orbitFreqX: 1,
+      orbitFreqY: 1,
+      orbitFreqZ: 1,
+      orbitCenterZ: z,
+      isStaticAnchor: false,
+      gridCell: -1,
+      windowIndex: -1,
+      isRing360: false,
+      ringAngle: 0,
+      ringRadius: Math.abs(z),
+      decisionRole: 'none',
+      colorOverrideHex: null,
+      popWarningActive: false,
+      peekStage: lane === 'grounded' && !forIdlePreview ? 'peeking_out' : 'holding',
+      peekSide: strafeDir < 0 ? -1 : 1,
+      peekHideX,
+      peekTargetX,
+      peekHoldTimer: this.targetRandRange(0.85, 1.35, forIdlePreview),
+      smokeLane: lane,
+      crouched: isCrouch,
+      gridNumber: -1,
+      gridRow: -1,
+      gridCol: -1,
+      gridCleared: false,
+      gridErrorTimer: 0,
+      wasOccluded: false,
+      preaimMeasured: true,
+      prevYawDeg: 0,
+      prevPitchDeg: 0,
+      hasPrevAngles: false,
+    });
+  }
+
+  private spawnPreaimRouteTargets(forIdlePreview: boolean, preservePlayer = false): void {
     this.clearTargets();
     const route = this.getActivePreaimRoute();
     this.preaimClearedAngleIds.clear();
@@ -4013,10 +5252,24 @@ export class AimEngine {
     this.preaimOverPeekFlagged = false;
     this.preaimOverPeekCount = 0;
     this.preaimOverPeekSoundPlayed = false;
+    this.preaimOverPeekAngleIds = [];
+    this.preaimMaxThreatRatio = 0;
 
     const orderedAngles = [...route.angles].sort((a, b) => a.order - b.order);
     let selectedAngles = orderedAngles;
-    if (this.getEffectivePreaimSpawnMode() === 'random' && orderedAngles.length > 6) {
+    if (this.preaimFocusAngleIds && this.preaimFocusAngleIds.length > 0) {
+      const byId = new Map(orderedAngles.map((a) => [a.id, a]));
+      const focused: PreaimDefenderAngle[] = [];
+      for (const id of this.preaimFocusAngleIds) {
+        const match = byId.get(id);
+        if (match && !focused.some((x) => x.id === match.id)) {
+          focused.push(match);
+        }
+      }
+      if (focused.length > 0) {
+        selectedAngles = focused;
+      }
+    } else if (this.getEffectivePreaimSpawnMode() === 'random' && orderedAngles.length > 6) {
       const targetCount = Math.max(
         6,
         Math.min(orderedAngles.length - 1, Math.round(orderedAngles.length * 0.6)),
@@ -4042,14 +5295,42 @@ export class AimEngine {
       }
       selectedAngles = picked.sort((a, b) => a.order - b.order);
     }
+
     this.preaimActiveAngles = selectedAngles;
-    this.preaimActiveWaypointIdx = selectedAngles[0]?.waypointIndex ?? 0;
+
+    let startIndex = 0;
+    if (this.preaimCheckpointIndex !== null && selectedAngles.length > 0) {
+      startIndex = clamp(this.preaimCheckpointIndex, 0, selectedAngles.length - 1);
+      for (let k = 0; k < startIndex; k++) {
+        this.preaimClearedAngleIds.add(selectedAngles[k].id);
+      }
+    }
+
+    const startAngle = selectedAngles[startIndex] ?? selectedAngles[0];
+    this.preaimActiveWaypointIdx = startAngle?.waypointIndex ?? 0;
+    this.preaimReachedWaypointIdx = this.preaimActiveWaypointIdx;
+
+    // Teleport player directly to checkpoint/focus safePos before evaluating initial LOS occlusion
+    const shouldTeleportToAnchor =
+      !preservePlayer &&
+      startAngle !== undefined &&
+      (this.preaimCheckpointIndex !== null ||
+        (this.preaimFocusAngleIds !== null && this.preaimFocusAngleIds.length > 0));
+    if (shouldTeleportToAnchor && startAngle) {
+      this.teleportPlayerToAngleSafePos(route, startAngle);
+    }
+
+    if (!forIdlePreview) {
+      for (let i = startIndex; i < selectedAngles.length; i++) {
+        this.ensurePreaimRunAngleStat(selectedAngles[i]);
+      }
+    }
 
     const maxHp = Math.max(1, this.scenario.targetHp);
     const eye = this.getEyePosition(this.tmpEye);
     const runNow = this.runClockMs;
 
-    for (let i = 0; i < selectedAngles.length; i++) {
+    for (let i = startIndex; i < selectedAngles.length; i++) {
       const angle = selectedAngles[i];
       const id = `t-${++this.targetSeq}`;
       const isCrouch = angle.stance === 'crouch';
@@ -4131,6 +5412,8 @@ export class AimEngine {
         preaimMeasured: forIdlePreview ? true : !occluded,
         preaimAngle: angle,
         crouched: isCrouch,
+        exposedAccumSec: 0,
+        threatExposureSec: 0,
         prevYawDeg: 0,
         prevPitchDeg: 0,
         hasPrevAngles: false,
@@ -4155,13 +5438,91 @@ export class AimEngine {
     }
     const activeAngles = this.getActivePreaimAngles(route);
     const nextAngle = activeAngles.find((a) => !this.preaimClearedAngleIds.has(a.id));
-    if (nextAngle && Math.abs(this.playerPos.y - route.waypoints[nextAngle.waypointIndex].position[1]) <= 1.35) {
+    if (
+      nextAngle &&
+      route.waypoints[nextAngle.waypointIndex] &&
+      Math.abs(this.playerPos.y - route.waypoints[nextAngle.waypointIndex].position[1]) <= 1.35
+    ) {
       nextWpIdx = Math.max(nextWpIdx, nextAngle.waypointIndex);
     }
     if (nextWpIdx !== this.preaimActiveWaypointIdx) {
       this.preaimActiveWaypointIdx = nextWpIdx;
       this.syncPreaimTeachingState();
     }
+
+    const eye = this.getEyePosition(this.tmpEye);
+    const threatLevel = this.getEffectivePreaimThreatLevel();
+    const windowSec =
+      threatLevel !== 'off' ? PREAIM_THREAT_REACTION_MS[threatLevel] / 1000 : Infinity;
+
+    const exposedIds: string[] = [];
+    let maxRatio = 0;
+    let triggeredCounterFire = false;
+
+    for (let i = 0; i < this.targets.length; i++) {
+      const t = this.targets[i];
+      const angle = t.preaimAngle;
+      if (!angle) continue;
+
+      const headPos = getDefenderHeadPosition(angle);
+      this.tmpOccDir.set(headPos.x - eye.x, headPos.y - eye.y, headPos.z - eye.z);
+      const dist = this.tmpOccDir.length();
+      let unobstructed = true;
+      if (dist >= 0.2) {
+        this.tmpOccDir.divideScalar(dist);
+        unobstructed = !this.raycastCoverBoxes(eye, this.tmpOccDir, dist - 0.05, true);
+      }
+
+      const stat = this.ensurePreaimRunAngleStat(angle);
+
+      if (unobstructed) {
+        exposedIds.push(angle.id);
+        t.exposedAccumSec = (t.exposedAccumSec ?? 0) + dt;
+        stat.liveExposedSec = t.exposedAccumSec;
+
+        if (threatLevel !== 'off') {
+          t.threatExposureSec = (t.threatExposureSec ?? 0) + dt;
+          const desiredYaw = Math.atan2(
+            this.playerPos.x - t.position.x,
+            this.playerPos.z - t.position.z,
+          );
+          t.handle.group.rotation.y +=
+            wrapRad(desiredYaw - t.handle.group.rotation.y) * Math.min(1, dt * 10);
+          t.stridePhase += dt * 5.2;
+          t.handle.setStride(t.stridePhase, 0.22, Math.sin(t.stridePhase * 1.35) * 0.055);
+
+          if (t.threatExposureSec >= windowSec) {
+            const pan = computeStereoPan(eye, this.yawRad, t.position);
+            const distanceAtten = clamp(18 / Math.max(6, dist), 0.38, 1.0);
+            this.audio.playEnemyCounterFire?.({ pan, distanceAtten });
+            if (this.settings.training.showTracers) {
+              this.effects.spawnTracer(
+                this.tmpWorldProbe.set(headPos.x, headPos.y - 0.14, headPos.z),
+                this.tmpAuxPt.set(eye.x + 0.15, eye.y - 0.18, eye.z),
+                '#FF3B52',
+              );
+            }
+            this.preaimCounterFireCount += 1;
+            this.preaimCounterFireSeq += 1;
+            this.preaimCounterFireAngle = angle;
+            stat.counterFired += 1;
+            this.score = Math.max(0, this.score - 25);
+            t.threatExposureSec = windowSec * 0.35;
+            triggeredCounterFire = true;
+          }
+          maxRatio = Math.max(maxRatio, clamp(t.threatExposureSec / windowSec, 0, 1));
+        }
+      } else {
+        t.threatExposureSec = Math.max(0, (t.threatExposureSec ?? 0) - dt * 2.2);
+        if (threatLevel !== 'off' && t.threatExposureSec > 0) {
+          maxRatio = Math.max(maxRatio, clamp(t.threatExposureSec / windowSec, 0, 1));
+        }
+        t.handle.setStride(t.stridePhase, 0, 0);
+      }
+    }
+
+    this.preaimMaxThreatRatio = threatLevel === 'off' ? 0 : maxRatio;
+    this.preaimOverPeekAngleIds = exposedIds.length >= 2 ? exposedIds : [];
 
     // Evaluate simultaneous Over-Peek exposure (>= 2 uncleared living angles for > 220ms)
     this.tmpLivingPreaimAngles.length = 0;
@@ -4172,7 +5533,6 @@ export class AimEngine {
       }
     }
 
-    const eye = this.getEyePosition(this.tmpEye);
     const exposure = evaluateOverPeekExposure(
       eye,
       this.tmpLivingPreaimAngles,
@@ -4181,6 +5541,12 @@ export class AimEngine {
     if (exposure.isOverPeek) {
       this.preaimOverPeekHoldSec += dt;
       this.preaimOverPeekCount = exposure.count;
+      if (this.preaimOverPeekHoldSec >= 0.12) {
+        for (const expId of exposedIds) {
+          const st = this.preaimRunAngleStats.get(expId);
+          if (st) st.overPeeked = true;
+        }
+      }
       if (this.preaimOverPeekHoldSec >= 0.22) {
         const newlyFlagged = !this.preaimOverPeekFlagged || !this.preaimOverPeekSoundPlayed;
         this.preaimOverPeekFlagged = true;
@@ -4188,8 +5554,9 @@ export class AimEngine {
           this.preaimOverPeekSoundPlayed = true;
           this.audio.playError();
         }
-        if (newlyFlagged) {
+        if (newlyFlagged || triggeredCounterFire) {
           this.emitHud(true, now);
+          return;
         }
       }
     } else {
@@ -4199,7 +5566,12 @@ export class AimEngine {
         this.preaimOverPeekFlagged = false;
         this.preaimOverPeekCount = 0;
         this.emitHud(true, now);
+        return;
       }
+    }
+
+    if (triggeredCounterFire) {
+      this.emitHud(true, now);
     }
   }
 
@@ -4698,6 +6070,16 @@ export class AimEngine {
 
     const occluded = this.isTargetOccludedFromEye(eye, handle);
     const runNow = this.runClockMs;
+    const isEntryDash = this.scenario.combatMechanic === 'entry_dash';
+    let dashStyle: 'jet_dash' | 'satchel_hop' | 'neon_slide' | undefined;
+    if (isEntryDash) {
+      const r = this.targetRandom(forIdlePreview);
+      dashStyle = r < 0.38 ? 'jet_dash' : r < 0.72 ? 'satchel_hop' : 'neon_slide';
+      if (!forIdlePreview && this.phase === 'running') {
+        const pan = computeStereoPan(eye, this.yawRad, handle.group.position);
+        this.audio.playEntryDashCue(dashStyle, { pan, distanceAtten: 0.8 });
+      }
+    }
 
     const botScale = clamp(effRadius, 0.45, 2.2);
     this.targets.push({
@@ -4752,6 +6134,15 @@ export class AimEngine {
       peekHideX,
       peekTargetX,
       peekHoldTimer,
+      ...(isEntryDash
+        ? {
+            dashPhase: 'windup' as const,
+            dashTimer: 0.18,
+            dashStyle,
+            dashVelX: 0,
+            dashVelZ: 0,
+          }
+        : {}),
       gridNumber: -1,
       gridRow: -1,
       gridCol: -1,
@@ -5064,10 +6455,20 @@ export class AimEngine {
       const t = this.targets[i];
       const isBot = t.handle.shape === 'bot';
 
-      // Decay hit flash tint smoothly
+      // Decay hit flash tint smoothly (preserving crimson primary-threat highlight in double_swing)
       if (t.hitFlash > 0) {
         t.hitFlash = Math.max(0, t.hitFlash - dt * (this.scenario.scoringMode === 'tracking' ? 6.5 : 5.2));
-        t.handle.setHitFlash(t.hitFlash, hitColor, baseColor);
+        if (t.isPrimaryThreat && t.colorOverrideHex) {
+          t.handle.setHitFlash(
+            Math.max(0.32, t.hitFlash),
+            t.hitFlash > 0.05 ? hitColor : t.colorOverrideHex,
+            t.colorOverrideHex,
+          );
+        } else {
+          t.handle.setHitFlash(t.hitFlash, hitColor, t.colorOverrideHex ?? baseColor);
+        }
+      } else if (t.isPrimaryThreat && t.colorOverrideHex) {
+        t.handle.setHitFlash(0.32, t.colorOverrideHex, t.colorOverrideHex);
       }
 
       // Decay Schulte error amber flash
@@ -5082,7 +6483,25 @@ export class AimEngine {
       const prevX = t.position.x;
       const prevZ = t.position.z;
 
-      switch (move) {
+      if (this.scenario.combatMechanic === 'entry_dash') {
+        this.stepEntryDashTarget(t, dt, latHalfW, speedMult, eye);
+      } else if (this.scenario.combatMechanic === 'smoke_edge' && t.smokeLane) {
+        this.stepSmokeEdgeTarget(t, dt, speedMult);
+      } else if (this.scenario.combatMechanic === 'spray_transfer') {
+        t.strafeTimer -= dt;
+        if (t.strafeTimer <= 0) {
+          t.strafeDir *= -1;
+          t.strafeTimer = this.targetRandRange(0.55, 1.15);
+        }
+        t.position.x += t.strafeDir * t.strafeSpeed * dt;
+        if (t.position.x > t.peekTargetX) {
+          t.position.x = t.peekTargetX;
+          t.strafeDir = -1;
+        } else if (t.position.x < t.peekHideX) {
+          t.position.x = t.peekHideX;
+          t.strafeDir = 1;
+        }
+      } else switch (move) {
         case 'static':
         case 'center_return':
           break;
@@ -5374,7 +6793,13 @@ export class AimEngine {
         case 'peek':
         case 'iso_peek': {
           const step = Math.max(1.2, t.strafeSpeed) * dt;
-          if (t.peekStage === 'peeking_out') {
+          if (t.peekStage === 'hidden') {
+            t.peekLeadTimer = (t.peekLeadTimer ?? 0) - dt;
+            if ((t.peekLeadTimer ?? 0) <= 0) {
+              t.peekLeadTimer = 0;
+              t.peekStage = 'peeking_out';
+            }
+          } else if (t.peekStage === 'peeking_out') {
             t.position.x = moveToward(t.position.x, t.peekTargetX, step);
             if (Math.abs(t.position.x - t.peekTargetX) < 0.02) {
               t.peekStage = 'holding';
@@ -5438,7 +6863,11 @@ export class AimEngine {
           t.stridePhase += dt * (4.5 + instSpeed * 1.65);
           t.handle.setStride(t.stridePhase, clamp(instSpeed / 5.4, 0, 1), t.smoothLeanRad);
 
-          if ((move === 'peek' || move === 'iso_peek') && t.peekStage === 'peeking_out') {
+          if (
+            (move === 'peek' || move === 'iso_peek') &&
+            t.peekStage === 'peeking_out' &&
+            !t.silentTightPeek
+          ) {
             t.footstepAccumDist += movedDist;
             if (t.footstepAccumDist >= 1.35) {
               t.footstepAccumDist = 0;
@@ -5472,6 +6901,7 @@ export class AimEngine {
           this.getEffectivePitchRad(),
           headPos,
           now,
+          t.preaimAngle,
         );
       } else if (measurePreaim && !t.preaimMeasured && t.wasOccluded && !nowOccluded) {
         t.preaimMeasured = true;
@@ -5548,6 +6978,165 @@ export class AimEngine {
 
     if (this.scenario.lineTraceGuide) {
       this.updateLineTraceGuide();
+    }
+  }
+
+  private stepEntryDashTarget(
+    t: ActiveTarget,
+    dt: number,
+    latHalfW: number,
+    speedMult: number,
+    eye: THREE.Vector3,
+  ): void {
+    const minZ = -Math.max(this.scenario.distanceMin + 1, this.scenario.distanceMax) - 0.6;
+    const maxZ = -Math.max(7.5, this.scenario.distanceMin - 0.6);
+    const midZ = (minZ + maxZ) * 0.5;
+
+    t.dashTimer = (t.dashTimer ?? 0.18) - dt;
+
+    if (t.dashPhase === 'windup' || !t.dashPhase) {
+      t.dashPhase = 'windup';
+      t.position.x = clamp(
+        t.position.x - t.strafeDir * 0.85 * speedMult * dt,
+        -latHalfW,
+        latHalfW,
+      );
+      t.smoothLeanRad += (-t.strafeDir * 0.135 - t.smoothLeanRad) * (1 - Math.exp(-20 * dt));
+
+      if (t.dashTimer <= 0) {
+        if (t.position.x > latHalfW * 0.42) t.strafeDir = -1;
+        else if (t.position.x < -latHalfW * 0.42) t.strafeDir = 1;
+
+        const zSign =
+          t.position.z < midZ - 1.1
+            ? 1
+            : t.position.z > midZ + 1.1
+              ? -1
+              : this.targetRandom() < 0.5
+                ? -1
+                : 1;
+        // Explosive 13.2 m/s lateral/diagonal dash burst for 0.28s
+        t.dashVelX = t.strafeDir * 12.6 * speedMult;
+        t.dashVelZ = zSign * 3.94 * speedMult;
+        if (t.dashStyle === 'satchel_hop') {
+          t.verticalVel = 5.85 * Math.sqrt(speedMult);
+        } else if (t.dashStyle === 'jet_dash' && this.targetRandom() < 0.45) {
+          t.verticalVel = 2.6 * Math.sqrt(speedMult);
+        } else {
+          t.verticalVel = 0;
+        }
+        t.dashPhase = 'burst';
+        t.dashTimer = 0.28;
+      }
+    } else if (t.dashPhase === 'burst') {
+      t.position.x += (t.dashVelX ?? 0) * dt;
+      t.position.z = clamp(t.position.z + (t.dashVelZ ?? 0) * dt, minZ, maxZ);
+      if (t.position.x >= latHalfW || t.position.x <= -latHalfW) {
+        t.position.x = clamp(t.position.x, -latHalfW, latHalfW);
+        t.strafeDir *= -1;
+        t.dashVelX = -(t.dashVelX ?? 0) * 0.35;
+        t.dashTimer = 0;
+      }
+      if (t.dashTimer <= 0) {
+        t.dashPhase = 'settle';
+        t.dashTimer = 1.1;
+        t.strafeTimer = 0.54;
+      }
+    } else {
+      // Settle: rapid friction deceleration into 2.4 m/s tactical micro-strafe for 1.1s
+      t.strafeTimer -= dt;
+      if (t.strafeTimer <= 0) {
+        t.strafeDir *= -1;
+        t.strafeTimer = 0.56;
+      }
+      const microSpeed = 2.4 * speedMult;
+      t.dashVelX = moveToward(t.dashVelX ?? 0, t.strafeDir * microSpeed, 52 * speedMult * dt);
+      t.dashVelZ = moveToward(t.dashVelZ ?? 0, 0, 44 * speedMult * dt);
+      t.position.x = clamp(t.position.x + t.dashVelX * dt, -latHalfW, latHalfW);
+      t.position.z = clamp(t.position.z + t.dashVelZ * dt, minZ, maxZ);
+
+      if (t.dashTimer <= 0 && t.position.y <= 0.02) {
+        const r = this.targetRandom();
+        t.dashStyle = r < 0.38 ? 'jet_dash' : r < 0.72 ? 'satchel_hop' : 'neon_slide';
+        t.strafeDir =
+          t.position.x > latHalfW * 0.4
+            ? -1
+            : t.position.x < -latHalfW * 0.4
+              ? 1
+              : this.targetRandom() < 0.5
+                ? -1
+                : 1;
+        t.dashPhase = 'windup';
+        t.dashTimer = 0.18;
+        const pan = computeStereoPan(eye, this.yawRad, t.position);
+        this.audio.playEntryDashCue(t.dashStyle, { pan, distanceAtten: 0.8 });
+      }
+    }
+
+    if (t.position.y > 0 || t.verticalVel > 0) {
+      t.verticalVel -= 16.5 * dt;
+      t.position.y += t.verticalVel * dt;
+      if (t.position.y < 0) {
+        t.position.y = 0;
+        t.verticalVel = 0;
+      }
+    } else {
+      t.position.y = 0;
+    }
+  }
+
+  private stepSmokeEdgeTarget(t: ActiveTarget, dt: number, speedMult: number): void {
+    if (t.smokeLane === 'grounded') {
+      const step = Math.max(1.5, t.strafeSpeed) * dt;
+      if (t.peekStage === 'peeking_out') {
+        t.position.x = moveToward(t.position.x, t.peekTargetX, step);
+        if (Math.abs(t.position.x - t.peekTargetX) < 0.02) {
+          t.peekStage = 'holding';
+          t.peekHoldTimer = this.targetRandRange(0.8, 1.3);
+        }
+      } else if (t.peekStage === 'holding') {
+        t.peekHoldTimer -= dt;
+        if (t.peekHoldTimer <= 0) {
+          t.peekStage = 'retreating';
+        }
+      } else {
+        t.position.x = moveToward(t.position.x, t.peekHideX, step * 0.95);
+        if (Math.abs(t.position.x - t.peekHideX) < 0.03) {
+          const outSide = this.targetRandom() < 0.5 ? -1 : 1;
+          t.peekHideX = SMOKE_GROUNDED_SPEC.x + outSide * 0.38;
+          t.peekTargetX =
+            SMOKE_GROUNDED_SPEC.x +
+            outSide * (SMOKE_GROUNDED_SPEC.radius + this.targetRandRange(0.02, 0.34));
+          t.strafeSpeed =
+            this.targetRandRange(this.scenario.speedMin, this.scenario.speedMax) * speedMult;
+          t.peekStage = 'peeking_out';
+        }
+      }
+      return;
+    }
+
+    // One-Way Smoke lane: strafe & counter-strafe pause behind the 0.95m lower gap
+    if (t.pauseTimer > 0) {
+      t.pauseTimer -= dt;
+      return;
+    }
+    t.strafeTimer -= dt;
+    if (t.strafeTimer <= 0) {
+      t.strafeDir *= -1;
+      t.strafeSpeed =
+        this.targetRandRange(this.scenario.speedMin, this.scenario.speedMax) * speedMult;
+      t.strafeTimer = this.targetRandRange(0.55, 1.25);
+      if (this.targetRandom() < 0.55) {
+        t.pauseTimer = this.targetRandRange(0.2, 0.45);
+      }
+    }
+    t.position.x += t.strafeDir * t.strafeSpeed * dt;
+    if (t.position.x > t.peekTargetX) {
+      t.position.x = t.peekTargetX;
+      t.strafeDir = -1;
+    } else if (t.position.x < t.peekHideX) {
+      t.position.x = t.peekHideX;
+      t.strafeDir = 1;
     }
   }
 
@@ -5666,7 +7255,7 @@ export class AimEngine {
       this.blindAlpha = Math.max(0, this.blindAlpha - dt / 1.4);
     }
 
-    if (!this.settings.flash.enabled) {
+    if (!this.isFlashEnabled()) {
       if (this.activeFlash) {
         this.clearActiveFlash();
         this.flashWarningDir = null;
@@ -6088,7 +7677,26 @@ export class AimEngine {
       ? {
           routeId: preaimRoute.id,
           spawnMode: this.getEffectivePreaimSpawnMode(),
+          threatLevel: this.getEffectivePreaimThreatLevel(),
+          maxThreatRatio: Math.round(this.preaimMaxThreatRatio * 1000) / 1000,
+          counterFireCount: this.preaimCounterFireCount,
+          counterFireSeq: this.preaimCounterFireSeq,
+          counterFireCallout: this.preaimCounterFireAngle
+            ? this.settings.display.language === 'en-US'
+              ? this.preaimCounterFireAngle.calloutEn
+              : this.preaimCounterFireAngle.calloutZh
+            : null,
+          checkpointIndex: this.preaimCheckpointIndex,
+          focusAngleIds: this.preaimFocusAngleIds ? [...this.preaimFocusAngleIds] : null,
+          customAngleCount: this.customPreaimAngles ? this.customPreaimAngles.length : 0,
+          recorderDraft: {
+            active: this.preaimRecorderDraft.active,
+            stance: this.preaimRecorderDraft.stance,
+            botPos: this.preaimRecorderDraft.botPos ?? null,
+            safePos: this.preaimRecorderDraft.safePos ?? null,
+          },
           activeAngleIds: preaimActiveAngles.map((a) => a.id),
+          overPeekAngleIds: [...this.preaimOverPeekAngleIds],
           playerX: this.playerPos.x,
           playerY: this.playerPos.y,
           playerZ: this.playerPos.z,
@@ -6265,6 +7873,13 @@ export class AimEngine {
       ...(this.quickTweak.adaptiveSize
         ? { adaptiveScalePct: Math.round(this.adaptiveScale * 100) }
         : {}),
+      ...(this.isPreaimCorridorMode()
+        ? {
+            preaimRouteId: this.getEffectivePreaimRouteId(),
+            preaimCounterFired: this.preaimCounterFireCount,
+            preaimAngles: this.buildPreaimAnglesTelemetry(),
+          }
+        : {}),
     };
   }
 }
@@ -6349,4 +7964,18 @@ function normalizeQuickTweak(qt: QuickTweak): QuickTweak {
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
+}
+
+function round1(v: number): number {
+  return Math.round(v * 10) / 10;
+}
+
+function round2(v: number): number {
+  return Math.round(v * 100) / 100;
+}
+
+function wrapRad(rad: number): number {
+  let a = ((rad + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+  if (a === -Math.PI) a = Math.PI;
+  return a;
 }
