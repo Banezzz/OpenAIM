@@ -1097,6 +1097,248 @@ export class AudioSynth {
     this.releaseUnusedSpatial(destination);
   }
 
+  public playEnemyCounterFire(opts?: AudioSpatialOptions): void {
+    const baseChan = Math.max(this.settings.gunshot, this.settings.uiCues);
+    const vol = this.channelGain(baseChan) * this.resolveDistanceAtten(opts);
+    if (vol <= 0.0005) return;
+    const ctx = this.getReadyContext();
+    if (!ctx || !this.masterGain) return;
+
+    const now = ctx.currentTime;
+    const jitter = 0.96 + Math.random() * 0.08;
+    const destination = this.createSpatialDestination(ctx, opts);
+
+    // Supersonic incoming bullet snap + enemy rifle crack
+    this.playNoiseBurst(ctx, now, {
+      duration: 0.052,
+      filterType: 'bandpass',
+      freqStart: 3650 * jitter,
+      freqEnd: 1050,
+      q: 2.1,
+      gain: vol * 0.42,
+      attack: 0.0004,
+      decay: 0.038,
+      destination,
+    });
+    this.playFmTone(ctx, now + 0.003, {
+      carrierType: 'triangle',
+      modType: 'sine',
+      freqStart: 1920 * jitter,
+      freqEnd: 620,
+      modFreq: 430 * jitter,
+      modDepth: 290,
+      duration: 0.068,
+      pitchDecay: 0.042,
+      gain: vol * 0.28,
+      destination,
+    });
+    this.playTone(ctx, now, {
+      type: 'sine',
+      freqStart: 195 * jitter,
+      freqEnd: 54,
+      duration: 0.095,
+      gain: vol * 0.36,
+      attack: 0.0008,
+      pitchDecay: 0.045,
+      destination,
+    });
+    this.releaseUnusedSpatial(destination);
+  }
+
+  public playRecorderStep(step: 'bot' | 'safe' | 'peek' | 'toggle'): void {
+    const vol = this.channelGain(this.settings.uiCues);
+    if (vol <= 0.0005) return;
+    const ctx = this.getReadyContext();
+    if (!ctx || !this.masterGain) return;
+
+    const now = ctx.currentTime;
+    if (step === 'peek') {
+      const notes = [659.25, 880, 1174.66];
+      notes.forEach((freq, idx) => {
+        this.playTone(ctx, now + idx * 0.042, {
+          type: idx === 2 ? 'triangle' : 'sine',
+          freqStart: freq,
+          freqEnd: freq,
+          duration: idx === 2 ? 0.18 : 0.1,
+          gain: vol * (idx === 2 ? 0.28 : 0.22),
+          attack: 0.002,
+        });
+      });
+      return;
+    }
+
+    const freqA = step === 'bot' ? 740 : step === 'safe' ? 587.33 : 520;
+    const freqB = step === 'bot' ? 987.77 : step === 'safe' ? 783.99 : 660;
+    this.playTone(ctx, now, {
+      type: 'triangle',
+      freqStart: freqA,
+      freqEnd: freqB,
+      duration: 0.095,
+      gain: vol * 0.24,
+      attack: 0.002,
+      pitchDecay: 0.055,
+      lowpassHz: 2800,
+    });
+  }
+
+  public playAudioHoldCue(
+    kind: 'wide_sprint' | 'tight_slice',
+    opts?: AudioSpatialOptions,
+  ): void {
+    const baseChan = Math.max(this.settings.footsteps, this.settings.uiCues * 0.85);
+    const vol = this.channelGain(baseChan) * this.resolveDistanceAtten(opts);
+    if (vol <= 0.0005) return;
+    const ctx = this.getReadyContext();
+    if (!ctx || !this.masterGain) return;
+
+    const now = ctx.currentTime;
+    const destination = this.createSpatialDestination(ctx, opts);
+
+    if (kind === 'wide_sprint') {
+      // 3 rapid accelerating concrete sprint footsteps telegraphing a wide 5.4 m/s swing
+      const offsets = [0, 0.13, 0.255];
+      offsets.forEach((off, idx) => {
+        const t = now + off;
+        const stepGain = 0.78 + idx * 0.16;
+        const jitter = 0.94 + idx * 0.05;
+        this.playNoiseBurst(ctx, t, {
+          duration: 0.068,
+          filterType: 'bandpass',
+          freqStart: 1240 * jitter,
+          freqEnd: 420,
+          q: 1.35,
+          gain: vol * 0.34 * stepGain,
+          decay: 0.048,
+          destination,
+        });
+        this.playTone(ctx, t, {
+          type: 'sine',
+          freqStart: 152 * jitter,
+          freqEnd: 56,
+          duration: 0.055,
+          gain: vol * 0.24 * stepGain,
+          pitchDecay: 0.032,
+          destination,
+        });
+        this.playNoiseBurst(ctx, t + 0.006, {
+          duration: 0.034,
+          filterType: 'highpass',
+          freqStart: 1850,
+          freqEnd: 1180,
+          q: 0.95,
+          gain: vol * 0.1 * stepGain,
+          decay: 0.024,
+          destination,
+        });
+      });
+    } else {
+      // Subtle cushioned landing thud / single muted shift-tap telegraphing a tight 0.42m slice
+      this.playTone(ctx, now + 0.06, {
+        type: 'sine',
+        freqStart: 108,
+        freqEnd: 42,
+        duration: 0.065,
+        gain: vol * 0.18,
+        pitchDecay: 0.038,
+        destination,
+      });
+      this.playNoiseBurst(ctx, now + 0.062, {
+        duration: 0.042,
+        filterType: 'bandpass',
+        freqStart: 690,
+        freqEnd: 260,
+        q: 1.6,
+        gain: vol * 0.11,
+        decay: 0.03,
+        destination,
+      });
+    }
+
+    this.releaseUnusedSpatial(destination);
+  }
+
+  public playEntryDashCue(
+    style: 'jet_dash' | 'satchel_hop' | 'neon_slide',
+    opts?: AudioSpatialOptions,
+  ): void {
+    const baseChan = Math.max(this.settings.footsteps, this.settings.uiCues * 0.75);
+    const vol = this.channelGain(baseChan) * this.resolveDistanceAtten(opts);
+    if (vol <= 0.0005) return;
+    const ctx = this.getReadyContext();
+    if (!ctx || !this.masterGain) return;
+
+    const now = ctx.currentTime;
+    const destination = this.createSpatialDestination(ctx, opts);
+
+    if (style === 'satchel_hop') {
+      this.playTone(ctx, now, {
+        type: 'sine',
+        freqStart: 178,
+        freqEnd: 44,
+        duration: 0.14,
+        gain: vol * 0.34,
+        pitchDecay: 0.075,
+        destination,
+      });
+      this.playNoiseBurst(ctx, now, {
+        duration: 0.12,
+        filterType: 'bandpass',
+        freqStart: 1480,
+        freqEnd: 420,
+        q: 1.2,
+        gain: vol * 0.28,
+        decay: 0.09,
+        destination,
+      });
+    } else if (style === 'neon_slide') {
+      this.playTone(ctx, now, {
+        type: 'triangle',
+        freqStart: 640,
+        freqEnd: 1520,
+        duration: 0.13,
+        gain: vol * 0.2,
+        pitchDecay: 0.1,
+        lowpassHz: 2600,
+        destination,
+      });
+      this.playNoiseBurst(ctx, now + 0.02, {
+        duration: 0.16,
+        filterType: 'bandpass',
+        freqStart: 2450,
+        freqEnd: 780,
+        q: 1.7,
+        gain: vol * 0.24,
+        decay: 0.13,
+        destination,
+      });
+    } else {
+      // Tailwind windup gust whoosh
+      this.playNoiseBurst(ctx, now, {
+        duration: 0.17,
+        filterType: 'bandpass',
+        freqStart: 880,
+        freqEnd: 2950,
+        q: 1.8,
+        gain: vol * 0.28,
+        attack: 0.015,
+        decay: 0.14,
+        destination,
+      });
+      this.playTone(ctx, now + 0.01, {
+        type: 'sine',
+        freqStart: 420,
+        freqEnd: 960,
+        duration: 0.14,
+        gain: vol * 0.14,
+        attack: 0.015,
+        pitchDecay: 0.12,
+        destination,
+      });
+    }
+
+    this.releaseUnusedSpatial(destination);
+  }
+
   public playMetronomeTick(accent = false): void {
     const vol = this.channelGain(this.settings.uiCues);
     if (vol <= 0.0005) return;
