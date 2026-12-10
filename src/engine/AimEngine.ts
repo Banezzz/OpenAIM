@@ -16,6 +16,7 @@ import {
   evaluateOverPeekExposure,
   getDefenderHeadPosition,
   getFloorElevationAt,
+  getPreaimSupportElevationAt,
   getPreaimRouteById,
   getPreaimFloorSurface,
   PREAIM_STEP_UP_HEIGHT,
@@ -2708,8 +2709,9 @@ export class AimEngine {
       const targetVx = wishX * maxSpeed;
       const targetVz = wishZ * maxSpeed;
       const dot = this.playerVel.x * wishX + this.playerVel.z * wishZ;
-      // Snappier acceleration when counter-strafing opposite to current velocity
-      const accel = this.playerGrounded ? (dot < -0.2 ? 68 : 42) : 12;
+      const curHorizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
+      // Snappier acceleration when counter-strafing on ground, plus responsive ledge step-in from standstill jump
+      const accel = this.playerGrounded ? (dot < -0.2 ? 68 : 42) : curHorizSpeed < 2.2 ? 24 : 12;
       this.playerVel.x = moveToward(this.playerVel.x, targetVx, accel * dt);
       this.playerVel.z = moveToward(this.playerVel.z, targetVz, accel * dt);
     } else if (this.playerGrounded) {
@@ -2775,23 +2777,36 @@ export class AimEngine {
     // Resolve side contacts at the current foot height before sweeping the head upward.
     const currentFootY = this.playerPos.y;
     const barriers = preaimRoute ? getPreaimVoidBarriers(preaimRoute) : [];
-    const previousFloorY = preaimRoute ? getFloorElevationAt(preaimRoute, previousX, previousZ, currentFootY) : 0;
     const stepUpHeight = PREAIM_STEP_UP_HEIGHT;
     const playerHeadClearance = 1.72;
+    const activeHeadClearance = crouched ? 1.22 : playerHeadClearance;
+    const airCrateClimb = crouched ? stepUpHeight + 0.04 : stepUpHeight;
     const boxes = this.sceneBuilder.getCoverBoxes(false);
+    const previousFloorY = preaimRoute
+      ? getPreaimSupportElevationAt(
+          preaimRoute,
+          previousX,
+          previousZ,
+          currentFootY,
+          activeHeadClearance - 0.04,
+          stepUpHeight + 0.04,
+          boxes,
+        )
+      : 0;
     for (let pass = 0; pass < (preaimRoute ? 3 : 1); pass++) {
       for (let i = 0; i < boxes.length + barriers.length; i++) {
         const barrier = i >= boxes.length ? barriers[i - boxes.length] : undefined;
         const box = barrier ?? boxes[i];
         if (barrier?.ramp) {
           const rimY = rampEdgeHeightAt(barrier.ramp, this.playerPos.x, this.playerPos.z);
-          if (currentFootY >= rimY + 2.55 || currentFootY + playerHeadClearance <= rimY - 0.25) continue;
+          if (currentFootY >= rimY + 2.55 || currentFootY + activeHeadClearance <= rimY - 0.25) continue;
         }
+        const boxStepAllowance = box.walkableTop && !this.playerGrounded ? airCrateClimb : stepUpHeight;
         if (
           preaimRoute &&
-          (box.max.y <= currentFootY + stepUpHeight ||
-            box.min.y >= currentFootY + playerHeadClearance - 1e-8 ||
-            (box.min.y > currentFootY && box.min.y >= previousFloorY + playerHeadClearance &&
+          (box.max.y <= currentFootY + boxStepAllowance ||
+            box.min.y >= currentFootY + activeHeadClearance - 1e-8 ||
+            (box.min.y > currentFootY && box.min.y >= previousFloorY + activeHeadClearance &&
               coverFootprintDistance(box, previousX, previousZ) < PLAYER_RADIUS - 1e-8))
         ) {
           continue;
@@ -2809,10 +2824,11 @@ export class AimEngine {
       }
     }
 
-    // Continuous floor elevation across 3D ramps/platforms/pits + gravity & jump integration
+    // Continuous floor elevation across 3D ramps/platforms/pits + walkable crate tops + gravity & jump integration
     let targetFloorY = preaimRoute
       ? getFloorElevationAt(preaimRoute, this.playerPos.x, this.playerPos.z, currentFootY)
       : 0;
+    let onWalkableCrateTop = false;
     if (preaimRoute) {
       const prevSurface = getPreaimFloorSurface(preaimRoute, previousX, previousZ, currentFootY);
       // Feet interpolate toward support. At a ramp seam, probe relative to both heights
@@ -2824,8 +2840,25 @@ export class AimEngine {
       if (this.playerGrounded && touchesRamp && nextSurface && nextRefY > currentFootY) {
         targetFloorY = getFloorElevationAt(preaimRoute, this.playerPos.x, this.playerPos.z, nextRefY);
       }
+      const supportWithCrates = getPreaimSupportElevationAt(
+        preaimRoute,
+        this.playerPos.x,
+        this.playerPos.z,
+        currentFootY,
+        activeHeadClearance - 0.04,
+        this.playerGrounded ? stepUpHeight + 0.02 : airCrateClimb,
+        boxes,
+      );
+      if (supportWithCrates > targetFloorY + 0.01) {
+        targetFloorY = supportWithCrates;
+        onWalkableCrateTop = true;
+      }
       const canClimb = this.playerGrounded && touchesRamp && targetFloorY - previousFloorY <= 0.42 + 1e-8;
-      if (targetFloorY > currentFootY + (this.playerGrounded ? stepUpHeight + 0.02 : 0.12) && !canClimb) {
+      if (
+        !onWalkableCrateTop &&
+        targetFloorY > currentFootY + (this.playerGrounded ? stepUpHeight + 0.02 : 0.12) &&
+        !canClimb
+      ) {
         this.playerPos.x = previousX;
         this.playerPos.z = previousZ;
         this.playerVel.x = this.playerVel.z = 0;
@@ -2839,25 +2872,30 @@ export class AimEngine {
         let ceilingMinY = Infinity;
         for (const box of boxes) {
           if (box.min.y <= targetFloorY + 0.5 || box.min.y <= currentFootY ||
-              box.max.y <= currentFootY + stepUpHeight || box.min.y >= this.playerPos.y + playerHeadClearance) continue;
+              box.max.y <= currentFootY + stepUpHeight || box.min.y >= this.playerPos.y + activeHeadClearance) continue;
           if (coverFootprintDistance(box, this.playerPos.x, this.playerPos.z) < PLAYER_RADIUS - 1e-8) {
             ceilingMinY = Math.min(ceilingMinY, box.min.y);
           }
         }
-        if (this.playerPos.y + playerHeadClearance > ceilingMinY) {
-          this.playerPos.y = ceilingMinY - playerHeadClearance;
+        if (this.playerPos.y + activeHeadClearance > ceilingMinY) {
+          this.playerPos.y = ceilingMinY - activeHeadClearance;
           this.playerVel.y = Math.min(0, this.playerVel.y);
         }
       }
-      if (this.playerPos.y <= targetFloorY && (!preaimRoute || targetFloorY <= currentFootY + 0.12)) {
+      const landAllowance = onWalkableCrateTop ? airCrateClimb + 0.02 : 0.12;
+      const canLandOnSupport =
+        (!onWalkableCrateTop || this.playerVel.y <= 0.4) &&
+        this.playerPos.y <= targetFloorY &&
+        (!preaimRoute || targetFloorY <= currentFootY + landAllowance);
+      if (canLandOnSupport) {
         this.playerPos.y = targetFloorY;
         this.playerVel.y = 0;
         this.playerGrounded = true;
       }
     } else if (preaimRoute) {
-      if (this.playerPos.y - targetFloorY > 0.52) {
+      if (this.playerPos.y - targetFloorY > stepUpHeight + 0.04) {
         this.playerGrounded = false;
-        this.playerVel.y = -0.5;
+        this.playerVel.y = -0.35;
       } else {
         const followRate = 1 - Math.exp(-36 * dt);
         this.playerPos.y += (targetFloorY - this.playerPos.y) * followRate;
@@ -2937,7 +2975,16 @@ export class AimEngine {
         const excessHoriz = Math.max(0, horizSpeed - COUNTER_STRAFE_THRESHOLD);
         const horizMs = (excessHoriz / 56) * 1000;
         const supportFloorY = this.isPreaimCorridorMode()
-          ? getFloorElevationAt(this.getActivePreaimRoute(), this.playerPos.x, this.playerPos.z, this.playerPos.y) : 0;
+          ? getPreaimSupportElevationAt(
+              this.getActivePreaimRoute(),
+              this.playerPos.x,
+              this.playerPos.z,
+              this.playerPos.y,
+              1.18,
+              PREAIM_STEP_UP_HEIGHT + 0.04,
+              this.sceneBuilder.getCoverBoxes(false),
+            )
+          : 0;
         const airMs = this.playerGrounded
           ? 0
           : clamp(

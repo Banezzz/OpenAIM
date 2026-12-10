@@ -474,6 +474,68 @@ describe('Pre-Aim route movement, shooting and visible geometry', () => {
     });
   });
 
+  it('allows jumping onto 1.0m-1.25m single crates, blocks direct ground jumps onto 2.0m tall crates, and supports two-crate boosts', () => {
+    withRunningRoute('ascent-a-main', (dom, engine) => {
+      const base = getPreaimRouteById('ascent-a-main');
+      // Carve a floor hole under the crates to also verify VoidBarrier never blocks jumping onto crate tops!
+      const route: PreaimMapRoute = {
+        ...base,
+        carvedFloorOnly: true,
+        ramps: [],
+        roofRects: [],
+        floorZones: [
+          { id: 'approach', xRange: [-4, 4], zRange: [-3, 4], elevationY: 0, layer: 0 },
+          { id: 'beyond', xRange: [-4, 4], zRange: [-10, -7], elevationY: 0, layer: 0 },
+        ],
+        boxes: [
+          { id: 'single-crate', kind: 'head_glitch', center: [-0.8, 0.625, -4], size: [1.6, 1.25, 2.0] },
+          { id: 'double-crate', kind: 'crate', center: [0.8, 1.0, -4], size: [1.6, 2.0, 2.0] },
+        ],
+      };
+      const state = engine as unknown as {
+        sceneBuilder: SceneBuilder;
+        playerPos: THREE.Vector3;
+        playerGrounded: boolean;
+        yawRad: number;
+      };
+      state.sceneBuilder.setPreaimRoute(route, DEFAULT_SETTINGS.scene);
+
+      // 1) Direct jump from 0m ground onto 2.0m double-crate is blocked
+      state.playerPos.set(0.8, 0, -2.45);
+      state.yawRad = 0;
+      dom.dispatchWindow('keydown', { code: 'KeyW' });
+      dom.dispatchWindow('keydown', { code: 'Space' });
+      dom.tickFrames(45);
+      dom.dispatchWindow('keyup', { code: 'KeyW' });
+      dom.dispatchWindow('keyup', { code: 'Space' });
+      expect(state.playerPos.y).toBeCloseTo(0, 3);
+      expect(state.playerPos.z).toBeGreaterThan(-3.0);
+
+      // 2) Jump from 0m ground onto 1.25m single-crate succeeds and lands stably on top
+      state.playerPos.set(-0.8, 0, -2.55);
+      state.yawRad = 0;
+      dom.dispatchWindow('keydown', { code: 'KeyW' });
+      dom.dispatchWindow('keydown', { code: 'Space' });
+      dom.tickFrames(22);
+      dom.dispatchWindow('keyup', { code: 'KeyW' });
+      dom.dispatchWindow('keyup', { code: 'Space' });
+      dom.tickFrames(12);
+      expect(state.playerPos.y).toBeCloseTo(1.25, 3);
+      expect(state.playerGrounded).toBe(true);
+
+      // 3) From atop the 1.25m single-crate, boost-jump onto the adjacent 2.0m double-crate!
+      state.yawRad = -Math.PI / 2; // face +X toward double-crate at x = [0, 1.6]
+      dom.dispatchWindow('keydown', { code: 'KeyW' });
+      dom.dispatchWindow('keydown', { code: 'Space' });
+      dom.tickFrames(24);
+      dom.dispatchWindow('keyup', { code: 'KeyW' });
+      dom.dispatchWindow('keyup', { code: 'Space' });
+      dom.tickFrames(14);
+      expect(state.playerPos.y).toBeCloseTo(2.0, 3);
+      expect(state.playerGrounded).toBe(true);
+    });
+  });
+
   const breezeRoute = getPreaimRouteById('breeze-b-defense');
   const lintel = breezeRoute.boxes.find(box => box.id === 'breeze-b-hdr-219-lintel')!;
   const [lintelX, lintelY, lintelZ] = lintel.center;
