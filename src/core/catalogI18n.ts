@@ -183,6 +183,36 @@ const SCENARIO_EN: Record<string, ScenarioLocaleCopy> = {
     description:
       'Combines corner cover with WASD movement against rapid peeking bots to master tight shoulder-peeks and instant counter-strafe headshots.',
   },
+  'val-entry-dash': {
+    name: 'Entry Dash & Slide',
+    subtitle: 'Tailwind dash, satchel hop & slide bursts',
+    description:
+      'Recreates explosive duelist site entries: a 0.18s directional windup cue bursts into a 13.2 m/s lateral dash, satchel arc, or slide brake before settling into a 1.1s micro-strafe duel window.',
+  },
+  'val-spray-transfer': {
+    name: 'Burst & Spray Transfer',
+    subtitle: '8°–22° dual 150 HP armored Vandal transfers',
+    description:
+      'Locks the Vandal with tactical recoil enabled and spawns two 150 HP armored bots within an 8°–22° transfer span — eliminating the second target within 750ms awards a +35 Spray-Transfer Chain bonus.',
+  },
+  'val-double-swing': {
+    name: 'Double-Swing Trade Duel',
+    subtitle: 'Staggered 2-man wide & tight corner trade peek',
+    description:
+      'Two bots swing corner cover with a 0–140ms stagger (one 5.4 m/s wide-swinger paired with a tight edge peeker). Counter-strafe and eliminate the crimson-highlighted primary threat first for a Trade-Priority bonus.',
+  },
+  'val-audio-hold': {
+    name: 'Audio-Cue Peek Width Hold',
+    subtitle: '3D stereo sprint swing vs silent tight-slice read',
+    description:
+      'Plays a 3D stereo cue 0.45s before each left or right corner peek: rapid sprint footsteps signal a fast 5.4 m/s wide swing (1.55m), while a subtle drop tap signals a tight 0.42m edge slice, measuring live pre-aim error.',
+  },
+  'val-smoke-edge': {
+    name: 'Smoke-Edge & One-Way Hold',
+    subtitle: '3D smoke-rim peeks & 0.95m one-way head-line taps',
+    description:
+      'Renders two 3D tactical smoke domes: catch opponents stepping out of the grounded corner smoke rim on the left, and read exposed boots beneath the 0.95m elevated one-way smoke on the right to one-tap true head height.',
+  },
 
   // 12 Aim Lab Classic Tasks
   'al-gridshot': {
@@ -523,6 +553,34 @@ const PLAYLIST_EN: Record<string, PlaylistLocaleCopy> = {
     description:
       '4×4 Schulte sequential number grid + Decisionshot color matching + Detection reflex test to wake up focus and peripheral vision.',
     rankHint: 'Focus Wake-Up',
+  },
+  'pl-preaim-world-tour': {
+    name: 'Signature Map Random Pre-Aim Tour',
+    subtitle: '6 Signature Routes · Random Threats',
+    description:
+      'Slices through 6 iconic Valorant map routes with randomized defender spawns, counter-fire threat pressure, and 1-rep quota clears.',
+    rankHint: 'Gold–Immortal',
+  },
+  'pl-mid-control-mastery': {
+    name: 'Mid Control & 3-Site Entry Mastery',
+    subtitle: '6 Mid & B-Site Routes · Full Clear',
+    description:
+      'Masters Mid control and multi-site entries across Ascent Mid, Split Mid, Breeze Mid, Sunset Mid, Haven B, and Lotus B.',
+    rankHint: 'Platinum–Radiant',
+  },
+  'pl-valorant-combat-transfer': {
+    name: 'Valorant Combat-Transfer 5-Pack',
+    subtitle: '5 Combat Drills · 4 Min',
+    description:
+      'High-transfer match mechanics: Entry Dash & Slide, Burst & Spray Transfer, Double-Swing Trade Duel, Audio-Cue Peek Width Hold, and Smoke-Edge & One-Way Hold.',
+    rankHint: 'Diamond–Radiant',
+  },
+  'pl-eco-to-gunround': {
+    name: 'Pistol -> Half-Buy -> Full-Buy Economy Ladder',
+    subtitle: '5 Weapon Tiers · 4 Min',
+    description:
+      'Progresses automatically across Sheriff, Stinger, Guardian, Vandal, and Operator to calibrate recoil, zoom, and first-bullet discipline for every economy round.',
+    rankHint: 'All Ranks',
   },
 };
 
