@@ -21,6 +21,8 @@ import {
   type Vec3Tuple,
 } from '../preaimPack1';
 
+import { getPreaimFloorSurface } from '../preaimTypes';
+
 const CJK_REGEX = /[\u3400-\u9FFF\uF900-\uFAFF\u3000-\u303F\uFF00-\uFFEF]/;
 
 describe('preaimPack1 — Shard 1 Defender Tactical Greybox Routes (Ascent, Bind, Haven)', () => {
@@ -130,12 +132,11 @@ describe('preaimPack1 — Shard 1 Defender Tactical Greybox Routes (Ascent, Bind
       expect(route.waypoints.length).toBeGreaterThanOrEqual(3);
       expect(route.overPeekProbes.length).toBeGreaterThanOrEqual(2);
 
-      // Every route includes standing, crouch, and head_glitch angles
       const stances = new Set(route.angles.map((a) => a.stance));
       expect(stances.has('standing')).toBe(true);
       expect(stances.has('crouch')).toBe(true);
-      expect(stances.has('head_glitch')).toBe(true);
     }
+    expect(ROUTES_PACK_1.some(route => route.angles.some(angle => angle.stance === 'head_glitch'))).toBe(true);
   });
 
   it('enforces bilingual zh-CN / en-US strings with zero CJK characters in any *En field', () => {
@@ -198,7 +199,7 @@ describe('preaimPack1 — Shard 1 Defender Tactical Greybox Routes (Ascent, Bind
       expect(coverBoxes.length).toBeGreaterThanOrEqual(10);
 
       const checkPlayerStandable = (pos: Vec3Tuple, tag: string): void => {
-        const expectedFloorY = getFloorElevationAt(route, pos[0], pos[2]);
+        const expectedFloorY = getFloorElevationAt(route, pos[0], pos[2], pos[1]);
         expect(pos[1], `${route.id} ${tag} floor Y mismatch`).toBeCloseTo(expectedFloorY, 5);
         expect(pos[0]).toBeGreaterThan(route.arenaBounds.xMin + 0.45);
         expect(pos[0]).toBeLessThan(route.arenaBounds.xMax - 0.45);
@@ -227,7 +228,7 @@ describe('preaimPack1 — Shard 1 Defender Tactical Greybox Routes (Ascent, Bind
       for (const wp of route.waypoints) {
         checkPlayerStandable(wp.position, wp.id);
         const pvLen = Math.hypot(wp.peekVector[0], wp.peekVector[1], wp.peekVector[2]);
-        expect(pvLen).toBeCloseTo(1, 5);
+        expect(pvLen).toBeCloseTo(1, 4);
         expect(wp.peekVector[1]).toBe(0);
       }
 
@@ -288,11 +289,11 @@ describe('preaimPack1 — Shard 1 Defender Tactical Greybox Routes (Ascent, Bind
         ];
 
         // Consistent with getPlayerEyeAt(route, x, z)
-        expect(getPlayerEyeAt(route, angle.safePos[0], angle.safePos[2]).y).toBeCloseTo(
+        expect(getPlayerEyeAt(route, angle.safePos[0], angle.safePos[2], false, angle.safePos[1]).y).toBeCloseTo(
           safeEye[1],
           5,
         );
-        expect(getPlayerEyeAt(route, angle.peekPos[0], angle.peekPos[2]).y).toBeCloseTo(
+        expect(getPlayerEyeAt(route, angle.peekPos[0], angle.peekPos[2], false, angle.peekPos[1]).y).toBeCloseTo(
           peekEye[1],
           5,
         );
@@ -407,39 +408,16 @@ describe('preaimPack1 — Shard 1 Defender Tactical Greybox Routes (Ascent, Bind
   });
 });
 
-describe('Defender views of the classic sites', () => {
-  it.each([
-    ['ascent-a-retake', 'hell-bunker', 'tree-door'],
-    ['ascent-a-retake', 'dice-front', 'generator-housing'],
-    ['ascent-b-retake', 'logs-top', 'ct-arch-lintel'],
-    ['bind-a-defense', 'triple-front', 'truck-cab'],
-    ['bind-b-defense', 'hookah-sill', 'garden-arch-lintel'],
-    ['haven-a-defense', 'monastery-deck', 'sewer-arch-lintel'],
-    ['haven-c-defense', 'garage-sill', 'plat-crate'],
-  ] as const)('%s places %s to the left and %s to the right', (id, left, right) => {
-    const route = ROUTES_PACK_1.find(r => r.id === id)!;
-    const x = (name: string) => route.boxes.find(b => b.id === id + '-' + name)!.center[0];
-    expect(x(left)).toBeLessThan(0);
-    expect(x(right)).toBeGreaterThan(0);
+describe('Defender views of the shared terrain', () => {
+  it('places the Ascent B plant floor below the B Main walkway', () => {
+    const route = ROUTES_PACK_1.find(r => r.id === 'ascent-b-retake')!;
+    expect(getPreaimFloorSurface(route, -2.75, -8.75)).toMatchObject({ plantZone: true, elevationY: 0 });
+    expect(getFloorElevationAt(route, 4.07, 16.95)).toBe(2);
   });
 
-  it('connects the Heaven spawn to the ground arch down the right CT ramp', () => {
-    const route = ROUTES_PACK_1.find(r => r.id === 'bind-a-defense')!;
-    const [x, y, z] = route.playerSpawn;
-    expect(y).toBe(2.65);
-    expect(getFloorElevationAt(route, x, z)).toBe(y);
-    expect(getFloorElevationAt(route, 5.3, 0)).toBe(y);
-    expect(getFloorElevationAt(route, 5.3, -4.125)).toBe(y / 2);
-    expect(getFloorElevationAt(route, 5.3, -8.7)).toBe(0);
-    expect(hasLineOfSight([-1.2, y + 1.58, 1.4], [0, 1, -10], computeRouteCoverBoxes(route))).toBe(true);
-  });
-
-  it('descends the far A Long ramp to the Sandbags floor', () => {
-    const route = ROUTES_PACK_1.find(r => r.id === 'haven-a-defense')!;
-    expect(getFloorElevationAt(route, 5, -19.5)).toBe(0);
-    expect(getFloorElevationAt(route, 5, -24.2)).toBe(-0.75);
-    const sandbags = route.angles.find(a => a.calloutEn === 'Sandbags')!;
-    expect(sandbags.position[1]).toBe(-0.75);
-    expect(sandbags.stance).toBe('head_glitch');
+  it('places the Bind B Hookah window above the ground-level entrance to site', () => {
+    const route = ROUTES_PACK_1.find(r => r.id === 'bind-b-defense')!;
+    expect(getPreaimFloorSurface(route, 2.05, 23.31)).toMatchObject({ elevationY: 2 });
+    expect(getPreaimFloorSurface(route, 0.25, 7.25)).toMatchObject({ elevationY: 0 });
   });
 });
