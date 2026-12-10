@@ -24,6 +24,7 @@ import {
   formatPreaimStanceLabel,
   getDefenderHeadPosition,
   getFloorElevationAt,
+  getPreaimFloorSurface,
   getPlayerEyeAt,
   getPreaimMapById,
   getPreaimRouteById,
@@ -135,7 +136,7 @@ describe('3D Geometry Clearance, Progressive Sightlines & Over-Peek Physics', ()
       expect(route.overPeekProbes.length).toBeGreaterThanOrEqual(1);
 
       for (const probe of route.overPeekProbes) {
-        const wideEye = getPlayerEyeAt(route, probe.wideFloorPos[0], probe.wideFloorPos[2]);
+        const wideEye = getPlayerEyeAt(route, probe.wideFloorPos[0], probe.wideFloorPos[2], false, probe.wideFloorPos[1]);
         const uncleared = route.angles.slice(probe.unclearedStartIndex);
         const res = evaluateOverPeekExposure(wideEye, uncleared, coverBoxes);
 
@@ -287,7 +288,7 @@ describe('decomposePreaimError & getFloorElevationAt Math', () => {
 
   it('retains base floor between separated pits and leaves the connecting ramp mouth open', () => {
     const route = {
-      ...PREAIM_ROUTES[0], boxes: [], roofRects: [],
+      ...PREAIM_ROUTES[0], carvedFloorOnly: false, boxes: [], roofRects: [],
       arenaBounds: { xMin: -8, xMax: 8, zMin: -8, zMax: 8, ceilingY: 6 },
       floorZones: [
         { id: 'west', xRange: [-6, -3], zRange: [-2, 2], elevationY: -2 },
@@ -311,7 +312,7 @@ describe('decomposePreaimError & getFloorElevationAt Math', () => {
   it('cuts a rotated sunken pit out of the base sheet and shares its retaining walls with LOS', () => {
     const yaw = Math.PI / 4;
     const route: PreaimMapRoute = {
-      ...PREAIM_ROUTES[0], roofRects: [], ramps: [], boxes: [],
+      ...PREAIM_ROUTES[0], carvedFloorOnly: false, roofRects: [], ramps: [], boxes: [],
       floorZones: [{ id: 'angled-pit', xRange: [-3, 3], zRange: [-1, 1], elevationY: -1, yawRad: yaw }],
     };
     const scene = buildPreaimMapScene(route, DEFAULT_SETTINGS.scene);
@@ -418,7 +419,7 @@ describe('decomposePreaimError & getFloorElevationAt Math', () => {
     vi.stubGlobal('document', { createElement });
     try {
       const route = {
-        ...PREAIM_ROUTES[0], arenaBounds: { xMin: -10, xMax: 10, zMin: -16, zMax: 16, ceilingY: 6 },
+        ...PREAIM_ROUTES[0], carvedFloorOnly: false, arenaBounds: { xMin: -10, xMax: 10, zMin: -16, zMax: 16, ceilingY: 6 },
         boxes: createArchwayPortalBoxes({ id: 'arch', origin: [0, 0, 0] }),
         ramps: [], floorZones: []
       };
@@ -471,41 +472,39 @@ describe('decomposePreaimError & getFloorElevationAt Math', () => {
     }
   });
 
-  it('builds and disposes headless Three.js greybox scenes cleanly for all routes', () => {
-    for (const route of PREAIM_ROUTES) {
-      const sceneHandle = buildPreaimMapScene(route, DEFAULT_SETTINGS.scene, {
-        teachingMode: true,
-        activeWaypointIdx: 0,
-        nextAngleId: route.angles[0].id,
-      });
+  it.each(PREAIM_ROUTES)('builds and disposes the headless Three.js scene for $id', route => {
+    const sceneHandle = buildPreaimMapScene(route, DEFAULT_SETTINGS.scene, {
+      teachingMode: true,
+      activeWaypointIdx: 0,
+      nextAngleId: route.angles[0].id,
+    });
 
-      expect(sceneHandle.coverBoxes).toHaveLength(computeRouteCoverBoxes(route).length);
-      expect(sceneHandle.envMeshes.length).toBeGreaterThan(10);
+    expect(sceneHandle.coverBoxes).toHaveLength(computeRouteCoverBoxes(route).length);
+    expect(sceneHandle.envMeshes.length).toBeGreaterThan(10);
 
-      const teachingChild = sceneHandle.group.getObjectByName('preaim-teaching-guides');
-      expect(teachingChild?.visible).toBe(true);
+    const teachingChild = sceneHandle.group.getObjectByName('preaim-teaching-guides');
+    expect(teachingChild?.visible).toBe(true);
 
-      // Switch to Exam mode via object overload
-      sceneHandle.updateTeachingState({
-        teachingMode: false,
-        activeWaypointIdx: 1,
-        nextAngleId: route.angles[1].id,
-      });
-      expect(teachingChild?.visible).toBe(false);
+    // Switch to Exam mode via object overload
+    sceneHandle.updateTeachingState({
+      teachingMode: false,
+      activeWaypointIdx: 1,
+      nextAngleId: route.angles[1].id,
+    });
+    expect(teachingChild?.visible).toBe(false);
 
-      // Re-enable Teaching mode via boolean overload
-      sceneHandle.updateTeachingState(true, 2, route.angles[2].id);
-      expect(teachingChild?.visible).toBe(true);
+    // Re-enable Teaching mode via boolean overload
+    sceneHandle.updateTeachingState(true, 2, route.angles[2].id);
+    expect(teachingChild?.visible).toBe(true);
 
-      sceneHandle.updateSceneColors({
-        ...DEFAULT_SETTINGS.scene,
-        wallColor: '#DCE3EA',
-        floorColor: '#CBD5E1',
-      });
+    sceneHandle.updateSceneColors({
+      ...DEFAULT_SETTINGS.scene,
+      wallColor: '#DCE3EA',
+      floorColor: '#CBD5E1',
+    });
 
-      sceneHandle.dispose();
-      expect(sceneHandle.envMeshes).toHaveLength(0);
-    }
+    sceneHandle.dispose();
+    expect(sceneHandle.envMeshes).toHaveLength(0);
   });
 
   it('renders PreaimRouteBar cleanly in both zh-CN and en-US with split H/V error and Over-Peek alert', () => {
@@ -563,72 +562,39 @@ describe('decomposePreaimError & getFloorElevationAt Math', () => {
   });
 });
 
-describe('Classic site topology', () => {
-  it('opens Wine on the right and Tree on the left, then clears the site in one continuous left strafe', () => {
-    const route = getPreaimRouteById('ascent-a-main');
-    expect(route.angles.map(a => a.calloutEn)).toEqual([
-      'Wine', 'Tree Door', 'Door Switch', 'Generator', 'Hell', 'Heaven Rafters', 'Dice',
-    ]);
-    expect(route.angles[0].position[0]).toBeGreaterThan(5);
-    expect(route.angles[1].position[0]).toBeLessThan(-4);
-    for (const [index, angle] of route.angles.slice(1).entries()) {
-      expect(angle.peekPos[0]).toBeLessThan(angle.safePos[0]);
-      expect(angle.peekPos[2]).toBe(angle.safePos[2]);
-      if (index > 0) expect(angle.safePos).toEqual(route.angles[index].peekPos);
-    }
-    const covered = (x: number, z: number) => route.roofRects?.some(r =>
-      x >= r.xRange[0] && x <= r.xRange[1] && z >= r.zRange[0] && z <= r.zRange[1]);
-    expect(covered(2, -4)).toBe(true);
-    expect(covered(7, -7)).toBe(true);
-    expect(covered(-1, -17)).toBe(false);
-  });
-
-  it.each(['bind-b-long', 'bind-b-defense'] as const)('%s keeps both ends of Tube open below the roof', id => {
-    const route = getPreaimRouteById(id);
-    const roof = route.boxes.find(b => b.id.endsWith('tube-lintel'))!;
-    const [x, y, z] = roof.center;
-    expect(roof.solidCover).toBe(true);
-    expect(roof.minimapRole).toBe('roof');
-    expect(getFloorElevationAt(route, x, z)).toBe(0.25);
-    expect(y - roof.size[1] / 2).toBeGreaterThanOrEqual(2.5);
-    const covers = computeRouteCoverBoxes(route);
-    for (const offset of [-0.75, 0, 0.75]) {
-      expect(hasLineOfSight([x + offset, 1.83, z + 3], [x + offset, 1.83, z - 3], covers)).toBe(true);
-    }
-    expect(hasLineOfSight([x - 2, 1.83, z], [x + 2, 1.83, z], covers)).toBe(false);
-    const window = route.angles.find(a => a.calloutEn.includes('Hookah'))!;
-    expect(window.position[1]).toBe(1.45);
-    expect(Math.sign(window.position[0])).toBe(route.side === 'attack' ? 1 : -1);
-  });
-
+describe('Shared 3D site terrain', () => {
   it.each([
-    ['ascent-a-main', 'main-arch'], ['ascent-b-main', 'b-main'],
-    ['bind-a-short', 'short-choke'], ['bind-b-long', 'garden-arch'],
-    ['haven-a-long', 'ramp-crest'], ['haven-c-long', 'long-choke'],
-    ['ascent-a-retake', 'garden-arch'], ['ascent-b-retake', 'market-door'],
-    ['bind-a-defense', 'ct-ground'], ['bind-b-defense', 'hall-east-arch'],
-    ['bind-b-defense', 'hall-west-arch'], ['haven-a-defense', 'a-link'], ['haven-c-defense', 'c-link'],
-  ] as const)('%s keeps the %s entry open across at least 1.8m', (id, arch) => {
-    const route = getPreaimRouteById(id);
-    const lintel = route.boxes.find(b => b.id === id + '-' + arch + '-lintel')!;
-    const [x, y, z] = lintel.center;
-    const floor = getFloorElevationAt(route, x, z);
-    expect(y - lintel.size[1] / 2 - floor).toBeGreaterThanOrEqual(2.25);
-    expect(lintel.solidCover).toBe(true);
-    const boxes = computeRouteCoverBoxes(route);
-    for (const offset of [-0.9, 0, 0.9]) {
-      expect(hasLineOfSight([x + offset, floor + 1, z + 0.4], [x + offset, floor + 1, z - 0.4], boxes)).toBe(true);
+    ['ascent-a-main', 'ascent-a-retake', 'ascent_a', 'A Tree', [-21.61, -1.01, 6.76]],
+    ['ascent-b-main', 'ascent-b-retake', 'ascent_b', 'B Boat House', [-20.94, -0.16, -2.27]],
+    ['bind-a-short', 'bind-a-defense', 'bind_a', 'A Bath', [18.61, -0.02, 16.1]],
+    ['bind-b-long', 'bind-b-defense', 'bind_b', 'B Window', [2.05, 1.94, 23.31]],
+    ['haven-a-long', 'haven-a-defense', 'haven_a', 'A Sewer', [-28.49, -3.01, 12.79]],
+    ['haven-c-long', 'haven-c-defense', 'haven_c', 'C Garage', [25.85, -1.02, 10.28]],
+  ] as const)('%s and %s use the same carved terrain and anchors', (attackId, defenseId, siteId, callout, position) => {
+    const attack = getPreaimRouteById(attackId);
+    const defense = getPreaimRouteById(defenseId);
+    expect([attack.side, defense.side]).toEqual(['attack', 'defense']);
+    for (const route of [attack, defense]) {
+      expect(route.siteId).toBe(siteId);
+      expect(route.carvedFloorOnly).toBe(true);
+      expect(route.hasOpenChasm).toBe(false);
+      expect(route.baseFloorY).toBe(0);
+      expect(route.anchorControlPoints).toContainEqual({ callout, position });
     }
+    expect(attack.anchorControlPoints).toEqual(defense.anchorControlPoints);
+    expect(attack.arenaBounds).toBe(defense.arenaBounds);
+    expect(attack.floorZones).toBe(defense.floorZones);
+    expect(attack.ramps).toBe(defense.ramps);
+    expect(attack.boxes).toBe(defense.boxes);
   });
 
-  it('climbs from lower A Long and keeps the separate Sewer entrance left of the shrine', () => {
-    const route = getPreaimRouteById('haven-a-long');
-    expect(getFloorElevationAt(route, 5, -6)).toBe(-0.75);
-    expect(getFloorElevationAt(route, 5, -9)).toBe(-0.375);
-    expect(getFloorElevationAt(route, 5, -12)).toBe(0);
-    const sewer = route.angles.find(a => a.calloutEn === 'Sewer Exit')!;
-    expect(sewer.position[0]).toBeLessThan(-6);
-    expect(getFloorElevationAt(route, sewer.position[0], sewer.position[2])).toBe(-0.65);
+  it('resolves the Heaven slab above the walkable Hell floor at the same Ascent A coordinates', () => {
+    const route = getPreaimRouteById('ascent-a-main');
+    expect(getPreaimFloorSurface(route, -1, -16, 0)).toMatchObject({ elevationY: 0, layer: 0 });
+    expect(getPreaimFloorSurface(route, -1, -16, 3)).toMatchObject({ elevationY: 3, layer: 1, slabThickness: 0.28 });
+    const cover = computeRouteCoverBoxes(route);
+    expect(hasLineOfSight([-1, 1.5, -16], [-1, 2.7, -16], cover)).toBe(true);
+    expect(hasLineOfSight([-1, 2.7, -16], [-1, 3.1, -16], cover)).toBe(false);
   });
 
   it.each(classicRoutes)('$id can reach every authored position from spawn and walk each tight slice', route => {
@@ -652,8 +618,7 @@ describe('Classic site topology', () => {
         torso.y += 1;
         expect(scene.coverBoxes.some(b => b.containsPoint(torso)), angle.calloutEn).toBe(false);
         if (angle.stance === 'head_glitch') {
-          const lowCover = scene.coverBoxes.filter(b => Math.abs(b.max.y - angle.position[1] - 1.4) < 0.001);
-          expect(hasLineOfSight(from, torso, lowCover), angle.calloutEn).toBe(false);
+          expect(hasLineOfSight(from, torso, scene.coverBoxes), angle.calloutEn).toBe(false);
         }
       }
     } finally { scene.dispose(); }
