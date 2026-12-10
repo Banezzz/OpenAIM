@@ -684,7 +684,7 @@ const CORE_BUILTIN_SCENARIOS: ScenarioConfig[] = [
     targetLifetimeSec: 0,
     allowPlayerMove: true,
     requireCounterStrafe: true,
-    defaultDurationSec: 45,
+    defaultDurationSec: 60,
   },
   {
     id: 'quick-scope',

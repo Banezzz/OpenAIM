@@ -5,9 +5,11 @@ import {
   type AabbLike,
   getDefenderHeadPosition,
   getFloorElevationAt,
-  getPreaimFloorSurface,
+  floorSlabBottom,
+  computeFloorStepWallBoxes,
+  minWalkableFloorY,
+  PREAIM_STANDARD_GREYBOX as studio,
   PREAIM_BIOMES,
-  type PreaimSurfaceKind,
   PREAIM_PLAYER_EYE_HEIGHT,
   type PreaimBoxSpec,
   type PreaimDefenderAngle,
@@ -25,7 +27,7 @@ export interface PreaimTeachingStateOptions {
   language?: AppLanguage;
 }
 
-export type SceneCoverBox = THREE.Box3 & Pick<AabbLike, 'octagonalCut'>;
+export type SceneCoverBox = THREE.Box3 & Pick<AabbLike, 'octagonalCut' | 'center' | 'halfSize' | 'yawRad'>;
 
 export interface PreaimMapSceneHandle {
   readonly group: THREE.Group;
@@ -101,38 +103,36 @@ export function buildPreaimMapScene(
       Object.assign(new THREE.Box3(
         new THREE.Vector3(b.min.x, b.min.y, b.min.z),
         new THREE.Vector3(b.max.x, b.max.y, b.max.z),
-      ), { octagonalCut: b.octagonalCut }),
+      ), { octagonalCut: b.octagonalCut, center: b.center, halfSize: b.halfSize, yawRad: b.yawRad }),
   );
 
   const biome = PREAIM_BIOMES[route.mapId];
-  const environment = route.environment ?? biome.environment;
-  const accentHex = route.accentHex || biome.crateHex;
+  const accentHex = '#0284C7';
   let activeLanguage: AppLanguage = options?.language ?? 'zh-CN';
   const formatPlacardText = (zh: string, en: string): string =>
     activeLanguage === 'en-US' ? en : `${zh} · ${en}`;
 
   const surfaceMaterials = new Map<string, THREE.MeshStandardMaterial>();
-  function surfaceMaterial(surface: PreaimSurfaceKind, hex: string): THREE.MeshStandardMaterial {
-    const key = surface + hex;
-    const existing = surfaceMaterials.get(key);
+  function surfaceMaterial(hex: string): THREE.MeshStandardMaterial {
+    const existing = surfaceMaterials.get(hex);
     if (existing) return existing;
     const material = trackMat(new THREE.MeshStandardMaterial({
-      color: hex, map: getSurfaceTexture(surface, hex),
-      roughness: 0.84, metalness: surface === 'metal' || surface === 'container' ? 0.22 : 0.04,
+      color: hex, map: getSurfaceTexture(),
+      roughness: 0.84, metalness: 0.04,
     }));
     material.userData.baseHex = hex;
-    surfaceMaterials.set(key, material);
+    surfaceMaterials.set(hex, material);
     return material;
   }
 
-  const floorMat = surfaceMaterial(biome.floorSurface, biome.floorHex);
-  const pitFloorMat = surfaceMaterial(biome.floorSurface, biome.pitFloorHex);
-  const pillarMat = surfaceMaterial(biome.wallSurface, biome.secondaryWallHex);
-  const coverMat = surfaceMaterial(biome.wallSurface, biome.wallHex);
-  const steelTrimMat = surfaceMaterial('metal', biome.trimHex);
+  const floorMat = surfaceMaterial(biome.floorHex);
+  const pitFloorMat = surfaceMaterial(biome.pitFloorHex);
+  const pillarMat = surfaceMaterial(biome.secondaryWallHex);
+  // Instanced relief is smooth so its non-uniform scale cannot stretch grid lines.
+  const steelTrimMat = trackMat(new THREE.MeshStandardMaterial({ color: studio.trimHex, roughness: 0.84 }));
   const darkPlinthMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#18222D',
+      color: studio.trimHex,
       roughness: 0.52,
       metalness: 0.34,
     }),
@@ -152,53 +152,26 @@ export function buildPreaimMapScene(
       opacity: 0.86,
     }),
   );
-  const accentGlowMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: accentHex,
-      transparent: true,
-      opacity: 0.82,
-    }),
-  );
-
-  for (const mat of [darkPlinthMat, steelTrimMat, headTickMat, surfaceMaterial('metal', '#EAB308')]) {
+  for (const mat of [darkPlinthMat, steelTrimMat, headTickMat]) {
     mat.polygonOffset = true;
     mat.polygonOffsetFactor = -1;
     mat.polygonOffsetUnits = -1;
   }
 
-  const gridMeshes: THREE.Object3D[] = [];
   const crossLineMeshes: THREE.Object3D[] = [];
-
-  let gridMat: THREE.MeshBasicMaterial | null = null;
-  const gridTex = createTacticalGridTexture(256, 2);
-  if (gridTex) {
-    trackTex(gridTex);
-    gridTex.wrapS = THREE.RepeatWrapping;
-    gridTex.wrapT = THREE.RepeatWrapping;
-    gridMat = trackMat(
-      new THREE.MeshBasicMaterial({
-        color: sceneSettings.gridColor,
-        alphaMap: gridTex,
-        transparent: true,
-        opacity: 0.38,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -1,
-      }),
-    );
-  }
 
   const addBoxMesh = (
     parent: THREE.Object3D,
     w: number,
     h: number,
     d: number,
-    mat: THREE.Material,
+    mat: THREE.Material | THREE.Material[],
     x: number,
     y: number,
     z: number,
   ): THREE.Mesh => {
     const mesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, h, d)), mat);
+    setBoxMetricUvs(mesh.geometry, w, h, d);
     mesh.position.set(x, y, z);
     parent.add(mesh);
     return mesh;
@@ -207,8 +180,7 @@ export function buildPreaimMapScene(
   // ==========================================================================
   // 1. Base Floor (with exact rectangular cutout around any sunken pit/stairs)
   // ==========================================================================
-  const { xMin, xMax, zMin, zMax, ceilingY } = route.arenaBounds;
-  const cutouts = sunkenFootprints(route);
+  const { xMin, xMax, zMin, zMax } = route.arenaBounds;
 
   const addHorizontalFloorQuad = (
     qx0: number,
@@ -217,43 +189,25 @@ export function buildPreaimMapScene(
     qz1: number,
     y: number,
     mat: THREE.Material,
-    withGrid: boolean,
-  ): void => {
+  ): THREE.Mesh => {
     const qw = qx1 - qx0;
     const qd = qz1 - qz0;
-    if (qw <= 0 || qd <= 0) return;
     const cx = (qx0 + qx1) * 0.5;
     const cz = (qz0 + qz1) * 0.5;
 
     const plane = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(qw, qd)), mat);
-    scalePlaneUv(plane.geometry, qw / 3, qd / 3);
+    scalePlaneUv(plane.geometry, qw, qd, qx0, -qz1);
     plane.rotation.x = -Math.PI / 2;
     plane.position.set(cx, y, cz);
     archGroup.add(plane);
 
-    if (withGrid && gridMat) {
-      const gGeo = trackGeo(new THREE.PlaneGeometry(qw, qd));
-      scalePlaneUv(gGeo, qw / 2, qd / 2);
-      const gMesh = new THREE.Mesh(gGeo, gridMat);
-      gMesh.rotation.x = -Math.PI / 2;
-      gMesh.position.set(cx, y + 0.005, cz);
-      archGroup.add(gMesh);
-      gridMeshes.push(gMesh);
-    }
+    return plane;
   };
 
-  // Each X strip has its own union of Z intervals. Separate openings retain
-  // their intervening floor even when their enclosing rectangles overlap.
-  const strips = splitRange([xMin, xMax], cutouts.map(rect => rect.xRange));
-  for (const [left, right] of strips) {
-    const mid = (left + right) / 2;
-    const holes = cutouts.filter(r => mid > r.xRange[0] && mid < r.xRange[1]);
-    for (const [front, back] of splitRange([zMin, zMax], holes.map(r => r.zRange))) {
-      const z = (front + back) / 2;
-      if (!holes.some(r => z > r.zRange[0] && z < r.zRange[1])) {
-        addHorizontalFloorQuad(left, right, front, back, route.baseFloorY, floorMat, true);
-      }
-    }
+  if (!route.carvedFloorOnly) {
+    const base = new THREE.Mesh(trackGeo(baseFloorGeometry(route)), floorMat);
+    base.position.y = route.baseFloorY;
+    archGroup.add(base);
   }
 
   // ==========================================================================
@@ -270,64 +224,41 @@ export function buildPreaimMapScene(
     const cz = (zone.zRange[0] + zone.zRange[1]) * 0.5;
     const y = zone.elevationY;
 
-    if (y < route.baseFloorY - 0.01) {
-      // Sunken basin floor + concrete pit retaining walls
-      addHorizontalFloorQuad(
-        zone.xRange[0],
-        zone.xRange[1],
-        zone.zRange[0],
-        zone.zRange[1],
-        y,
-        zone.surfaceHex ? surfaceMaterial(biome.floorSurface, zone.surfaceHex) : pitFloorMat,
-        true,
-      );
-      for (const axis of ['xRange', 'zRange'] as const) {
-        const along = axis === 'xRange' ? 'zRange' : 'xRange';
-        for (const sign of [-1, 1]) {
-          const edge = zone[axis][sign < 0 ? 0 : 1];
-          const outside = edge + sign * 0.0001;
-          const neighbors = [...route.floorZones, ...route.ramps].filter(r =>
-            outside > r[axis][0] && outside < r[axis][1]);
-          for (const [lo, hi] of splitRange(zone[along], neighbors.map(r => r[along]))) {
-            const mid = (lo + hi) / 2;
-            const vertical = axis === 'xRange';
-            const neighbor = getPreaimFloorSurface(route, vertical ? outside : mid, vertical ? mid : outside);
-            if (neighbor && 'slopeAxis' in neighbor) continue;
-            const rim = Math.min(route.baseFloorY, neighbor?.elevationY ?? route.baseFloorY);
-            if (rim <= y) continue;
-            addBoxMesh(archGroup, vertical ? 0.08 : hi - lo, rim - y,
-              vertical ? hi - lo : 0.08, pillarMat, vertical ? edge + sign * 0.04 : mid,
-              (rim + y) / 2, vertical ? mid : edge + sign * 0.04);
-          }
-        }
+    const bottom = floorSlabBottom(route, zone);
+    if (route.carvedFloorOnly && zone.walkable === false && bottom === undefined) return;
+    const mat = zone.plantZone ? surfaceMaterial(studio.plantZoneHex) :
+      y < route.baseFloorY - 0.01 ? pitFloorMat : floorMat;
+    const yaw = zone.yawRad ?? 0;
+    let mesh: THREE.Mesh;
+    if (bottom !== undefined) {
+      mesh = addBoxMesh(archGroup, zw, y - bottom, zd,
+        [pillarMat, pillarMat, mat, pillarMat, pillarMat, pillarMat], cx, (bottom + y) / 2, cz);
+      mesh.rotation.y = yaw;
+    } else {
+      mesh = addHorizontalFloorQuad(...zone.xRange, ...zone.zRange,
+        !route.carvedFloorOnly && y === route.baseFloorY ? y + 0.002 : y, mat);
+      mesh.rotation.order = 'YXZ';
+      mesh.rotation.y = yaw;
+    }
+    mesh.name = zone.id;
+    if (zone.plantZone) {
+      const border = trackMat(new THREE.MeshBasicMaterial({ color: '#D5ECE8', transparent: true, depthWrite: false }));
+      const perimeter = new THREE.Group();
+      perimeter.position.set(cx, y + 0.006, cz);
+      perimeter.rotation.y = yaw;
+      archGroup.add(perimeter);
+      for (const sign of [-1, 1]) {
+        addBoxMesh(perimeter, zw, 0.001, 0.05, border, 0, 0, sign * (zd - 0.05) / 2);
+        addBoxMesh(perimeter, 0.05, 0.001, zd, border, sign * (zw - 0.05) / 2, 0, 0);
       }
-    } else if (y > route.baseFloorY + 0.01) {
-      // Elevated walkable site platform block
-      const h = y - route.baseFloorY;
-      addBoxMesh(archGroup, zw, h, zd, coverMat, cx, route.baseFloorY + h * 0.5, cz).name = zone.id;
-      addHorizontalFloorQuad(
-        zone.xRange[0],
-        zone.xRange[1],
-        zone.zRange[0],
-        zone.zRange[1],
-        y + 0.002,
-        zone.surfaceHex ? surfaceMaterial(biome.floorSurface, zone.surfaceHex) : floorMat,
-        true,
-      );
-      // Crisp top deck edge trim
-      addBoxMesh(archGroup, zw + 0.04, 0.04, 0.06, accentGlowMat, cx, y - 0.01, zone.zRange[1] + 0.01);
-      addBoxMesh(archGroup, zw + 0.04, 0.04, 0.06, steelTrimMat, cx, y - 0.01, zone.zRange[0] - 0.01);
-    } else if (zone.surfaceHex) {
-      addHorizontalFloorQuad(...zone.xRange, ...zone.zRange, y + 0.002,
-        surfaceMaterial(biome.floorSurface, zone.surfaceHex), false);
     }
 
     if (zone.labelZh && zone.labelEn) {
       addFloatingPlacard(
         zone.labelZh, zone.labelEn,
-        cx,
+        cx + Math.sin(yaw) * (zd / 2 - 0.25),
         y + 0.24,
-        zone.zRange[1] - 0.25,
+        cz + Math.cos(yaw) * (zd / 2 - 0.25),
         accentHex,
         1.55,
       );
@@ -337,159 +268,103 @@ export function buildPreaimMapScene(
   // ==========================================================================
   // 3. Sloped 3D Tactical Ramps (extruded side profile + anti-slip deck)
   // ==========================================================================
-  const deckTex = createRampDeckTexture(512, 256, accentHex);
-  if (deckTex) {
-    trackTex(deckTex);
-    deckTex.wrapS = THREE.RepeatWrapping;
-    deckTex.wrapT = THREE.RepeatWrapping;
+  for (const wall of computeFloorStepWallBoxes(route)) {
+    const { min, max, halfSize } = wall;
+    const mesh = addBoxMesh(archGroup, halfSize ? halfSize.x * 2 : max.x - min.x, max.y - min.y,
+      halfSize ? halfSize.z * 2 : max.z - min.z, pillarMat, (max.x + min.x) / 2,
+      (max.y + min.y) / 2, (max.z + min.z) / 2);
+    mesh.rotation.y = wall.yawRad ?? 0;
   }
-  const rampDeckMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: deckTex ? '#FFFFFF' : '#334155',
-      ...(deckTex ? { map: deckTex } : {}),
-      roughness: 0.78,
-      metalness: 0.15,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-    }),
-  );
 
-  for (const ramp of route.ramps) {
-    buildRampGeometry(ramp);
-  }
+  for (const ramp of route.ramps) buildRampGeometry(ramp);
 
   function buildRampGeometry(ramp: PreaimRampSpec): void {
-    const [x0, x1] = ramp.xRange;
-    const [z0, z1] = ramp.zRange;
-    const w = x1 - x0;
-    const d = z1 - z0;
-    const cx = (x0 + x1) * 0.5;
-    const cz = (z0 + z1) * 0.5;
-    const baseBottomY = Math.min(route.baseFloorY, ramp.yAtMin, ramp.yAtMax) - 0.12;
+    const [x0, x1] = ramp.xRange, [z0, z1] = ramp.zRange;
+    const w = x1 - x0, d = z1 - z0;
+    const alongX = ramp.slopeAxis === 'x';
+    const rise = ramp.yAtMax - ramp.yAtMin;
+    const midY = (ramp.yAtMax + ramp.yAtMin) / 2;
+    const bottom = Math.min(route.baseFloorY, ramp.yAtMin, ramp.yAtMax) - 0.12;
+    const frame = new THREE.Group();
+    frame.position.set((x0 + x1) / 2, midY, (z0 + z1) / 2);
+    frame.rotation.y = ramp.yawRad ?? 0;
+    archGroup.add(frame);
 
-    if (ramp.slopeAxis === 'z') {
-      // Build 2D side profile in (Z, Y) and extrude along X, or build exact 6-face BufferGeometry
-      const wedgeGeo = trackGeo(createZSlopeWedgeGeometry(x0, x1, z0, z1, ramp.yAtMin, ramp.yAtMax, baseBottomY));
-      const wedgeMesh = new THREE.Mesh(wedgeGeo, coverMat);
-      archGroup.add(wedgeMesh);
-
-      const rise = ramp.yAtMax - ramp.yAtMin;
-      const slopeLen = Math.hypot(d, rise);
-      // Angle around X axis so plane normal tilts to match y(z) = yAtMin + ((z - z0)/d) * rise
-      const pitchAroundX = Math.atan2(rise, d);
-
-      const deckGeo = trackGeo(new THREE.PlaneGeometry(w - 0.12, slopeLen));
-      scalePlaneUv(deckGeo, Math.max(1, w / 2.2), Math.max(1, slopeLen / 2.0));
-      const deckMesh = new THREE.Mesh(deckGeo, rampDeckMat);
-      // Local +Y points toward -Z, so its vertical component must be -rise / slopeLen.
-      deckMesh.rotation.x = -Math.PI / 2 - pitchAroundX;
-      deckMesh.position.set(cx, (ramp.yAtMin + ramp.yAtMax) * 0.5, cz);
-      deckMesh.name = ramp.id + '-deck';
-      archGroup.add(deckMesh);
-
-      // Glowing side guide rails along the ramp
-      const railGeo = trackGeo(new THREE.BoxGeometry(0.07, 0.045, slopeLen));
-      for (const rx of [x0 + 0.05, x1 - 0.05]) {
-        const rail = new THREE.Mesh(railGeo, accentGlowMat);
-        rail.rotation.x = -pitchAroundX;
-        rail.position.set(rx, (ramp.yAtMin + ramp.yAtMax) * 0.5 + 0.024, cz);
-        archGroup.add(rail);
-      }
-
-    } else {
-      const wedgeGeo = trackGeo(createXSlopeWedgeGeometry(x0, x1, z0, z1, ramp.yAtMin, ramp.yAtMax, baseBottomY));
-      const wedgeMesh = new THREE.Mesh(wedgeGeo, coverMat);
-      archGroup.add(wedgeMesh);
-
-      const rise = ramp.yAtMax - ramp.yAtMin;
-      const slopeLen = Math.hypot(w, rise);
-      const rollAroundZ = Math.atan2(rise, w);
-
-      const deckGeo = trackGeo(new THREE.PlaneGeometry(slopeLen, d - 0.12));
-      const deckMesh = new THREE.Mesh(deckGeo, rampDeckMat);
-      deckMesh.rotation.order = 'ZYX';
-      deckMesh.rotation.x = -Math.PI / 2;
-      deckMesh.rotation.z = rollAroundZ;
-      deckMesh.position.set(cx, (ramp.yAtMin + ramp.yAtMax) * 0.5, cz);
-      deckMesh.name = ramp.id + '-deck';
-      archGroup.add(deckMesh);
+    const sides = trackGeo(new THREE.BoxGeometry(w, 1, d));
+    const vertices = sides.attributes.position;
+    const uv = sides.attributes.uv;
+    for (let i = 0; i < vertices.count; i++) {
+      const x = vertices.getX(i), z = vertices.getZ(i);
+      const top = (alongX ? x / w : z / d) * rise;
+      const y = vertices.getY(i) > 0 ? top :
+        ramp.slabThickness && ramp.slabThickness > 0 ? top - ramp.slabThickness : bottom - midY;
+      vertices.setY(i, y);
+      const face = Math.floor(i / 8);
+      uv.setXY(i, face === 0 ? z : x, face === 1 ? z : y);
     }
-
+    // The separate inclined deck supplies the top face.
+    const indices = Array.from(sides.index!.array);
+    indices.splice(12, 6);
+    sides.setIndex(indices);
+    sides.computeVertexNormals();
+    const body = new THREE.Mesh(sides, pillarMat);
+    body.name = ramp.id;
+    frame.add(body);
+    const length = Math.hypot(alongX ? w : d, rise);
+    const deckGeo = trackGeo(new THREE.PlaneGeometry(alongX ? length : w, alongX ? d : length));
+    scalePlaneUv(deckGeo, alongX ? length : w, alongX ? d : length);
+    const deck = new THREE.Mesh(deckGeo, floorMat);
+    deck.rotation.order = 'ZYX';
+    deck.rotation.x = -Math.PI / 2 - (alongX ? 0 : Math.atan2(rise, d));
+    deck.rotation.z = alongX ? Math.atan2(rise, w) : 0;
+    deck.name = ramp.id + '-deck';
+    frame.add(deck);
     if (ramp.labelZh && ramp.labelEn) {
-      addFloatingPlacard(
-        ramp.labelZh, ramp.labelEn,
-        cx,
-        getFloorElevationAt(route, cx, cz) + 0.24,
-        cz,
-        accentHex,
-        1.5,
-      );
+      addFloatingPlacard(ramp.labelZh, ramp.labelEn, frame.position.x, midY + 0.24, frame.position.z, accentHex, 1.5);
     }
   }
 
-  // ==========================================================================
-  // 4. Overhead Ceiling Rafters & Horizon Reference Lines
-  // ==========================================================================
   const arenaW = xMax - xMin;
   const arenaD = zMax - zMin;
   const arenaCx = (xMin + xMax) * 0.5;
   const arenaCz = (zMin + zMax) * 0.5;
 
-  const lightStripMat = trackMat(
-    new THREE.MeshBasicMaterial({ color: '#E8F2FC', transparent: true, opacity: 0.72 }),
-  );
-  if (environment !== 'open_sky') {
-    const hangar = environment === 'indoor_hangar';
-    const ribMaterial = hangar ? steelTrimMat : surfaceMaterial('basalt', biome.secondaryWallHex);
-    addBoxMesh(archGroup, arenaW, 0.22, arenaD, ribMaterial, arenaCx, ceilingY + 0.11, arenaCz);
-    for (let z = zMin + 3; z < zMax - 1; z += hangar ? 6 : 9) {
-      if (hangar) {
-        addBoxMesh(archGroup, arenaW, 0.12, 0.22, ribMaterial, arenaCx, ceilingY - 0.7, z).name = 'hangar-truss';
-        const spans = Math.ceil(arenaW / 3);
-        const span = arenaW / spans;
-        for (let i = 0; i < spans; i++) {
-          const brace = addBoxMesh(archGroup, Math.hypot(span, 0.7), 0.1, 0.15, ribMaterial,
-            xMin + span * (i + 0.5), ceilingY - 0.35, z);
-          brace.rotation.z = (i % 2 ? -1 : 1) * Math.atan2(0.7, span);
-        }
-        addBoxMesh(archGroup, arenaW * 0.45, 0.06, 0.18, lightStripMat, arenaCx, ceilingY - 0.8, z);
-      } else {
-        const archRise = Math.min(2.2, arenaW * 0.1);
-        for (const side of [-1, 1]) {
-          const rock = addBoxMesh(archGroup, Math.hypot(arenaW / 2, archRise), 0.8, 1.4,
-            ribMaterial, arenaCx + side * arenaW / 4, ceilingY - archRise / 2, z);
-          rock.name = 'cavern-rib';
-          rock.rotation.z = -side * Math.atan2(archRise, arenaW / 2);
-        }
-      }
-    }
+  if (route.carvedFloorOnly && (route.mapId === 'abyss' || route.hasOpenChasm)) {
+    const mist = addHorizontalFloorQuad(xMin - 45, xMax + 45, zMin - 45, zMax + 45,
+      minWalkableFloorY(route) - 9.5, trackMat(new THREE.MeshBasicMaterial({
+        color: studio.chasmMistHex, transparent: true, opacity: 0.92, depthWrite: false,
+      })));
+    mist.name = 'chasm-mist';
   }
   for (const roof of route.roofRects ?? []) {
     const [x0, x1] = roof.xRange, [z0, z1] = roof.zRange;
     const t = roof.thickness ?? 0.24;
-    const mat = surfaceMaterial(roof.surface ?? biome.wallSurface, roof.accentHex ?? biome.secondaryWallHex);
-    addBoxMesh(archGroup, x1 - x0, t, z1 - z0, mat, (x0 + x1) / 2, roof.bottomY + t / 2, (z0 + z1) / 2).name = roof.id;
-    addBoxMesh(archGroup, (x1 - x0) * 0.8, 0.025, 0.06, lightStripMat,
-      (x0 + x1) / 2, roof.bottomY - 0.0125, z0 + (z1 - z0) * 0.15);
+    const mesh = addBoxMesh(archGroup, x1 - x0, t, z1 - z0, pillarMat,
+      (x0 + x1) / 2, roof.bottomY + t / 2, (z0 + z1) / 2);
+    mesh.name = roof.id;
+    mesh.rotation.y = roof.yawRad ?? 0;
+    mesh.userData.decorative = roof.solidCover === false;
   }
 
   // Subtle back/side 1.58m headshot horizon reference strip
-  const backHorizon = new THREE.Mesh(
-    trackGeo(new THREE.PlaneGeometry(arenaW, 0.036)),
-    crossLineMat,
-  );
-  backHorizon.position.set(arenaCx, route.baseFloorY + PREAIM_PLAYER_EYE_HEIGHT, zMin + 0.04);
-  archGroup.add(backHorizon);
-  crossLineMeshes.push(backHorizon);
+  if (!route.carvedFloorOnly) {
+    const backHorizon = new THREE.Mesh(
+      trackGeo(new THREE.PlaneGeometry(arenaW, 0.036)),
+      crossLineMat,
+    );
+    backHorizon.position.set(arenaCx, route.baseFloorY + PREAIM_PLAYER_EYE_HEIGHT, zMin + 0.04);
+    archGroup.add(backHorizon);
+    crossLineMeshes.push(backHorizon);
 
-  const centerAxisLine = new THREE.Mesh(
-    trackGeo(new THREE.PlaneGeometry(0.045, arenaD)),
-    crossLineMat,
-  );
-  centerAxisLine.rotation.x = -Math.PI / 2;
-  centerAxisLine.position.set(0, route.baseFloorY + 0.009, arenaCz);
-  archGroup.add(centerAxisLine);
-  crossLineMeshes.push(centerAxisLine);
+    const centerAxisLine = new THREE.Mesh(
+      trackGeo(new THREE.PlaneGeometry(0.045, arenaD)),
+      crossLineMat,
+    );
+    centerAxisLine.rotation.x = -Math.PI / 2;
+    centerAxisLine.position.set(0, route.baseFloorY + 0.009, arenaCz);
+    archGroup.add(centerAxisLine);
+    crossLineMeshes.push(centerAxisLine);
+  }
 
   // ==========================================================================
   // 5. Architectural Walls, Radianite Crates, Head-Glitch Bunkers & Heaven Decks
@@ -528,10 +403,11 @@ export function buildPreaimMapScene(
     const isPerimeter = spec.id.includes('-bound-');
 
     const crate = spec.kind === 'crate' || spec.kind === 'radianite';
-    const hex = spec.accentHex ?? (crate ? biome.crateHex :
-      spec.kind === 'pillar' || spec.kind === 'platform' ? biome.secondaryWallHex : biome.wallHex);
-    const mat = spec.kind === 'railing' ? railingGlassMat :
-      surfaceMaterial(spec.surface ?? (crate ? 'metal' : biome.wallSurface), hex);
+    const roof = spec.minimapRole === 'roof' || spec.id.endsWith('-lintel') || spec.visualArchetype === 'roof_slab';
+    const hex = roof || spec.kind === 'platform' || spec.kind === 'pillar' ? studio.secondaryWallHex :
+      spec.kind === 'head_glitch' ? studio.lowCoverHex : crate ? studio.tallCoverHex :
+      spec.kind === 'trim' ? studio.trimHex : studio.wallHex;
+    const mat = spec.kind === 'railing' ? railingGlassMat : surfaceMaterial(hex);
     const octagonal = spec.visualArchetype === 'octagonal_column';
     let body: THREE.Mesh;
     if (octagonal) {
@@ -550,17 +426,20 @@ export function buildPreaimMapScene(
       outline.closePath();
       const geometry = trackGeo(new THREE.ExtrudeGeometry(outline, { depth: h, bevelEnabled: false }));
       geometry.rotateX(-Math.PI / 2).translate(0, -h / 2, 0);
+      const uv = geometry.attributes.uv, pos = geometry.attributes.position, normals = geometry.attributes.normal;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i), z = pos.getZ(i);
+        if (Math.abs(normals.getY(i)) > 0.5) uv.setXY(i, x, z);
+        else uv.setXY(i, x * normals.getZ(i) - z * normals.getX(i), pos.getY(i));
+      }
       body = new THREE.Mesh(geometry, mat);
       body.position.set(cx, cy, cz);
       archGroup.add(body);
     } else {
       body = addBoxMesh(archGroup, w, h, d, mat, cx, cy, cz);
-      const uv = body.geometry.getAttribute('uv');
-      for (let i = 0; i < uv.count; i++) {
-        const face = Math.floor(i / 8);
-        uv.setXY(i, uv.getX(i) * (face === 0 ? d : w) / 3, uv.getY(i) * (face === 1 ? d : h) / 3);
-      }
     }
+    body.rotation.y = spec.yawRad ?? 0;
+    body.updateMatrix();
     body.name = spec.id;
 
     // Flush architectural relief uses normalized parts inside the source AABB.
@@ -572,8 +451,8 @@ export function buildPreaimMapScene(
         transforms = [];
         detailTransforms.set(material, transforms);
       }
-      transforms.push(new THREE.Matrix4().makeScale(w * width, h * height, d * depth)
-        .setPosition(cx + w * x, cy + h * y, cz + d * z));
+      transforms.push(new THREE.Matrix4().copy(body.matrix).multiply(new THREE.Matrix4().makeScale(w * width, h * height, d * depth)
+        .setPosition(w * x, h * y, d * z)));
     }
     switch (spec.visualArchetype) {
       case 'archway_frame':
@@ -582,7 +461,7 @@ export function buildPreaimMapScene(
         break;
       case 'blast_door':
         for (const x of [-0.45, 0.45]) detail(x, 0, 0, 0.07, 1, 1);
-        detail(0.34, 0.04, 0, 0.11, 0.12, 1, surfaceMaterial('metal', '#EAB308'));
+        detail(0.34, 0.04, 0, 0.11, 0.12, 1, headTickMat);
         break;
       case 'machinery_generator':
         for (let i = 0; i < 4; i++) detail(-0.09, -0.27 + i * 0.12, 0, 0.56, 0.05, 1);
@@ -636,13 +515,13 @@ export function buildPreaimMapScene(
         }
     }
     if (spec.headLineTrim && !octagonal) {
-      const localY = (getFloorElevationAt(route, cx, cz) + PREAIM_PLAYER_EYE_HEIGHT - cy) / h;
+      const localY = (getFloorElevationAt(route, cx, cz, bottomY) + PREAIM_PLAYER_EYE_HEIGHT - cy) / h;
       if (Math.abs(localY) < 0.48) detail(0, localY, 0, 1, 0.016, 1, headTickMat);
     }
 
     if (spec.labelZh && spec.labelEn && !isPerimeter) {
       const lowCover = spec.kind === 'head_glitch' || h <= 1.95;
-      const yaw = spec.labelFacingYawRad ?? facingObserver(cx, cz);
+      const yaw = (spec.labelFacingYawRad ?? facingObserver(cx, cz)) - body.rotation.y;
       const dx = Math.sin(yaw), dz = Math.cos(yaw);
       const faceX = Math.abs(dx) / Math.max(0.25, w) > Math.abs(dz) / Math.max(0.25, d);
       const nx = faceX ? Math.sign(dx) : 0, nz = faceX ? 0 : Math.sign(dz);
@@ -650,9 +529,10 @@ export function buildPreaimMapScene(
       const width = Math.min(1.48, faceSpan, h * 512 / 112);
       const labelHeight = lowCover ? Math.min(0.78, h * 0.55) : 2.45;
       const labelY = Math.min(bottomY + labelHeight, topY - width * (56 / 512));
+      const anchor = new THREE.Vector3(nx * (w / 2 + 0.035), labelY - cy, nz * (d / 2 + 0.035)).applyMatrix4(body.matrix);
       const placard = addFloatingPlacard(spec.labelZh, spec.labelEn,
-        cx + nx * (w / 2 + 0.035), labelY, cz + nz * (d / 2 + 0.035),
-        accentHex, width, Math.atan2(nx, nz));
+        anchor.x, anchor.y, anchor.z,
+        accentHex, width, Math.atan2(nx, nz) + body.rotation.y);
       if (placard) placard.userData.mountId = spec.id;
     }
   }
@@ -733,9 +613,9 @@ export function buildPreaimMapScene(
 
     const ringMat = trackMat(
       new THREE.MeshBasicMaterial({
-        color: '#00E5D0',
+        color: '#0284C7',
         transparent: true,
-        opacity: 0.45,
+        opacity: 0.84,
         side: THREE.DoubleSide,
         depthWrite: false,
       }),
@@ -752,7 +632,7 @@ export function buildPreaimMapScene(
       new THREE.MeshBasicMaterial({
         color: '#38BDF8',
         transparent: true,
-        opacity: 0.72,
+        opacity: 0.84,
         side: THREE.DoubleSide,
         depthWrite: false,
       }),
@@ -767,9 +647,9 @@ export function buildPreaimMapScene(
     // Subtle lateral peek-slice direction strip showing which way to slice out from cover
     const sliceBarMat = trackMat(
       new THREE.MeshBasicMaterial({
-        color: '#00E5D0',
+        color: '#0284C7',
         transparent: true,
-        opacity: 0.38,
+        opacity: 0.84,
         side: THREE.DoubleSide,
         depthWrite: false,
       }),
@@ -800,27 +680,27 @@ export function buildPreaimMapScene(
   // Translucent cyan ghost head sphere (depthTest: false X-ray silhouette so player sees common angle behind cover!)
   const ghostXrayMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: '#22D3EE',
+      color: '#E11D48',
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.84,
       depthTest: false,
       depthWrite: false,
     }),
   );
   const ghostSolidMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: '#00F5D4',
+      color: '#D97706',
       transparent: true,
-      opacity: 0.68,
+      opacity: 0.84,
       depthTest: true,
       depthWrite: false,
     }),
   );
   const ghostRingMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: '#67E8F9',
+      color: '#0EA5E9',
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.84,
       side: THREE.DoubleSide,
       depthTest: false,
       depthWrite: false,
@@ -828,16 +708,16 @@ export function buildPreaimMapScene(
   );
   const corridorBeamMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: '#22D3EE',
+      color: '#E11D48',
       transparent: true,
-      opacity: 0.24,
+      opacity: 0.84,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
     }),
   );
   const peekSpotRingMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: '#00F5D4',
+      color: '#D97706',
       transparent: true,
       opacity: 0.78,
       side: THREE.DoubleSide,
@@ -934,23 +814,23 @@ export function buildPreaimMapScene(
     for (let i = 0; i < waypointVisuals.length; i++) {
       const wv = waypointVisuals[i];
       if (wv.index === currentWaypointIdx) {
-        wv.ringMat.color.set('#00F5D4');
+        wv.ringMat.color.set('#D97706');
         wv.ringMat.opacity = 0.85;
-        wv.chevronMat.color.set('#67E8F9');
-        wv.chevronMat.opacity = 0.95;
-        wv.sliceBarMat.opacity = 0.65;
+        wv.chevronMat.color.set('#0EA5E9');
+        wv.chevronMat.opacity = 0.80;
+        wv.sliceBarMat.opacity = 0.80;
       } else if (wv.index < currentWaypointIdx) {
         wv.ringMat.color.set('#475569');
-        wv.ringMat.opacity = 0.24;
+        wv.ringMat.opacity = 0.80;
         wv.chevronMat.color.set('#64748B');
-        wv.chevronMat.opacity = 0.3;
-        wv.sliceBarMat.opacity = 0.14;
+        wv.chevronMat.opacity = 0.80;
+        wv.sliceBarMat.opacity = 0.80;
       } else {
         wv.ringMat.color.set(accentHex);
-        wv.ringMat.opacity = 0.42;
+        wv.ringMat.opacity = 0.80;
         wv.chevronMat.color.set(accentHex);
-        wv.chevronMat.opacity = 0.56;
-        wv.sliceBarMat.opacity = 0.28;
+        wv.chevronMat.opacity = 0.80;
+        wv.sliceBarMat.opacity = 0.80;
       }
     }
 
@@ -1019,22 +899,15 @@ export function buildPreaimMapScene(
   };
 
   const applySceneColors = (nextScene: SceneSettings): void => {
-    const floorCol = new THREE.Color(nextScene.floorColor);
-    const wallCol = new THREE.Color(nextScene.wallColor);
-    const isBright = getLuminance(wallCol) > 0.52 || getLuminance(floorCol) > 0.55;
-
     for (const mat of surfaceMaterials.values()) {
-      mat.color.set(mat.userData.baseHex).multiplyScalar(isBright ? 1 : 0.85);
-    }
-
-    if (gridMat) {
-      gridMat.color.set(nextScene.gridColor);
+      mat.color.set(mat.userData.baseHex);
+      const map = nextScene.showGrid ? getSurfaceTexture() : null;
+      if (map !== mat.map) {
+        mat.map = map;
+        mat.needsUpdate = true;
+      }
     }
     crossLineMat.color.set(nextScene.crossLineColor);
-
-    for (const m of gridMeshes) {
-      m.visible = nextScene.showGrid;
-    }
     for (const m of crossLineMeshes) {
       m.visible = nextScene.showCrossLine;
     }
@@ -1045,7 +918,7 @@ export function buildPreaimMapScene(
 
   archGroup.updateMatrixWorld(true);
   archGroup.traverseVisible(object => {
-    if (object instanceof THREE.Mesh && !object.material.transparent) envMeshes.push(object);
+    if (object instanceof THREE.Mesh && !object.material.transparent && !object.userData.decorative) envMeshes.push(object);
   });
 
   return {
@@ -1105,250 +978,117 @@ export function buildPreaimMapScene(
 // Pure Geometry & CanvasTexture Generators (Headless-Safe)
 // ============================================================================
 
-type Footprint = Pick<PreaimFloorZoneSpec, 'xRange' | 'zRange'>;
+type FloorPoint = { x: number; z: number };
+type FloorRect = Pick<PreaimFloorZoneSpec, 'xRange' | 'zRange' | 'yawRad'>;
 
-function splitRange(range: readonly [number, number], cuts: readonly (readonly [number, number])[]) {
-  const edges = [...new Set([range[0], ...cuts.flat().filter(v => v > range[0] && v < range[1]), range[1]])]
-    .sort((a, b) => a - b);
-  return edges.slice(1).map((end, i) => [edges[i], end] as const);
-}
-
-function sunkenFootprints(route: PreaimMapRoute): Footprint[] {
-  const result: Footprint[] = route.floorZones.filter(zone => zone.elevationY < route.baseFloorY - 0.01);
+// Successively subtract convex cutouts. Pieces remain convex, even for overlapping rotated pits.
+function baseFloorGeometry(route: PreaimMapRoute): THREE.BufferGeometry {
+  const { xMin, xMax, zMin, zMax } = route.arenaBounds;
+  let pieces: FloorPoint[][] = [[{ x: xMin, z: zMin }, { x: xMin, z: zMax },
+    { x: xMax, z: zMax }, { x: xMax, z: zMin }]];
+  function subtract(rect: FloorRect, xRange = rect.xRange, zRange = rect.zRange) {
+    const c = Math.cos(rect.yawRad ?? 0), s = Math.sin(rect.yawRad ?? 0);
+    const cx = (rect.xRange[0] + rect.xRange[1]) / 2, cz = (rect.zRange[0] + rect.zRange[1]) / 2;
+    const outside: FloorPoint[][] = [];
+    for (let inside of pieces) {
+      for (const axis of ['x', 'z'] as const) {
+        const range = axis === 'x' ? xRange : zRange;
+        for (const sign of [-1, 1]) {
+          const bound = range[sign < 0 ? 0 : 1];
+          const inner: FloorPoint[] = [], outer: FloorPoint[] = [];
+          const distance = (p: FloorPoint) => sign * ((axis === 'x'
+            ? cx + (p.x - cx) * c - (p.z - cz) * s : cz + (p.x - cx) * s + (p.z - cz) * c) - bound);
+          if (inside.every(p => distance(p) <= 0)) continue;
+          if (inside.every(p => distance(p) >= 0)) {
+            outside.push(inside);
+            inside = [];
+            break;
+          }
+          for (let i = 0; i < inside.length; i++) {
+            const a = inside[i], b = inside[(i + 1) % inside.length];
+            const da = distance(a), db = distance(b);
+            if (da <= 0) inner.push(a);
+            if (da >= 0) outer.push(a);
+            if (da * db < 0) {
+              const t = da / (da - db);
+              const cross = { x: a.x + t * (b.x - a.x), z: a.z + t * (b.z - a.z) };
+              inner.push(cross);
+              outer.push(cross);
+            }
+          }
+          if (outer.length >= 3) outside.push(outer);
+          inside = inner;
+        }
+      }
+    }
+    pieces = outside;
+  }
+  for (const zone of route.floorZones) {
+    if (zone.elevationY < route.baseFloorY - 0.01) subtract(zone);
+  }
   for (const ramp of route.ramps) {
     if (Math.min(ramp.yAtMin, ramp.yAtMax) >= route.baseFloorY - 0.01) continue;
-    const axis = ramp.slopeAxis === 'x' ? 'xRange' : 'zRange';
-    const [lo, hi] = ramp[axis];
-    const crossing = lo + (hi - lo) * (route.baseFloorY - ramp.yAtMin) / (ramp.yAtMax - ramp.yAtMin);
-    result.push({
-      ...ramp, [axis]: [ramp.yAtMin > route.baseFloorY ? crossing : lo,
-      ramp.yAtMax > route.baseFloorY ? crossing : hi]
-    });
+    const [lo, hi] = ramp.slopeAxis === 'x' ? ramp.xRange : ramp.zRange;
+    if (Math.max(ramp.yAtMin, ramp.yAtMax) <= route.baseFloorY) {
+      subtract(ramp);
+      continue;
+    }
+    const t = (route.baseFloorY - ramp.yAtMin) / (ramp.yAtMax - ramp.yAtMin);
+    const crossing = lo + (hi - lo) * t;
+    const span = [ramp.yAtMin > route.baseFloorY ? crossing : lo, ramp.yAtMax > route.baseFloorY ? crossing : hi] as const;
+    subtract(ramp, ramp.slopeAxis === 'x' ? span : ramp.xRange, ramp.slopeAxis === 'z' ? span : ramp.zRange);
   }
-  return result;
+  const positions: number[] = [], uv: number[] = [], indices: number[] = [];
+  for (const piece of pieces) {
+    const start = positions.length / 3;
+    for (const p of piece) { positions.push(p.x, 0, p.z); uv.push(p.x, -p.z); }
+    for (let i = 2; i < piece.length; i++) indices.push(start, start + i - 1, start + i);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
 }
 
-const surfaceTextureCache = new Map<string, THREE.CanvasTexture>();
-function getSurfaceTexture(surface: PreaimSurfaceKind, hex: string): THREE.CanvasTexture | null {
-  if (typeof document === 'undefined') return null;
-  const key = surface + hex;
-  const cached = surfaceTextureCache.get(key);
-  if (cached) return cached;
+let studioTexture: THREE.CanvasTexture | null = null;
+function getSurfaceTexture(): THREE.CanvasTexture | null {
+  if (studioTexture || typeof document === 'undefined') return studioTexture;
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 128;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
-  // Neutral grain modulates the material's biome tint.
-  ctx.fillStyle = '#FAFAFA';
+  ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, 128, 128);
-  ctx.fillStyle = 'rgba(35,35,35,0.10)';
-  switch (surface) {
-    case 'brick': case 'sandstone': case 'stone_tile':
-      for (let y = 0, row = 0; y < 128; y += surface === 'brick' ? 16 : 32, row++) {
-        ctx.fillRect(0, y, 128, 1);
-        for (let x = (row % 2) * 16; x < 128; x += 32) ctx.fillRect(x, y, 1, surface === 'brick' ? 16 : 32);
-      }
-      break;
-    case 'container': case 'wood':
-      for (let x = 0; x < 128; x += surface === 'wood' ? 32 : 12) {
-        ctx.fillRect(x, 0, surface === 'wood' ? 1 : 3, 128);
-      }
-      break;
-    case 'concrete': case 'metal':
-      ctx.fillRect(0, 64, 128, 1);
-      for (const x of [8, 120]) ctx.fillRect(x, 58, 2, 2);
-      break;
+  ctx.fillStyle = '#E3E8ED';
+  ctx.fillRect(64, 0, 1, 128);
+  ctx.fillRect(0, 64, 128, 1);
+  ctx.fillStyle = '#B4BEC8';
+  ctx.fillRect(0, 0, 2, 128);
+  ctx.fillRect(0, 0, 128, 2);
+  studioTexture = new THREE.CanvasTexture(canvas);
+  studioTexture.colorSpace = THREE.SRGBColorSpace;
+  studioTexture.wrapS = studioTexture.wrapT = THREE.RepeatWrapping;
+  studioTexture.anisotropy = 4;
+  return studioTexture;
+}
+
+function setBoxMetricUvs(geometry: THREE.BoxGeometry, w: number, h: number, d: number) {
+  const uv = geometry.attributes.uv;
+  for (let i = 0; i < uv.count; i++) {
+    const face = Math.floor(i / 8);
+    uv.setXY(i, uv.getX(i) * (face === 0 ? d : w), uv.getY(i) * (face === 1 ? d : h));
   }
-  ctx.fillStyle = 'rgba(60,60,60,0.055)';
-  for (let i = 0; i < 250; i++) {
-    ctx.fillRect((i * 67 + i * i * 7) % 128, (i * 53 + Math.floor(i / 7) * 13) % 128,
-      surface === 'plaster' || surface === 'wood' ? 8 : 2, surface === 'basalt' ? 3 : 1);
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  surfaceTextureCache.set(key, texture);
-  return texture;
 }
 
-function createZSlopeWedgeGeometry(
-  x0: number,
-  x1: number,
-  z0: number,
-  z1: number,
-  yAtZ0: number,
-  yAtZ1: number,
-  bottomY: number,
-): THREE.BufferGeometry {
-  // 8 vertices of trapezoidal prism spanning [x0..x1] x [z0..z1]
-  const positions = new Float32Array([
-    // Left face (x = x0)
-    x0, bottomY, z0,
-    x0, bottomY, z1,
-    x0, yAtZ1, z1,
-    x0, yAtZ0, z0,
-    // Right face (x = x1)
-    x1, bottomY, z1,
-    x1, bottomY, z0,
-    x1, yAtZ0, z0,
-    x1, yAtZ1, z1,
-    // Top sloped deck
-    x0, yAtZ0, z0,
-    x0, yAtZ1, z1,
-    x1, yAtZ1, z1,
-    x1, yAtZ0, z0,
-    // Front face (z = z1)
-    x0, bottomY, z1,
-    x1, bottomY, z1,
-    x1, yAtZ1, z1,
-    x0, yAtZ1, z1,
-    // Back face (z = z0)
-    x1, bottomY, z0,
-    x0, bottomY, z0,
-    x0, yAtZ0, z0,
-    x1, yAtZ0, z0,
-  ]);
-  const indices = [
-    0, 1, 2, 0, 2, 3,
-    4, 5, 6, 4, 6, 7,
-    8, 9, 10, 8, 10, 11,
-    12, 13, 14, 12, 14, 15,
-    16, 17, 18, 16, 18, 19,
-  ];
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return geo;
-}
-
-function createXSlopeWedgeGeometry(
-  x0: number,
-  x1: number,
-  z0: number,
-  z1: number,
-  yAtX0: number,
-  yAtX1: number,
-  bottomY: number,
-): THREE.BufferGeometry {
-  const positions = new Float32Array([
-    // Front face (z = z1)
-    x0, bottomY, z1,
-    x1, bottomY, z1,
-    x1, yAtX1, z1,
-    x0, yAtX0, z1,
-    // Back face (z = z0)
-    x1, bottomY, z0,
-    x0, bottomY, z0,
-    x0, yAtX0, z0,
-    x1, yAtX1, z0,
-    // Top sloped deck
-    x0, yAtX0, z0,
-    x0, yAtX0, z1,
-    x1, yAtX1, z1,
-    x1, yAtX1, z0,
-    // Left face (x = x0)
-    x0, bottomY, z0,
-    x0, bottomY, z1,
-    x0, yAtX0, z1,
-    x0, yAtX0, z0,
-    // Right face (x = x1)
-    x1, bottomY, z1,
-    x1, bottomY, z0,
-    x1, yAtX1, z0,
-    x1, yAtX1, z1,
-  ]);
-  const indices = [
-    0, 1, 2, 0, 2, 3,
-    4, 5, 6, 4, 6, 7,
-    8, 9, 10, 8, 10, 11,
-    12, 13, 14, 12, 14, 15,
-    16, 17, 18, 16, 18, 19,
-  ];
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return geo;
-}
-
-function scalePlaneUv(geo: THREE.PlaneGeometry, scaleX: number, scaleY: number): void {
+function scalePlaneUv(geo: THREE.PlaneGeometry, scaleX: number, scaleY: number, offsetX = 0, offsetY = 0): void {
   const uv = geo.attributes.uv;
   if (!uv) return;
   for (let i = 0; i < uv.count; i++) {
-    uv.setXY(i, uv.getX(i) * scaleX, uv.getY(i) * scaleY);
+    uv.setXY(i, uv.getX(i) * scaleX + offsetX, uv.getY(i) * scaleY + offsetY);
   }
   uv.needsUpdate = true;
-}
-
-const tmpRgb = { r: 0, g: 0, b: 0 };
-function getLuminance(color: THREE.Color): number {
-  color.getRGB(tmpRgb, THREE.SRGBColorSpace);
-  return tmpRgb.r * 0.299 + tmpRgb.g * 0.587 + tmpRgb.b * 0.114;
-}
-
-function createTacticalGridTexture(size: number, lineWidth: number): THREE.CanvasTexture | null {
-  if (typeof document === 'undefined') return null;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
-
-  ctx.fillStyle = '#000000';
-  ctx.fillRect(0, 0, size, size);
-
-  ctx.strokeStyle = '#565656';
-  ctx.lineWidth = Math.max(1, lineWidth * 0.5);
-  ctx.beginPath();
-  ctx.moveTo(size * 0.5, 0);
-  ctx.lineTo(size * 0.5, size);
-  ctx.moveTo(0, size * 0.5);
-  ctx.lineTo(size, size * 0.5);
-  ctx.stroke();
-
-  ctx.strokeStyle = '#FFFFFF';
-  ctx.lineWidth = lineWidth * 1.4;
-  ctx.strokeRect(0, 0, size, size);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.anisotropy = 4;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-function createRampDeckTexture(
-  width: number,
-  height: number,
-  accentHex: string,
-): THREE.CanvasTexture | null {
-  if (typeof document === 'undefined') return null;
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
-
-  ctx.fillStyle = '#283340';
-  ctx.fillRect(0, 0, width, height);
-
-  for (let y = 0; y < height; y += 32) {
-    ctx.fillStyle = 'rgba(11, 17, 24, 0.45)';
-    ctx.fillRect(0, y, width, 6);
-    ctx.fillStyle = 'rgba(203, 213, 225, 0.16)';
-    ctx.fillRect(0, y + 6, width, 3);
-  }
-
-  ctx.fillStyle = accentHex;
-  ctx.globalAlpha = 0.34;
-  ctx.fillRect(0, 0, width, 8);
-  ctx.globalAlpha = 1;
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  tex.needsUpdate = true;
-  return tex;
 }
 
 function drawCalloutPlacardCanvas(

@@ -20,7 +20,14 @@ type Point = { x: number; y: number; z: number };
 export function verifySegmentHitsCover(from: Vec3Like, to: Vec3Like, box: AabbLike): boolean {
   const a = toVec3Obj(from), b = toVec3Obj(to);
   const faceDistances = (p: Point) => {
-    const { min, max } = box;
+    let { min, max } = box;
+    if (box.center && box.halfSize && box.yawRad) {
+      const dx = p.x - box.center.x, dz = p.z - box.center.z;
+      const c = Math.cos(box.yawRad), s = Math.sin(box.yawRad);
+      p = { x: dx * c - dz * s, y: p.y - box.center.y, z: dx * s + dz * c };
+      max = box.halfSize;
+      min = { x: -max.x, y: -max.y, z: -max.z };
+    }
     const faces = [p.x - min.x, max.x - p.x, p.y - min.y, max.y - p.y, p.z - min.z, max.z - p.z];
     if (box.octagonalCut) {
       for (const x of [p.x - min.x, max.x - p.x]) {
@@ -67,12 +74,12 @@ export function assertAuthenticRouteInvariants(route: PreaimMapRoute, minClearan
   for (const box of route.boxes.filter(b => b.id.endsWith('-lintel'))) {
     expect(box.solidCover, box.id).toBe(true);
     expect(box.minimapRole, box.id).toBe('roof');
-    const floor = getFloorElevationAt(route, box.center[0], box.center[2]);
+    const floor = getFloorElevationAt(route, box.center[0], box.center[2], box.center[1] - box.size[1] / 2);
     expect(box.center[1] - box.size[1] / 2 - floor + 1e-8, box.id).toBeGreaterThanOrEqual(2.35);
   }
   const boxes = computeRouteCoverBoxes(route);
   const checkFloor = ([x, y, z]: readonly number[]) => {
-    expect(y).toBeCloseTo(getFloorElevationAt(route, x, z), 4);
+    expect(y).toBeCloseTo(getFloorElevationAt(route, x, z, y), 4);
     for (const box of boxes) {
       if (box.max.y <= y + 0.36 || box.min.y >= y + 1.72) continue;
       expect(coverFootprintDistance(box, x, z) + 1e-8, route.id + ' clearance at ' + [x, y, z]).toBeGreaterThanOrEqual(minClearance);
@@ -101,8 +108,8 @@ export function assertAuthenticRouteInvariants(route: PreaimMapRoute, minClearan
         Math.max(0, b.min.y - head.y, head.y - b.max.y));
       expect(distance, angle.id + ' head clearance').toBeGreaterThanOrEqual(0.13);
     }
-    const safe = getPlayerEyeAt(route, angle.safePos[0], angle.safePos[2]);
-    const peek = getPlayerEyeAt(route, angle.peekPos[0], angle.peekPos[2]);
+    const safe = getPlayerEyeAt(route, angle.safePos[0], angle.safePos[2], false, angle.safePos[1]);
+    const peek = getPlayerEyeAt(route, angle.peekPos[0], angle.peekPos[2], false, angle.peekPos[1]);
     for (const [j, defender] of route.angles.entries()) {
       if (j < i) continue;
       const target = getDefenderHeadPosition(defender);
@@ -122,14 +129,14 @@ export function assertAuthenticRouteInvariants(route: PreaimMapRoute, minClearan
   for (const probe of route.overPeekProbes) {
     bilingual(probe.descriptionZh, probe.descriptionEn);
     checkFloor(probe.wideFloorPos);
-    const [x, , z] = probe.wideFloorPos;
-    expect(evaluateOverPeekExposure(getPlayerEyeAt(route, x, z),
+    const [x, y, z] = probe.wideFloorPos;
+    expect(evaluateOverPeekExposure(getPlayerEyeAt(route, x, z, false, y),
       route.angles.slice(probe.unclearedStartIndex), boxes).count).toBeGreaterThanOrEqual(2);
   }
   const scene = buildPreaimMapScene(route, DEFAULT_SETTINGS.scene);
   try {
-    expect(scene.coverBoxes.map(b => [b.min.toArray(), b.max.toArray(), b.octagonalCut])).toEqual(
-      boxes.map(b => [[b.min.x, b.min.y, b.min.z], [b.max.x, b.max.y, b.max.z], b.octagonalCut]));
+    expect(scene.coverBoxes.map(b => [b.min.toArray(), b.max.toArray(), b.octagonalCut, b.yawRad, b.center, b.halfSize])).toEqual(
+      boxes.map(b => [[b.min.x, b.min.y, b.min.z], [b.max.x, b.max.y, b.max.z], b.octagonalCut, b.yawRad, b.center, b.halfSize]));
   } finally {
     scene.dispose();
   }

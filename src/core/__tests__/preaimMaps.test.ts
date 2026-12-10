@@ -29,6 +29,12 @@ import {
   getPreaimRouteById,
   getPreaimRoutesForMap,
   PREAIM_MAPS,
+  PREAIM_BIOMES,
+  PREAIM_STANDARD_GREYBOX,
+  getPreaimVoidBarriers,
+  hasWalkableFloorAt,
+  minWalkableFloorY,
+  coverFootprintDistance,
   PREAIM_PLAYER_EYE_HEIGHT,
   PREAIM_ROUTES,
   segmentIntersectsAabb,
@@ -202,6 +208,57 @@ describe('decomposePreaimError & getFloorElevationAt Math', () => {
     expect(flatAtHeaven.horizDeg).toBeCloseTo(0, 4);
   });
 
+  it('keeps a bright standard wall, roof and cover palette under the default dark settings', () => {
+    const studio = PREAIM_STANDARD_GREYBOX;
+    expect(PREAIM_BIOMES.abyss.environment).toBe('open_sky');
+    expect(PREAIM_BIOMES.abyss.skyHex).toBe(studio.skyHex);
+    const route = {
+      ...getPreaimRouteById('abyss-a-attack'), carvedFloorOnly: true, ramps: [], roofRects: [],
+      floorZones: [{ id: 'plant', xRange: [-1, 1], zRange: [-1, 1], elevationY: -2, plantZone: true }] as const,
+      boxes: Object.entries({
+        wall: ['wall', studio.wallHex], 'door-lintel': ['trim', studio.secondaryWallHex],
+        crate: ['crate', studio.tallCoverHex], sill: ['head_glitch', studio.lowCoverHex],
+      } as const).map(([id, [kind, color]]) => ({
+        id, kind, color, size: [1, 0.2, 1] as const, center: [0, 3, 0] as const, accentHex: '#000000',
+      })),
+    };
+    const scene = buildPreaimMapScene(route, DEFAULT_SETTINGS.scene);
+    try {
+      for (const { id, color } of [...route.boxes, { id: 'plant', color: studio.plantZoneHex }]) {
+        const mesh = scene.group.getObjectByName(id) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+        expect(mesh.material.color.getHexString()).toBe(color.slice(1).toLowerCase());
+      }
+      const mist = scene.group.getObjectByName('chasm-mist')!;
+      expect(mist.position.y).toBe(-11.5);
+      expect(scene.envMeshes).not.toContain(mist);
+      const ray = new THREE.Raycaster(new THREE.Vector3(4, 10, 4), new THREE.Vector3(0, -1, 0));
+      expect(ray.intersectObjects(scene.envMeshes)).toHaveLength(0);
+    } finally { scene.dispose(); }
+  });
+
+  it('resolves bridge air, ramp seams and partial cliff openings at their actual height', () => {
+    const route: PreaimMapRoute = {
+      ...PREAIM_ROUTES[0], carvedFloorOnly: true, boxes: [], roofRects: [],
+      floorZones: [
+        { id: 'apron', xRange: [-4, 0], zRange: [-2, 2], elevationY: 0 },
+        { id: 'bridge', xRange: [2, 6], zRange: [-0.8, 0.8], elevationY: 1, slabThickness: 0.3, layer: 1 },
+      ],
+      ramps: [{ id: 'approach', xRange: [0, 2], zRange: [-0.8, 0.8], slopeAxis: 'x', yAtMin: 0, yAtMax: 1 }],
+    };
+    expect(getFloorElevationAt(route, 3, 0, 0)).toBe(minWalkableFloorY(route) - 10);
+    expect(getFloorElevationAt(route, 3, 0, 1)).toBe(1);
+    expect(hasWalkableFloorAt(route, 3, 2)).toBe(false);
+    const barriers = getPreaimVoidBarriers(route);
+    const blocked = (x: number, z: number) => barriers.some(b => coverFootprintDistance(b, x, z) < 0);
+    expect(blocked(0.04, 1)).toBe(true);
+    expect(blocked(0.04, 0)).toBe(false);
+    expect(blocked(2.04, 0)).toBe(false);
+    expect(blocked(3, 0.84)).toBe(true);
+    const rotated = { ...route, ramps: [{ ...route.ramps[0], yawRad: Math.PI / 2 }] };
+    expect(getFloorElevationAt(rotated, 1, -0.9)).toBeCloseTo(0.95);
+    expect(getFloorElevationAt(rotated, 1, 0.9)).toBeCloseTo(0.05);
+  });
+
   it('renders both ramp axes at the same endpoint heights as movement', () => {
     for (const slopeAxis of ['x', 'z'] as const) {
       for (const rise of [-2, 2]) {
@@ -251,6 +308,27 @@ describe('decomposePreaimError & getFloorElevationAt Math', () => {
     } finally { handle.dispose(); }
   });
 
+  it('cuts a rotated sunken pit out of the base sheet and shares its retaining walls with LOS', () => {
+    const yaw = Math.PI / 4;
+    const route: PreaimMapRoute = {
+      ...PREAIM_ROUTES[0], roofRects: [], ramps: [], boxes: [],
+      floorZones: [{ id: 'angled-pit', xRange: [-3, 3], zRange: [-1, 1], elevationY: -1, yawRad: yaw }],
+    };
+    const scene = buildPreaimMapScene(route, DEFAULT_SETTINGS.scene);
+    try {
+      const inside = new THREE.Vector3(2, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+      const outside = new THREE.Vector3(2, 0, 0.95);
+      for (const [p, expected] of [[inside, -1], [outside, 0]] as const) {
+        expect(getFloorElevationAt(route, p.x, p.z)).toBe(expected);
+        const ray = new THREE.Raycaster(new THREE.Vector3(p.x, 2, p.z), new THREE.Vector3(0, -1, 0));
+        expect(ray.intersectObjects(scene.envMeshes)[0].point.y).toBeCloseTo(expected, 5);
+      }
+      const eye = new THREE.Vector3(0, -0.5, 0), normal = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+      expect(hasLineOfSight(eye, eye.clone().addScaledVector(normal, 2), scene.coverBoxes)).toBe(false);
+      expect(new THREE.Raycaster(eye, normal).intersectObjects(scene.envMeshes)[0].distance).toBeCloseTo(1, 5);
+    } finally { scene.dispose(); }
+  });
+
   it('matches compound portal, room, tier, truck and pillar silhouettes to their solid AABBs', () => {
     const origin = [0, 1, 0] as const;
     for (const axis of ['x', 'z'] as const) {
@@ -259,7 +337,7 @@ describe('decomposePreaimError & getFloorElevationAt Math', () => {
         ? [[offset, 2.5, -6], [offset, 2.5, 6]] as const : [[-6, 2.5, offset], [6, 2.5, offset]] as const;
       for (const build of [createArchwayPortalBoxes, createHollowTubeContainerBoxes]) {
         const parts = build(opts);
-        const boxes = computeRouteCoverBoxes({ ...PREAIM_ROUTES[0], floorZones: [], boxes: parts });
+        const boxes = computeRouteCoverBoxes({ ...PREAIM_ROUTES[0], floorZones: [], roofRects: [], boxes: parts });
         expect(boxes).toHaveLength(3);
         expect(hasLineOfSight(...through(0), boxes)).toBe(true);
         expect(hasLineOfSight(...through(1.28), boxes)).toBe(false);
@@ -279,7 +357,7 @@ describe('decomposePreaimError & getFloorElevationAt Math', () => {
     }
     const opts = { id: 'landmark', origin };
     const cover = (boxes: ReturnType<typeof createVehicleTruckBoxes>) =>
-      computeRouteCoverBoxes({ ...PREAIM_ROUTES[0], floorZones: [], boxes });
+      computeRouteCoverBoxes({ ...PREAIM_ROUTES[0], floorZones: [], roofRects: [], boxes });
     const pyramid = cover(createSteppedPyramidBoxes(opts));
     expect(pyramid).toHaveLength(3);
     expect(hasLineOfSight([1.3, 1.5, -5], [1.3, 1.5, 5], pyramid)).toBe(false);
@@ -319,7 +397,7 @@ describe('decomposePreaimError & getFloorElevationAt Math', () => {
         expect(label.userData.placardText).toBe('Door');
         expect(placards.userData.placardTexts.join(' ')).not.toMatch(CJK_REGEX);
         scene.updateSceneColors({ ...DEFAULT_SETTINGS.scene, floorColor: '#FFFFFF', wallColor: '#FFFFFF' });
-        expect(wall.material.color.getHexString()).toBe('c9bba6');
+        expect(wall.material.color.getHexString()).toBe('dce3ec');
       } finally { scene.dispose(); }
       expect(disposed).not.toHaveBeenCalled();
       const next = buildPreaimMapScene(route, DEFAULT_SETTINGS.scene);
@@ -334,17 +412,18 @@ describe('decomposePreaimError & getFloorElevationAt Math', () => {
   });
 
   it('draws the live camera cone, caches the open portal footprint and conceals exam angles', () => {
-    const floor = { scale: vi.fn(), fillRect: vi.fn(), strokeRect: vi.fn(), setLineDash: vi.fn() };
+    const floor = { save: vi.fn(), restore: vi.fn(), rotate: vi.fn(), translate: vi.fn(), scale: vi.fn(), fillRect: vi.fn(), strokeRect: vi.fn(), setLineDash: vi.fn() };
     const layer = { getContext: () => floor };
     const createElement = vi.fn(() => layer);
     vi.stubGlobal('document', { createElement });
     try {
       const route = {
-        ...PREAIM_ROUTES[0], boxes: createArchwayPortalBoxes({ id: 'arch', origin: [0, 0, 0] }),
+        ...PREAIM_ROUTES[0], arenaBounds: { xMin: -10, xMax: 10, zMin: -16, zMax: 16, ceilingY: 6 },
+        boxes: createArchwayPortalBoxes({ id: 'arch', origin: [0, 0, 0] }),
         ramps: [], floorZones: []
       };
       const paint = {
-        setTransform: vi.fn(), clearRect: vi.fn(), drawImage: vi.fn(), beginPath: vi.fn(),
+        setTransform: vi.fn(), fillRect: vi.fn(), clearRect: vi.fn(), drawImage: vi.fn(), beginPath: vi.fn(),
         moveTo: vi.fn(), arc: vi.fn(), closePath: vi.fn(), fill: vi.fn(), fillText: vi.fn()
       };
       const ctx = paint as unknown as CanvasRenderingContext2D;

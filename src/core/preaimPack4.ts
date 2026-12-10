@@ -1,3 +1,4 @@
+import { getFloorElevationAt as getShardFloorElevationAt, computeBoxAndFloorSlabs, computeRouteCoverBoxes } from './preaimTypes';
 import type { AppLanguage } from './types';
 import type {
   PreaimSide,
@@ -73,10 +74,6 @@ export interface PreaimShardRoute extends PreaimMapRoute {
 // Pure Coordinate, Elevation & Kay-Kajiya Slab Sightline Helpers
 // ============================================================================
 
-function normalizeZero(v: number): number {
-  return Math.abs(v) < 1e-12 ? 0 : v;
-}
-
 function facingToward(
   targetPos: readonly [number, number, number],
   peekPos: readonly [number, number, number],
@@ -104,7 +101,7 @@ export function getTargetHeadPosition(angle: PreaimDefenderAngle): {
   };
 }
 
-export { segmentIntersectsAabb, hasLineOfSight, isSolidCoverBox, computeRouteCoverBoxes as computeShardRouteCoverBoxes } from './preaimTypes';
+export { segmentIntersectsAabb, hasLineOfSight, isSolidCoverBox } from './preaimTypes';
 
 export function evaluateOverPeekExposure(
   eyePos: Vec3Like,
@@ -127,32 +124,12 @@ export function evaluateOverPeekExposure(
   };
 }
 
-export function getShardFloorElevationAt(
-  route: Pick<PreaimShardRoute, 'floorZones' | 'ramps' | 'baseFloorY'>, x: number, z: number,
-): number {
-  for (let i = 0; i < route.ramps.length; i++) {
-    const r = route.ramps[i];
-    if (x >= r.xRange[0] && x <= r.xRange[1] && z >= r.zRange[0] && z <= r.zRange[1]) {
-      if (r.slopeAxis === 'z') {
-        const span = r.zRange[1] - r.zRange[0];
-        const t = span > 1e-6 ? Math.max(0, Math.min(1, (z - r.zRange[0]) / span)) : 0;
-        return normalizeZero(r.yAtMin + t * (r.yAtMax - r.yAtMin));
-      }
-      const span = r.xRange[1] - r.xRange[0];
-      const t = span > 1e-6 ? Math.max(0, Math.min(1, (x - r.xRange[0]) / span)) : 0;
-      return normalizeZero(r.yAtMin + t * (r.yAtMax - r.yAtMin));
-    }
-  }
-
-  for (let i = route.floorZones.length - 1; i >= 0; i--) {
-    const zf = route.floorZones[i];
-    if (x >= zf.xRange[0] && x <= zf.xRange[1] && z >= zf.zRange[0] && z <= zf.zRange[1]) {
-      return normalizeZero(zf.elevationY);
-    }
-  }
-
-  return normalizeZero(route.baseFloorY);
+/** Legacy shard consumers enumerate authored boxes and terraces. Runtime scenes use all route solids. */
+export function computeShardRouteCoverBoxes(route: PreaimShardRoute) {
+  return route.carvedFloorOnly ? computeRouteCoverBoxes(route) : computeBoxAndFloorSlabs(route);
 }
+
+export { getShardFloorElevationAt };
 
 export function formatPreaimSideLabel(side: PreaimSide, lang: AppLanguage): string {
   if (lang === 'en-US') {

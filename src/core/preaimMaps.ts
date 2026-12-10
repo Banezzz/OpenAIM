@@ -11,7 +11,6 @@ import type {
   PreaimStance,
   Vec3Like,
   AabbLike,
-  AabbBox,
   PreaimDefenderAngle,
   PreaimMapMeta,
   PreaimMapRoute,
@@ -20,8 +19,6 @@ import type {
 } from './preaimTypes';
 import {
   hasLineOfSight, toVec3Obj,
-  PREAIM_PLAYER_EYE_HEIGHT,
-  PREAIM_PLAYER_CROUCH_EYE_HEIGHT,
   PREAIM_BOT_STANDING_HEAD_OFFSET,
   PREAIM_BOT_CROUCH_HEAD_OFFSET,
 } from './preaimTypes';
@@ -64,23 +61,6 @@ export function getDefenderHeadPosition(angle: PreaimDefenderAngle): {
     x: angle.position[0],
     y: angle.position[1] + getDefenderHeadOffsetY(angle.stance),
     z: angle.position[2],
-  };
-}
-
-/**
- * Computes attacker standing/crouching 3D eye coordinate on a route at horizontal `(x, z)`.
- */
-export function getPlayerEyeAt(
-  route: PreaimMapRoute,
-  x: number,
-  z: number,
-  crouched = false,
-): { x: number; y: number; z: number } {
-  const floorY = getFloorElevationAt(route, x, z);
-  return {
-    x,
-    y: floorY + (crouched ? PREAIM_PLAYER_CROUCH_EYE_HEIGHT : PREAIM_PLAYER_EYE_HEIGHT),
-    z,
   };
 }
 
@@ -155,62 +135,6 @@ export function decomposePreaimError(
     horizDeg,
     vertDeg,
   };
-}
-
-/**
- * Computes exact walkable floor/ramp/platform Y elevation (meters) under world `(x, z)`
- * so player `WASD` movement climbs sloped ramps and enters sunken pits smoothly.
- */
-export function getPreaimFloorSurface(route: PreaimMapRoute, x: number, z: number) {
-  const contains = (rect: { xRange: readonly [number, number]; zRange: readonly [number, number] }) =>
-    x >= rect.xRange[0] && x <= rect.xRange[1] && z >= rect.zRange[0] && z <= rect.zRange[1];
-  for (const ramp of route.ramps) {
-    if (contains(ramp)) return ramp;
-  }
-  for (let i = route.floorZones.length - 1; i >= 0; i--) {
-    if (contains(route.floorZones[i])) return route.floorZones[i];
-  }
-  return undefined;
-}
-
-const routeRims = new WeakMap<PreaimMapRoute, AabbBox[]>();
-
-/** Movement-only barriers. Overlaid bridge decks and ramps carve openings in a chasm. */
-export function getPreaimVoidBarriers(route: PreaimMapRoute): readonly AabbBox[] {
-  const cached = routeRims.get(route);
-  if (cached) return cached;
-  const barriers: AabbBox[] = [];
-  const surfaces = [...route.floorZones, ...route.ramps];
-  for (const zone of route.floorZones) {
-    if (zone.walkable !== false) continue;
-    const cuts = (axis: 'xRange' | 'zRange') => {
-      const [lo, hi] = zone[axis];
-      return [...new Set([lo, hi, ...surfaces.flatMap(s => s[axis]).filter(v => lo < v && v < hi)])]
-        .sort((a, b) => a - b);
-    };
-    const xs = cuts('xRange'), zs = cuts('zRange');
-    for (let i = 1; i < xs.length; i++) {
-      for (let j = 1; j < zs.length; j++) {
-        if (getPreaimFloorSurface(route, (xs[i - 1] + xs[i]) / 2, (zs[j - 1] + zs[j]) / 2) !== zone) continue;
-        barriers.push({
-          min: { x: xs[i - 1], y: -Infinity, z: zs[j - 1] },
-          max: { x: xs[i], y: Infinity, z: zs[j] },
-        });
-      }
-    }
-  }
-  routeRims.set(route, barriers);
-  return barriers;
-}
-
-export function getFloorElevationAt(route: PreaimMapRoute, x: number, z: number): number {
-  const surface = getPreaimFloorSurface(route, x, z);
-  if (!surface) return route.baseFloorY;
-  if ('elevationY' in surface) return normalizeZero(surface.elevationY);
-  const alongX = surface.slopeAxis === 'x';
-  const [lo, hi] = alongX ? surface.xRange : surface.zRange;
-  const t = hi > lo ? ((alongX ? x : z) - lo) / (hi - lo) : 0;
-  return normalizeZero(surface.yAtMin + t * (surface.yAtMax - surface.yAtMin));
 }
 
 /**

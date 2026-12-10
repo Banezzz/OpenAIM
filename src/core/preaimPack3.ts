@@ -1,3 +1,4 @@
+import { getFloorElevationAt } from './preaimTypes';
 import { hasLineOfSight, createArchwayPortalBoxes, createOctagonalPillarBoxes } from './preaimTypes';
 import type { PreaimFloorZoneSpec, PreaimRampSpec, PreaimRoofRectSpec, Vec3Tuple } from './preaimTypes';
 import type { AppLanguage } from './types';
@@ -32,8 +33,6 @@ export type {
   OverPeekEvaluation,
 } from './preaimTypes';
 import {
-  PREAIM_PLAYER_EYE_HEIGHT as PREAIM_PACK3_PLAYER_EYE_HEIGHT,
-  PREAIM_PLAYER_CROUCH_EYE_HEIGHT as PREAIM_PACK3_PLAYER_CROUCH_EYE_HEIGHT,
   PREAIM_BOT_STANDING_HEAD_OFFSET as PREAIM_PACK3_BOT_STANDING_HEAD_OFFSET,
   PREAIM_BOT_CROUCH_HEAD_OFFSET as PREAIM_PACK3_BOT_CROUCH_HEAD_OFFSET,
 } from './preaimTypes';
@@ -70,10 +69,6 @@ export interface PreaimShardRoute extends PreaimMapRoute {
 // Pure Coordinate, Elevation & Kay-Kajiya Slab Sightline Helpers
 // ============================================================================
 
-function normalizeZero(v: number): number {
-  return Math.abs(v) < 1e-12 ? 0 : v;
-}
-
 function facingToward(
   targetBasePos: readonly [number, number, number],
   peekPos: readonly [number, number, number],
@@ -101,46 +96,9 @@ export function getDefenderHeadPosition(angle: PreaimDefenderAngle): {
   };
 }
 
-export function getFloorElevationAt(route: Pick<PreaimShardRoute, 'ramps' | 'floorZones' | 'baseFloorY'>, x: number, z: number): number {
-  for (let i = 0; i < route.ramps.length; i++) {
-    const r = route.ramps[i];
-    if (x >= r.xRange[0] && x <= r.xRange[1] && z >= r.zRange[0] && z <= r.zRange[1]) {
-      if (r.slopeAxis === 'z') {
-        const span = r.zRange[1] - r.zRange[0];
-        const t = span > 1e-6 ? Math.max(0, Math.min(1, (z - r.zRange[0]) / span)) : 0;
-        return normalizeZero(r.yAtMin + t * (r.yAtMax - r.yAtMin));
-      }
-      const span = r.xRange[1] - r.xRange[0];
-      const t = span > 1e-6 ? Math.max(0, Math.min(1, (x - r.xRange[0]) / span)) : 0;
-      return normalizeZero(r.yAtMin + t * (r.yAtMax - r.yAtMin));
-    }
-  }
+export { getFloorElevationAt };
 
-  for (let i = route.floorZones.length - 1; i >= 0; i--) {
-    const zf = route.floorZones[i];
-    if (x >= zf.xRange[0] && x <= zf.xRange[1] && z >= zf.zRange[0] && z <= zf.zRange[1]) {
-      return normalizeZero(zf.elevationY);
-    }
-  }
-
-  return normalizeZero(route.baseFloorY);
-}
-
-export function getPlayerEyeAt(
-  route: PreaimShardRoute,
-  x: number,
-  z: number,
-  crouched = false,
-): { x: number; y: number; z: number } {
-  const floorY = getFloorElevationAt(route, x, z);
-  return {
-    x,
-    y:
-      floorY +
-      (crouched ? PREAIM_PACK3_PLAYER_CROUCH_EYE_HEIGHT : PREAIM_PACK3_PLAYER_EYE_HEIGHT),
-    z,
-  };
-}
+export { getPlayerEyeAt } from './preaimTypes';
 
 export { segmentIntersectsAabb, hasLineOfSight, isSolidCoverBox, computeRouteCoverBoxes } from './preaimTypes';
 

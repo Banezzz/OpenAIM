@@ -6,7 +6,8 @@ import { ModalShell } from '../../components/common/ModalShell';
 import { PreaimRouteBar } from '../../components/common/PreaimRouteBar';
 import { SettingsModal } from '../../components/modals/settings/SettingsModal';
 import { ViewportHud } from '../../components/shell/ViewportHud';
-import { computeRouteCoverBoxes, hasLineOfSight } from '../preaimMaps';
+import { verifySegmentHitsCover } from './preaimInvariants';
+import { computeRouteCoverBoxes, hasLineOfSight, coverFootprintDistance, getFloorElevationAt, type PreaimMapRoute } from '../preaimMaps';
 import { AimEngine } from '../../engine/AimEngine';
 import { buildPreaimMapScene } from '../../engine/PreaimMapBuilder';
 import { SceneBuilder } from '../../engine/SceneBuilder';
@@ -269,6 +270,84 @@ function withRunningRoute(id: PreaimRouteId, run: (dom: HeadlessDomHarness, engi
 }
 
 describe('Pre-Aim route movement, shooting and visible geometry', () => {
+  it('walks through Hell under a thin Heaven deck without capturing its waypoint', () => {
+    withRunningRoute('ascent-a-main', (dom, engine) => {
+      const base = getPreaimRouteById('ascent-a-main');
+      const route: PreaimMapRoute = {
+        ...base, carvedFloorOnly: true, boxes: [], roofRects: [], ramps: [],
+        floorZones: [
+          { id: 'hell', xRange: [-4, 4], zRange: [-12, -2], elevationY: 0, layer: 0 },
+          { id: 'heaven', xRange: [-2, 2], zRange: [-10, -7], elevationY: 3.05, layer: 1, slabThickness: 0.28 },
+        ],
+        waypoints: [
+          { ...base.waypoints[0], position: [0, 0, -4], index: 0 },
+          { ...base.waypoints[1], position: [0, 3.05, -8], index: 1 },
+        ],
+      };
+      const state = engine as unknown as {
+        playerPos: THREE.Vector3; sceneBuilder: SceneBuilder; preaimActiveWaypointIdx: number; yawRad: number;
+      };
+      state.sceneBuilder.setPreaimRoute(route, DEFAULT_SETTINGS.scene);
+      const boxes = state.sceneBuilder.getCoverBoxes();
+      expect(getFloorElevationAt(route, 0, -8, 0)).toBe(0);
+      expect(getFloorElevationAt(route, 0, -8, 3.05)).toBe(3.05);
+      expect(hasLineOfSight([0, 1.58, -4], [0, 1.58, -10], boxes)).toBe(true);
+      expect(hasLineOfSight([0, 1.58, -8], [0, 4.5, -8], boxes)).toBe(false);
+      const vertical = new THREE.Raycaster(new THREE.Vector3(0, 1.58, -8), new THREE.Vector3(0, 1, 0));
+      expect(vertical.intersectObjects(state.sceneBuilder.getEnvironmentMeshes())[0].point.y).toBeCloseTo(2.77, 5);
+      state.playerPos.set(0, 0, -6);
+      state.yawRad = 0;
+      dom.dispatchWindow('keydown', { code: 'KeyW' });
+      dom.tickFrames(30);
+      expect(state.playerPos.z).toBeLessThan(-7.5);
+      expect(state.playerPos.y).toBe(0);
+      expect(state.preaimActiveWaypointIdx).toBe(0);
+      state.playerPos.set(0, 3.05, -8);
+      dom.tickFrames(1);
+      expect(state.preaimActiveWaypointIdx).toBe(1);
+    });
+  });
+
+  it('matches analytical, mesh, decal and player circle contact on a rotated wall', () => {
+    withRunningRoute('ascent-a-main', (dom, engine) => {
+      const yaw = Math.PI / 4;
+      const wall = { id: 'angled-wall', kind: 'wall', size: [5, 4, 0.5], center: [1, 2, -8], yawRad: yaw } as const;
+      const route: PreaimMapRoute = { ...getPreaimRouteById('ascent-a-main'), boxes: [wall], ramps: [], floorZones: [], roofRects: [] };
+      const state = engine as unknown as {
+        sceneBuilder: SceneBuilder; playerPos: THREE.Vector3; yawRad: number;
+        raycastCoverBoxes(p: THREE.Vector3, d: THREE.Vector3, far: number): { normal: THREE.Vector3; dist: number };
+      };
+      state.sceneBuilder.setPreaimRoute(route, DEFAULT_SETTINGS.scene);
+      const [box] = state.sceneBuilder.getCoverBoxes();
+      const normal = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+      const tangent = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+      const point = new THREE.Vector3(1, 1.5, -8).addScaledVector(tangent, 0.7);
+      const start = point.clone().addScaledVector(normal, 2);
+      const dir = normal.clone().negate();
+      const end = point.clone().addScaledVector(normal, -2);
+      expect(hasLineOfSight(start, end, [box])).toBe(false);
+      expect(verifySegmentHitsCover(start, end, box)).toBe(true);
+      const inFront = start.clone().addScaledVector(dir, 1.74);
+      expect(hasLineOfSight(start, inFront, [box])).toBe(true);
+      expect(verifySegmentHitsCover(start, inFront, box)).toBe(false);
+      const rendered = new THREE.Raycaster(start, dir).intersectObjects(state.sceneBuilder.getEnvironmentMeshes())[0];
+      expect(rendered.object.name).toBe(wall.id);
+      expect(rendered.distance).toBeCloseTo(1.75, 5);
+      const hit = state.raycastCoverBoxes(start, dir, 4);
+      expect(hit.dist).toBeCloseTo(rendered.distance, 5);
+      expect(hit.normal.distanceTo(normal)).toBeLessThan(1e-5);
+      const contact = { x: 0, z: 0 };
+      expect(coverFootprintDistance(box, start.x, start.z, contact)).toBeCloseTo(1.75, 5);
+      expect(Math.hypot(contact.x - normal.x, contact.z - normal.z)).toBeLessThan(1e-5);
+      state.playerPos.set(start.x, 0, start.z);
+      state.yawRad = yaw;
+      dom.dispatchWindow('keydown', { code: 'KeyW' });
+      dom.tickFrames(45);
+      const center = rendered.point.clone().addScaledVector(normal, PREAIM_PLAYER_RADIUS);
+      expect(Math.hypot(state.playerPos.x - center.x, state.playerPos.z - center.z)).toBeLessThan(1e-4);
+    });
+  });
+
   it.each([
     ['abyss-a-attack', 5.7, -17.8, 6.6],
     ['abyss-b-defense', 4.45, -18, 5.2],
@@ -728,11 +807,11 @@ describe('OpenAim v5.0 Cross-Module Integration Suite', () => {
           const fog = scene.fog as THREE.Fog;
           expect(fog.color.getHexString()).toBe(biome.fogHex.slice(1).toLowerCase());
           expect([fog.near, fog.far]).toEqual([biome.fogNear, biome.fogFar]);
-          const environment = route.environment ?? biome.environment;
-          expect(!!scene.getObjectByName('hangar-truss')).toBe(environment === 'indoor_hangar');
-          expect(!!scene.getObjectByName('cavern-rib')).toBe(environment === 'cavern');
+          expect(biome.environment).toBe('open_sky');
+          expect(scene.getObjectByName('hangar-truss')).toBeUndefined();
+          expect(scene.getObjectByName('cavern-rib')).toBeUndefined();
           expect(hud.current?.preaimState).toMatchObject({
-            routeId: id, playerX: route.playerSpawn[0], playerZ: route.playerSpawn[2], clearedAngleIds: [],
+            routeId: id, playerX: route.playerSpawn[0], playerY: route.playerSpawn[1], playerZ: route.playerSpawn[2], clearedAngleIds: [],
           });
         }
       } finally { engine.dispose(); }
@@ -1302,6 +1381,9 @@ describe('OpenAim v5.0 Cross-Module Integration Suite', () => {
     );
     const idlePreaimHtml = renderPreaimHud();
     expect(idlePreaimHtml).toContain('pt-24');
+    expect(idlePreaimHtml).toContain('preaim-terrain-preview-btn');
+    expect(idlePreaimHtml).not.toContain('via-[#0A0F15]/48');
+    expect(preaimScenario.defaultDurationSec).toBe(60);
     expect(idlePreaimHtml).toContain('Tactical minimap');
     expect(CJK_REGEX.test(idlePreaimHtml)).toBe(false);
 

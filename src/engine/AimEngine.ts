@@ -18,7 +18,11 @@ import {
   getFloorElevationAt,
   getPreaimRouteById,
   getPreaimFloorSurface,
+  PREAIM_STEP_UP_HEIGHT,
+  localCoverBounds,
+  minWalkableFloorY,
   getPreaimVoidBarriers,
+  rampEdgeHeightAt,
   PREAIM_BIOMES,
   PREAIM_PLAYER_RADIUS,
   hasLineOfSight,
@@ -507,7 +511,7 @@ export class AimEngine {
     this.tracker = new TrajectoryTracker();
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(70.53, 16 / 9, 0.05, 140);
+    this.camera = new THREE.PerspectiveCamera(70.53, 16 / 9, 0.05, 280);
     this.camera.rotation.order = 'YXZ';
     this.camera.add(this.viewmodel.root);
 
@@ -1530,8 +1534,8 @@ export class AimEngine {
     const spawnStyle = this.getEffectiveSpawnStyle();
     if (this.isPreaimCorridorMode()) {
       const route = this.getActivePreaimRoute();
-      const [sx, , sz, syawRad] = route.playerSpawn;
-      const floorY = getFloorElevationAt(route, sx, sz);
+      const [sx, sy, sz, syawRad] = route.playerSpawn;
+      const floorY = getFloorElevationAt(route, sx, sz, sy);
       this.playerPos.set(sx, floorY, sz);
       this.yawRad = syawRad;
       this.pitchRad = 0;
@@ -2660,7 +2664,7 @@ export class AimEngine {
     if (!moveAllowed) {
       this.playerVel.set(0, 0, 0);
       this.playerPos.y = this.isPreaimCorridorMode()
-        ? getFloorElevationAt(this.getActivePreaimRoute(), this.playerPos.x, this.playerPos.z)
+        ? getFloorElevationAt(this.getActivePreaimRoute(), this.playerPos.x, this.playerPos.z, this.playerPos.y)
         : 0;
       this.playerGrounded = true;
       return 0;
@@ -2719,7 +2723,7 @@ export class AimEngine {
     }
 
     const preaimRoute = this.isPreaimCorridorMode() ? this.getActivePreaimRoute() : null;
-    if (preaimRoute && this.playerPos.y < preaimRoute.baseFloorY - 2.5) {
+    if (preaimRoute && this.playerPos.y < minWalkableFloorY(preaimRoute) - 2.5) {
       const [x, y, z] = preaimRoute.waypoints[this.preaimActiveWaypointIdx]?.position ?? preaimRoute.playerSpawn;
       this.playerPos.set(x, y, z);
       this.playerVel.set(0, 0, 0);
@@ -2767,13 +2771,18 @@ export class AimEngine {
     // Resolve side contacts at the current foot height before sweeping the head upward.
     const currentFootY = this.playerPos.y;
     const barriers = preaimRoute ? getPreaimVoidBarriers(preaimRoute) : [];
-    const previousFloorY = preaimRoute ? getFloorElevationAt(preaimRoute, previousX, previousZ) : 0;
-    const stepUpHeight = 0.36;
+    const previousFloorY = preaimRoute ? getFloorElevationAt(preaimRoute, previousX, previousZ, currentFootY) : 0;
+    const stepUpHeight = PREAIM_STEP_UP_HEIGHT;
     const playerHeadClearance = 1.72;
     const boxes = this.sceneBuilder.getCoverBoxes(false);
     for (let pass = 0; pass < (preaimRoute ? 3 : 1); pass++) {
       for (let i = 0; i < boxes.length + barriers.length; i++) {
-        const box = boxes[i] ?? barriers[i - boxes.length];
+        const barrier = i >= boxes.length ? barriers[i - boxes.length] : undefined;
+        const box = barrier ?? boxes[i];
+        if (barrier?.ramp) {
+          const rimY = rampEdgeHeightAt(barrier.ramp, this.playerPos.x, this.playerPos.z);
+          if (currentFootY >= rimY + 2.55 || currentFootY + playerHeadClearance <= rimY - 0.25) continue;
+        }
         if (
           preaimRoute &&
           (box.max.y <= currentFootY + stepUpHeight ||
@@ -2798,17 +2807,25 @@ export class AimEngine {
 
     // Continuous floor elevation across 3D ramps/platforms/pits + gravity & jump integration
     let targetFloorY = preaimRoute
-      ? getFloorElevationAt(preaimRoute, this.playerPos.x, this.playerPos.z)
+      ? getFloorElevationAt(preaimRoute, this.playerPos.x, this.playerPos.z, currentFootY)
       : 0;
-    if (preaimRoute && targetFloorY > currentFootY + 0.38) {
-      const nextSurface = getPreaimFloorSurface(preaimRoute, this.playerPos.x, this.playerPos.z);
-      const continuousRamp = nextSurface && 'slopeAxis' in nextSurface &&
-        nextSurface === getPreaimFloorSurface(preaimRoute, previousX, previousZ);
-      if (!continuousRamp) {
+    if (preaimRoute) {
+      const prevSurface = getPreaimFloorSurface(preaimRoute, previousX, previousZ, currentFootY);
+      // Feet interpolate toward support. At a ramp seam, probe relative to both heights
+      // so the floor resolver can still see the next surface within the continuity allowance.
+      const seamRefY = previousFloorY + 0.42 - stepUpHeight - 0.04;
+      const nextRefY = this.playerGrounded ? Math.max(currentFootY, seamRefY) : currentFootY;
+      const nextSurface = getPreaimFloorSurface(preaimRoute, this.playerPos.x, this.playerPos.z, nextRefY);
+      const touchesRamp = (nextSurface && 'slopeAxis' in nextSurface) || (prevSurface && 'slopeAxis' in prevSurface);
+      if (this.playerGrounded && touchesRamp && nextSurface && nextRefY > currentFootY) {
+        targetFloorY = getFloorElevationAt(preaimRoute, this.playerPos.x, this.playerPos.z, nextRefY);
+      }
+      const canClimb = this.playerGrounded && touchesRamp && targetFloorY - previousFloorY <= 0.42 + 1e-8;
+      if (targetFloorY > currentFootY + (this.playerGrounded ? stepUpHeight + 0.02 : 0.12) && !canClimb) {
         this.playerPos.x = previousX;
         this.playerPos.z = previousZ;
         this.playerVel.x = this.playerVel.z = 0;
-        targetFloorY = getFloorElevationAt(preaimRoute, previousX, previousZ);
+        targetFloorY = previousFloorY;
       }
     }
     if (!this.playerGrounded || this.playerVel.y > 0) {
@@ -2828,7 +2845,7 @@ export class AimEngine {
           this.playerVel.y = Math.min(0, this.playerVel.y);
         }
       }
-      if (this.playerPos.y <= targetFloorY) {
+      if (this.playerPos.y <= targetFloorY && (!preaimRoute || targetFloorY <= currentFootY + 0.12)) {
         this.playerPos.y = targetFloorY;
         this.playerVel.y = 0;
         this.playerGrounded = true;
@@ -2915,12 +2932,14 @@ export class AimEngine {
       if (liveMoveErr > 0.18) {
         const excessHoriz = Math.max(0, horizSpeed - COUNTER_STRAFE_THRESHOLD);
         const horizMs = (excessHoriz / 56) * 1000;
+        const supportFloorY = this.isPreaimCorridorMode()
+          ? getFloorElevationAt(this.getActivePreaimRoute(), this.playerPos.x, this.playerPos.z, this.playerPos.y) : 0;
         const airMs = this.playerGrounded
           ? 0
           : clamp(
               ((this.playerVel.y +
                 Math.sqrt(
-                  this.playerVel.y * this.playerVel.y + 2 * 16.8 * Math.max(0, this.playerPos.y),
+                  this.playerVel.y * this.playerVel.y + 2 * 16.8 * Math.max(0, this.playerPos.y - supportFloorY),
                 )) /
                 16.8) *
                 1000,
@@ -2949,12 +2968,13 @@ export class AimEngine {
     const muzzleWorld = this.viewmodel.getMuzzleWorldPosition(this.camera, this.tmpMuzzle);
 
     // 1. Check solid cover occlusion first (forShooting = true clears lowering Iso shield immediately)
-    let coverHit = this.raycastCoverBoxes(eye, shotDir, 90, true);
+    const shotRange = this.isPreaimCorridorMode() ? 180 : 90;
+    let coverHit = this.raycastCoverBoxes(eye, shotDir, shotRange, true);
     if (this.isPreaimCorridorMode()) {
       // Sloped terrain and decorative masonry can intercept a ray before the nearest solid box.
       this.raycaster.set(eye, shotDir);
       this.raycaster.near = 0.01;
-      this.raycaster.far = coverHit?.dist ?? 90;
+      this.raycaster.far = coverHit?.dist ?? shotRange;
       const [surface] = this.raycaster.intersectObjects(this.sceneBuilder.getEnvironmentMeshes(), false);
       if (surface) {
         this.tmpCoverHit.point.copy(surface.point);
@@ -2963,7 +2983,7 @@ export class AimEngine {
         coverHit = this.tmpCoverHit;
       }
     }
-    const maxTargetDist = coverHit ? coverHit.dist : 90;
+    const maxTargetDist = coverHit ? coverHit.dist : shotRange;
 
     // 2. Raycast against visible active targets
     this.tmpHitMeshes.length = 0;
@@ -3024,7 +3044,7 @@ export class AimEngine {
       } else {
         this.raycaster.set(eye, shotDir);
         this.raycaster.near = 0.1;
-        this.raycaster.far = 90;
+        this.raycaster.far = shotRange;
         const envHits = this.raycaster.intersectObjects(
           this.sceneBuilder.getEnvironmentMeshes(),
           false,
@@ -3997,12 +4017,12 @@ export class AimEngine {
       const wp = route.waypoints[i];
       if (wp.index < nextWpIdx) continue;
       const dist = Math.hypot(this.playerPos.x - wp.position[0], this.playerPos.z - wp.position[2]);
-      if (dist <= wp.radius + 0.35) {
+      if (dist <= wp.radius + 0.35 && Math.abs(this.playerPos.y - wp.position[1]) <= 1.35) {
         nextWpIdx = Math.max(nextWpIdx, wp.index);
       }
     }
     const nextAngle = route.angles.find((a) => !this.preaimClearedAngleIds.has(a.id));
-    if (nextAngle) {
+    if (nextAngle && Math.abs(this.playerPos.y - route.waypoints[nextAngle.waypointIndex].position[1]) <= 1.35) {
       nextWpIdx = Math.max(nextWpIdx, nextAngle.waypointIndex);
     }
     if (nextWpIdx !== this.preaimActiveWaypointIdx) {
@@ -5933,10 +5953,11 @@ export class AimEngine {
     const preaimState = preaimRoute
       ? {
           routeId: preaimRoute.id,
-        playerX: this.playerPos.x,
-        playerZ: this.playerPos.z,
-        playerYawRad: this.camera.rotation.y,
-        clearedAngleIds: Array.from(this.preaimClearedAngleIds),
+          playerX: this.playerPos.x,
+          playerY: this.playerPos.y,
+          playerZ: this.playerPos.z,
+          playerYawRad: this.camera.rotation.y,
+          clearedAngleIds: Array.from(this.preaimClearedAngleIds),
           teachingMode: Boolean(this.settings.training.preaimTeachingMode),
           currentAngleIndex:
             nextUnclearIdx >= 0 ? nextUnclearIdx : Math.max(0, preaimRoute.angles.length - 1),
@@ -6131,6 +6152,13 @@ function computeBoxHitNormalInto(
   pt: THREE.Vector3,
   out: THREE.Vector3,
 ): THREE.Vector3 {
+  if (box.yawRad && box.center && box.halfSize) {
+    const c = Math.cos(box.yawRad), s = Math.sin(box.yawRad);
+    const dx = pt.x - box.center.x, dz = pt.z - box.center.z;
+    out.set(dx * c - dz * s, pt.y - box.center.y, dx * s + dz * c);
+    computeBoxHitNormalInto(localCoverBounds(box.halfSize, box.octagonalCut), out, out);
+    return out.set(out.x * c + out.z * s, out.y, -out.x * s + out.z * c);
+  }
   const dMinX = Math.abs(pt.x - box.min.x);
   const dMaxX = Math.abs(pt.x - box.max.x);
   const dMinY = Math.abs(pt.y - box.min.y);
