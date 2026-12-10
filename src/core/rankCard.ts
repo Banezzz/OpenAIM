@@ -55,6 +55,7 @@ export interface PillarScoreSummary {
   score: number; // 0..100
   runCount: number;
   tier: RankTierInfo;
+  bestRunScenarioId?: string | null;
   bestRunScenarioName: string | null;
   bestRunScore: number | null;
 }
@@ -210,6 +211,7 @@ export function computeAimRankProfile(
         score: 0,
         runCount: 0,
         tier: RANK_TIERS[0],
+        bestRunScenarioId: null,
         bestRunScenarioName: null,
         bestRunScore: null,
       };
@@ -222,6 +224,7 @@ export function computeAimRankProfile(
       score: avgTop,
       runCount: entries.length,
       tier: getTierForScore(avgTop, true),
+      bestRunScenarioId: entries[0].run.scenarioId,
       bestRunScenarioName: entries[0].run.scenarioName,
       bestRunScore: Math.round(entries[0].run.score),
     };

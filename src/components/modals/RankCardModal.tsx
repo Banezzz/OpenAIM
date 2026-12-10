@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, Download, Play } from 'lucide-react';
 import { ModalShell } from '../common/ModalShell';
+import { localizeScenarioName } from '../../core/catalogI18n';
 import { GAME_PRESETS } from '../../core/defaults';
 import { tr } from '../../core/i18n';
 import {
@@ -43,6 +44,36 @@ function tierName(lang: AppLanguage, tier: { nameZh: string; nameEn: string }): 
 
 function pillarName(lang: AppLanguage, p: PillarScoreSummary): string {
   return lang === 'en-US' ? p.meta.labelEn : p.meta.labelZh;
+}
+
+const CJK_DETECT_RE = /[\u3000-\u303F\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/;
+
+const V6_COMBAT_EN_NAMES: Record<string, string> = {
+  'val-entry-dash': 'Entry Dash 180° Clearing',
+  'val-spray-transfer': 'Dual-Target Spray Transfer',
+  'val-double-swing': 'Double-Swing Trade Duel',
+  'val-audio-hold': 'Audio Cue Walk/Run Hold',
+  'val-smoke-edge': 'Smoke-Edge Fade Reaction',
+};
+
+function formatBestRunScenario(
+  lang: AppLanguage,
+  p: PillarScoreSummary,
+  scenarioById: ReadonlyMap<string, ScenarioConfig>,
+): string {
+  const rawName = p.bestRunScenarioName ?? '';
+  const sid = p.bestRunScenarioId ?? '';
+  if (lang !== 'en-US') {
+    return (sid ? scenarioById.get(sid)?.name : undefined) ?? rawName;
+  }
+  if (sid) {
+    const fromProp = scenarioById.get(sid)?.name;
+    if (fromProp && !CJK_DETECT_RE.test(fromProp)) return fromProp;
+    if (V6_COMBAT_EN_NAMES[sid]) return V6_COMBAT_EN_NAMES[sid];
+    const localized = localizeScenarioName(sid, rawName, 'en-US');
+    if (localized && !CJK_DETECT_RE.test(localized)) return localized;
+  }
+  return CJK_DETECT_RE.test(rawName) ? (sid || 'Custom Drill') : rawName;
 }
 
 function pad2(n: number): string {
@@ -706,7 +737,7 @@ function RadarChart({
               {p.runCount > 0 ? p.score : '—'}
             </text>
             <title>
-              {pillarName(lang, p)}: {p.runCount > 0 ? `${p.score} / 100` : pick(lang, '未测试', 'Unrated')}
+              {`${pillarName(lang, p)}: ${p.runCount > 0 ? `${p.score} / 100` : pick(lang, '未测试', 'Unrated')}`}
             </title>
           </g>
         );
@@ -1102,7 +1133,7 @@ function RankCardModalInner({
                   >
                     <span className="truncate">
                       {rated
-                        ? `${pick(lang, '最佳', 'Best')}: ${p.bestRunScenarioName} · ${p.bestRunScore?.toLocaleString('en-US')}`
+                        ? `${pick(lang, '最佳', 'Best')}: ${formatBestRunScenario(lang, p, scenarioById)} · ${p.bestRunScore?.toLocaleString('en-US')}`
                         : pick(lang, '尚无该维度成绩', 'No runs yet')}
                     </span>
                     <span className="shrink-0">

@@ -1,6 +1,6 @@
-import type React from 'react';
-import { useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Check, Copy, Download, Sparkles } from 'lucide-react';
+import { localizeScenario } from '../../../core/catalogI18n';
 import {
   exportValorantCrosshairCode,
   parseValorantCrosshairCode,
@@ -111,6 +111,37 @@ function resolveIsEn(lang?: AppLanguage): boolean {
   return typeof document !== 'undefined' && document.documentElement?.lang === 'en-US';
 }
 
+function LocalizedScenarioPreview({
+  isEn,
+  scenario,
+  sceneSettings,
+  animate,
+  height,
+  className,
+}: {
+  isEn: boolean;
+  scenario: typeof PREVIEW_SPHERE_SCENARIO;
+  sceneSettings: SceneSettings;
+  animate?: boolean;
+  height?: number;
+  className?: string;
+}): React.ReactElement {
+  const localized = isEn ? localizeScenario(scenario, 'en-US') : scenario;
+  const el = ScenarioPreviewCanvas({
+    scenario: localized,
+    sceneSettings,
+    animate,
+    height,
+    className,
+  });
+  return isEn
+    ? React.cloneElement(
+        el as React.ReactElement<React.CanvasHTMLAttributes<HTMLCanvasElement>>,
+        { 'aria-label': `${localized.name} scene preview` },
+      )
+    : el;
+}
+
 export function SceneTab({
   scene,
   onChange,
@@ -160,7 +191,8 @@ export function SceneTab({
       >
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="relative overflow-hidden rounded-xl border border-[var(--border-strong)]">
-            <ScenarioPreviewCanvas
+            <LocalizedScenarioPreview
+              isEn={isEn}
               scenario={PREVIEW_SPHERE_SCENARIO}
               sceneSettings={scene}
               animate
@@ -172,7 +204,8 @@ export function SceneTab({
             </span>
           </div>
           <div className="relative overflow-hidden rounded-xl border border-[var(--border-strong)]">
-            <ScenarioPreviewCanvas
+            <LocalizedScenarioPreview
+              isEn={isEn}
               scenario={PREVIEW_BOT_SCENARIO}
               sceneSettings={scene}
               animate
