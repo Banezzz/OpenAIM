@@ -241,7 +241,7 @@ export function PreaimRouteBar({
           <span>
             {isEn
               ? `OVER-PEEK (${exposedCount} ANGLES)`
-              : `OVER-PEEK · 同时暴露 ${exposedCount} 点`}
+              : `拉身位过大 · 同时暴露 ${exposedCount} 个架点`}
           </span>
         </div>
       )}

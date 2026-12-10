@@ -1500,7 +1500,7 @@ export class AimEngine {
   }
 
   private isPlayerMoveAllowed(): boolean {
-    if (this.isPreaimCorridorMode() && this.preaimRecorderDraft.active) {
+    if (this.isPreaimCorridorMode() && this.preaimRecorderDraft?.active) {
       return true;
     }
     return Boolean(this.scenario.allowPlayerMove || this.quickTweak.forceCounterStrafe);

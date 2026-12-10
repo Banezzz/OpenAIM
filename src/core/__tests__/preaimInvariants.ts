@@ -30,6 +30,7 @@ export function walkPreaimPath(route: PreaimMapRoute, start: readonly number[], 
     sceneBuilder: { getCoverBoxes: () => scene.coverBoxes, getActivePreaimRoute: () => route },
     playerPos: position, playerVel: new Vector3(), playerGrounded: true, pressedKeys,
     currentEyeY: 1.58, footprintNormal: { x: 0, z: 0 }, footstepAccumDist: 0,
+    preaimRecorderDraft: { active: false, stance: 'standing', botPos: null, safePos: null },
   });
   try {
     for (const [x, z] of path) {
