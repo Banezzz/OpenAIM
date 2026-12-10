@@ -172,12 +172,10 @@ describe('Pre-Aim Tactical Sandbox Shard 2 (Split, Icebox, Breeze)', () => {
       const [sx, sy, sz] = route.playerSpawn;
       expect(inArena(sx, sz), `playerSpawn out of bounds on ${route.id}`).toBe(true);
       expect(sy).toBeCloseTo(getFloorElevationAt(route, sx, sz, sy), 4);
-      for (const box of coverBoxes) {
-        expect(
-          horizDistToBox(sx, sy, sz, box),
-          `playerSpawn too close to solid cover on ${route.id}`,
-        ).toBeGreaterThanOrEqual(0.43);
-      }
+      expect(
+        Math.min(...coverBoxes.map((box) => horizDistToBox(sx, sy, sz, box))),
+        `playerSpawn too close to solid cover on ${route.id}`,
+      ).toBeGreaterThanOrEqual(0.43);
 
       // Waypoint elevation & clearance
       route.waypoints.forEach((wp, idx) => {
@@ -192,12 +190,10 @@ describe('Pre-Aim Tactical Sandbox Shard 2 (Split, Icebox, Breeze)', () => {
         expect(wp.peekVector[0]).toBeCloseTo(dx / length, 4);
         expect(wp.peekVector[2]).toBeCloseTo(dz / length, 4);
         expect(wp.peekVector[1]).toBe(0);
-        for (const box of coverBoxes) {
-          expect(
-            horizDistToBox(wx, wy, wz, box),
-            `waypoint ${wp.id} collides with solid cover`,
-          ).toBeGreaterThanOrEqual(0.43);
-        }
+        expect(
+          Math.min(...coverBoxes.map((box) => horizDistToBox(wx, wy, wz, box))),
+          `waypoint ${wp.id} collides with solid cover`,
+        ).toBeGreaterThanOrEqual(0.43);
       });
 
       // Target head clearance & safePos/peekPos floor elevation + clearance
@@ -220,22 +216,23 @@ describe('Pre-Aim Tactical Sandbox Shard 2 (Split, Icebox, Breeze)', () => {
           4,
         );
 
-        for (const box of coverBoxes) {
-          const torso = { ...head, y: angle.position[1] + 1 };
-          expect(pointInsideExpandedBox(torso, box, 0), angle.id + ' torso').toBe(false);
-          expect(
-            pointInsideExpandedBox(head, box, 0.13),
-            `Target head ${angle.id} embedded inside solid coverBox on ${route.id}`,
-          ).toBe(false);
-          expect(
-            horizDistToBox(...angle.safePos, box),
-            `safePos of ${angle.id} collides with solid cover`,
-          ).toBeGreaterThanOrEqual(0.43);
-          expect(
-            horizDistToBox(...angle.peekPos, box),
-            `peekPos of ${angle.id} collides with solid cover`,
-          ).toBeGreaterThanOrEqual(0.43);
-        }
+        const torso = { ...head, y: angle.position[1] + 1 };
+        expect(
+          coverBoxes.some((box) => pointInsideExpandedBox(torso, box, 0)),
+          angle.id + ' torso',
+        ).toBe(false);
+        expect(
+          coverBoxes.some((box) => pointInsideExpandedBox(head, box, 0.13)),
+          `Target head ${angle.id} embedded inside solid coverBox on ${route.id}`,
+        ).toBe(false);
+        expect(
+          Math.min(...coverBoxes.map((box) => horizDistToBox(...angle.safePos, box))),
+          `safePos of ${angle.id} collides with solid cover`,
+        ).toBeGreaterThanOrEqual(0.43);
+        expect(
+          Math.min(...coverBoxes.map((box) => horizDistToBox(...angle.peekPos, box))),
+          `peekPos of ${angle.id} collides with solid cover`,
+        ).toBeGreaterThanOrEqual(0.43);
       }
 
       // Over-peek probe clearance & floor height
@@ -243,12 +240,10 @@ describe('Pre-Aim Tactical Sandbox Shard 2 (Split, Icebox, Breeze)', () => {
         const [px, py, pz] = probe.wideFloorPos;
         expect(inArena(px, pz)).toBe(true);
         expect(py).toBeCloseTo(getFloorElevationAt(route, px, pz, py), 4);
-        for (const box of coverBoxes) {
-          expect(
-            horizDistToBox(px, py, pz, box),
-            `wideFloorPos of ${probe.id} collides with solid cover`,
-          ).toBeGreaterThanOrEqual(0.43);
-        }
+        expect(
+          Math.min(...coverBoxes.map((box) => horizDistToBox(px, py, pz, box))),
+          `wideFloorPos of ${probe.id} collides with solid cover`,
+        ).toBeGreaterThanOrEqual(0.43);
       }
     }
   });

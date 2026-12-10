@@ -709,8 +709,8 @@ describe('Pre-Aim route movement, shooting and visible geometry', () => {
   });
 
   it.each(PREAIM_ROUTES)('$id isolates actual target head meshes at each authored slice', async route => {
-    // Let the worker service pending result messages between synchronous mesh scans.
-    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    // Let Node's poll I/O phase drain Vitest worker IPC task updates between heavy synchronous mesh scans on 2-vCPU CI.
+    await new Promise<void>(resolve => setTimeout(resolve, 15));
     withRunningRoute(route.id, (dom, engine) => {
       const state = engine as unknown as {
         targets: { handle: ReturnType<typeof createTarget> }[];
@@ -924,7 +924,8 @@ describe('Pre-Aim route movement, shooting and visible geometry', () => {
     });
   });
 
-  it.each(PREAIM_ROUTES)('$id keeps the aiming band clear of placards and the head center clear of masonry', route => {
+  it.each(PREAIM_ROUTES)('$id keeps the aiming band clear of placards and the head center clear of masonry', async route => {
+    await new Promise<void>(resolve => setTimeout(resolve, 10));
     withHeadlessBrowserDom(() => {
       const scene = buildPreaimMapScene(route, DEFAULT_SETTINGS.scene);
       try {

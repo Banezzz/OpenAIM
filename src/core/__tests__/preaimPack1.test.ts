@@ -168,16 +168,14 @@ describe('preaimPack1 — Shard 1 Defender Tactical Greybox Routes (Ascent, Bind
 
         const eye: Vec3Tuple = [pos[0], pos[1] + PREAIM_PLAYER_EYE_HEIGHT, pos[2]];
         const waist: Vec3Tuple = [pos[0], pos[1] + 0.9, pos[2]];
-        for (const box of coverBoxes) {
-          expect(
-            pointInsideAabb(eye, box, 0.25),
-            `${route.id} ${tag} eye embedded in coverBox`,
-          ).toBe(false);
-          expect(
-            pointInsideAabb(waist, box, 0.25),
-            `${route.id} ${tag} torso embedded in coverBox`,
-          ).toBe(false);
-        }
+        expect(
+          coverBoxes.some((box) => pointInsideAabb(eye, box, 0.25)),
+          `${route.id} ${tag} eye embedded in coverBox`,
+        ).toBe(false);
+        expect(
+          coverBoxes.some((box) => pointInsideAabb(waist, box, 0.25)),
+          `${route.id} ${tag} torso embedded in coverBox`,
+        ).toBe(false);
       };
 
       checkPlayerStandable(
@@ -214,12 +212,10 @@ describe('preaimPack1 — Shard 1 Defender Tactical Greybox Routes (Ascent, Bind
         expect(head.z).toBeLessThan(route.arenaBounds.zMax - 0.35);
         expect(head.y).toBeLessThan(route.arenaBounds.ceilingY - 0.35);
 
-        for (const box of coverBoxes) {
-          expect(
-            pointInsideAabb(head, box, 0.08),
-            `${route.id} -> ${angle.id} head embedded inside solid coverBox`,
-          ).toBe(false);
-        }
+        expect(
+          coverBoxes.some((box) => pointInsideAabb(head, box, 0.08)),
+          `${route.id} -> ${angle.id} head embedded inside solid coverBox`,
+        ).toBe(false);
       }
 
       for (const probe of route.overPeekProbes) {
@@ -340,12 +336,10 @@ describe('preaimPack1 — Shard 1 Defender Tactical Greybox Routes (Ascent, Bind
           angle.peekPos[1] + 0.9,
           angle.peekPos[2],
         ];
-        for (const box of coverBoxes) {
-          expect(
-            segmentIntersectsAabb(safeTorso, peekTorso, box),
-            `${route.id} -> ${angle.id} strafe path [safePos -> peekPos] blocked by coverBox`,
-          ).toBe(false);
-        }
+        expect(
+          coverBoxes.some((box) => segmentIntersectsAabb(safeTorso, peekTorso, box)),
+          `${route.id} -> ${angle.id} strafe path [safePos -> peekPos] blocked by coverBox`,
+        ).toBe(false);
       }
 
       for (const probe of route.overPeekProbes) {
