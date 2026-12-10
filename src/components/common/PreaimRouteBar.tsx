@@ -1,5 +1,17 @@
 import React from 'react';
-import { AlertTriangle, Crosshair, Eye, Layers, MapPin, Shield, Shuffle, Swords } from 'lucide-react';
+import {
+  AlertTriangle,
+  Crosshair,
+  Eye,
+  Flame,
+  Layers,
+  MapPin,
+  Shield,
+  Shuffle,
+  Swords,
+  Target,
+  X,
+} from 'lucide-react';
 import {
   formatPreaimSideLabel,
   formatPreaimStanceLabel,
@@ -7,12 +19,14 @@ import {
   getPreaimRouteById,
   getPreaimRoutesForMap,
   PREAIM_MAPS,
+  PREAIM_THREAT_REACTION_MS,
   type PreaimErrorDecomposition,
   type PreaimMapId,
   type PreaimErrorDecomposition as PreaimSplitError,
   type PreaimRouteId,
   type PreaimSide,
   type PreaimSpawnMode,
+  type PreaimThreatLevel,
 } from '../../core/preaimMaps';
 import type { AppLanguage } from '../../core/types';
 
@@ -25,6 +39,17 @@ export interface PreaimRouteBarProps {
   /** Full dense clear vs randomized ~60% live deployment per pass. */
   spawnMode?: PreaimSpawnMode;
   onToggleSpawnMode?: (nextSpawnMode: PreaimSpawnMode) => void;
+  /** Counter-fire threat pressure level ('off' | 'normal' | 'hard' | 'radiant'). */
+  threatLevel?: PreaimThreatLevel;
+  onChangePreaimThreatLevel?: (level: PreaimThreatLevel) => void;
+  /** Optional active starting checkpoint index (0-based) along active angles. */
+  checkpointIndex?: number | null;
+  /** Optional focused weak-angle subset IDs (e.g. "Drill Weakest 3 Angles"). */
+  focusAngleIds?: readonly string[] | null;
+  /** Optional active custom recorded angle overlay count. */
+  customAngleCount?: number;
+  onSelectPreaimCheckpoint?: (idx: number | null) => void;
+  onClearPreaimFocus?: () => void;
   /** Active ordered subset of angle IDs when `spawnMode === 'random'`. */
   activeAngleIds?: readonly string[];
   /** Optional explicit total active angles count from live engine snapshot. */
@@ -45,6 +70,43 @@ export interface PreaimRouteBarProps {
   compact?: boolean;
   className?: string;
 }
+
+const THREAT_LEVEL_ITEMS: ReadonlyArray<{
+  id: PreaimThreatLevel;
+  zh: string;
+  en: string;
+  activeBg: string;
+  activeText: string;
+}> = [
+  {
+    id: 'off',
+    zh: '无反制',
+    en: 'Off',
+    activeBg: 'rgba(148, 163, 184, 0.22)',
+    activeText: '#E2E8F0',
+  },
+  {
+    id: 'normal',
+    zh: '黄金',
+    en: 'Gold',
+    activeBg: 'rgba(234, 179, 8, 0.28)',
+    activeText: '#FEF08A',
+  },
+  {
+    id: 'hard',
+    zh: '神话',
+    en: 'Immortal',
+    activeBg: 'rgba(244, 63, 94, 0.30)',
+    activeText: '#FECDD3',
+  },
+  {
+    id: 'radiant',
+    zh: '赋能',
+    en: 'Radiant',
+    activeBg: 'rgba(251, 191, 36, 0.32)',
+    activeText: '#FEF3C7',
+  },
+];
 
 function formatSignedDeg(val: number): string {
   const rounded = Math.round(val * 10) / 10;
@@ -92,6 +154,13 @@ export function PreaimRouteBar({
   onToggleTeachingMode,
   spawnMode = 'full',
   onToggleSpawnMode,
+  threatLevel = 'off',
+  onChangePreaimThreatLevel,
+  checkpointIndex = null,
+  focusAngleIds = null,
+  customAngleCount = 0,
+  onSelectPreaimCheckpoint,
+  onClearPreaimFocus,
   activeAngleIds,
   totalAnglesOverride,
   currentAngleIndex = 0,
@@ -172,7 +241,7 @@ export function PreaimRouteBar({
           <span>
             {isEn
               ? `OVER-PEEK (${exposedCount} ANGLES)`
-              : `拉身位过大 · 同时暴露 ${exposedCount} 个架点`}
+              : `OVER-PEEK · 同时暴露 ${exposedCount} 点`}
           </span>
         </div>
       )}
@@ -480,6 +549,128 @@ export function PreaimRouteBar({
             <span>{isEn ? 'Random Hold' : '实战随机布防'}</span>
           </button>
         </div>
+
+        {/* v6.0 Counter-Fire Threat Level Selector */}
+        {!compact ? (
+          <div
+            className="inline-flex items-center rounded-lg border border-white/12 bg-white/[0.04] p-0.5"
+            role="group"
+            aria-label={isEn ? 'Counter-fire threat level' : '反制威胁等级'}
+          >
+            <Flame className="mx-1 h-3 w-3 text-rose-400" />
+            {THREAT_LEVEL_ITEMS.map((item) => {
+              const selected = threatLevel === item.id;
+              const reactMs =
+                item.id !== 'off' ? PREAIM_THREAT_REACTION_MS[item.id] : null;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  disabled={!interactive || !onChangePreaimThreatLevel}
+                  onClick={() => interactive && onChangePreaimThreatLevel?.(item.id)}
+                  title={
+                    reactMs
+                      ? isEn
+                        ? `${item.en} counter-fire after ${reactMs}ms exposed`
+                        : `暴露超过 ${reactMs}ms 触发${item.zh}段位反击`
+                      : isEn
+                        ? 'Disable defender counter-fire pressure'
+                        : '关闭防守靶反击压力'
+                  }
+                  className="inline-flex cursor-pointer items-center rounded-md px-1.5 py-0.5 text-[10px] font-bold leading-tight transition-colors disabled:cursor-default"
+                  style={
+                    selected
+                      ? {
+                          backgroundColor: item.activeBg,
+                          color: item.activeText,
+                        }
+                      : {
+                          backgroundColor: 'transparent',
+                          color: '#94A3B8',
+                        }
+                  }
+                >
+                  {isEn ? item.en : item.zh}
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          threatLevel !== 'off' && (
+            <span className="font-mono-num inline-flex items-center gap-1 rounded-md border border-rose-400/45 bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-bold text-rose-200">
+              <Flame className="h-2.5 w-2.5 text-rose-300" />
+              <span>
+                {(() => {
+                  const found = THREAT_LEVEL_ITEMS.find((t) => t.id === threatLevel);
+                  const ms = PREAIM_THREAT_REACTION_MS[threatLevel];
+                  return isEn
+                    ? `${found?.en ?? 'Threat'} ${ms}ms`
+                    : `${found?.zh ?? '反制'} ${ms}ms`;
+                })()}
+              </span>
+            </span>
+          )
+        )}
+
+        {/* v6.0 Active Weak-Angle Focus / Checkpoint / Custom Overlay Pill */}
+        {((focusAngleIds && focusAngleIds.length > 0) ||
+          (typeof checkpointIndex === 'number' && checkpointIndex >= 0) ||
+          customAngleCount > 0) && (
+          <div className="inline-flex items-center gap-1 rounded-full border border-teal-400/50 bg-teal-500/18 px-2 py-0.5 text-[10px] font-bold text-teal-100">
+            <Target className="h-3 w-3 shrink-0 text-teal-300" />
+            <span>
+              {focusAngleIds && focusAngleIds.length > 0
+                ? isEn
+                  ? `Weak-Angle Focus (${focusAngleIds.length})`
+                  : `弱项特训 (${focusAngleIds.length} 点)`
+                : typeof checkpointIndex === 'number' && checkpointIndex >= 0
+                  ? isEn
+                    ? `Checkpoint #${checkpointIndex + 1}`
+                    : `定点 #${checkpointIndex + 1}`
+                  : isEn
+                    ? `Custom (${customAngleCount})`
+                    : `自由布点 (${customAngleCount})`}
+            </span>
+            {interactive && (onClearPreaimFocus || onSelectPreaimCheckpoint) && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (focusAngleIds && focusAngleIds.length > 0 && onClearPreaimFocus) {
+                    onClearPreaimFocus();
+                  } else if (typeof checkpointIndex === 'number' && onSelectPreaimCheckpoint) {
+                    onSelectPreaimCheckpoint(null);
+                  } else {
+                    onClearPreaimFocus?.();
+                  }
+                }}
+                aria-label={isEn ? 'Reset checkpoint or focus filter' : '重置定点或弱项特训'}
+                title={isEn ? 'Reset to full route pass' : '恢复全程路线清点'}
+                className="ml-0.5 inline-flex h-3.5 w-3.5 cursor-pointer items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/30"
+              >
+                <X className="h-2.5 w-2.5" />
+              </button>
+            )}
+          </div>
+        )}
+
+        {!compact && interactive && onSelectPreaimCheckpoint && totalAngles > 1 && (
+          <select
+            aria-label={isEn ? 'Select starting checkpoint angle' : '选择起练架点编号'}
+            value={typeof checkpointIndex === 'number' && checkpointIndex >= 0 ? String(checkpointIndex) : ''}
+            onChange={(e) => {
+              const raw = e.target.value;
+              onSelectPreaimCheckpoint(raw === '' ? null : Number(raw));
+            }}
+            className="h-6 cursor-pointer rounded-md border border-white/14 bg-[#0A0F15]/90 px-1.5 text-[10px] font-semibold text-slate-200 outline-none"
+          >
+            <option value="">{isEn ? 'Start: #1' : '起练: #1 全程'}</option>
+            {effectiveAngles.map((a, idx) => (
+              <option key={a.id} value={String(idx)}>
+                #{idx + 1} {isEn ? a.calloutEn : a.calloutZh}
+              </option>
+            ))}
+          </select>
+        )}
 
         <span className="h-4 w-[1px] bg-white/12" />
 

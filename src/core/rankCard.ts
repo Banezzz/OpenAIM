@@ -55,6 +55,7 @@ export interface PillarScoreSummary {
   score: number; // 0..100
   runCount: number;
   tier: RankTierInfo;
+  bestRunScenarioId?: string | null;
   bestRunScenarioName: string | null;
   bestRunScore: number | null;
 }
@@ -210,6 +211,7 @@ export function computeAimRankProfile(
         score: 0,
         runCount: 0,
         tier: RANK_TIERS[0],
+        bestRunScenarioId: null,
         bestRunScenarioName: null,
         bestRunScore: null,
       };
@@ -222,6 +224,7 @@ export function computeAimRankProfile(
       score: avgTop,
       runCount: entries.length,
       tier: getTierForScore(avgTop, true),
+      bestRunScenarioId: entries[0].run.scenarioId,
       bestRunScenarioName: entries[0].run.scenarioName,
       bestRunScore: Math.round(entries[0].run.score),
     };
@@ -280,6 +283,433 @@ export function computeAimRankProfile(
         : 0,
     pillars,
     weakestPillars,
+  };
+}
+
+// ============================================================================
+// v6.0 Voltaic-Style 6-Pillar Benchmark Ladder (12 Canonical Drills)
+// ============================================================================
+
+export type BenchmarkRankTierId =
+  | 'bronze'
+  | 'silver'
+  | 'gold'
+  | 'platinum'
+  | 'diamond'
+  | 'ascendant'
+  | 'immortal'
+  | 'radiant';
+
+export const BENCHMARK_TIER_ORDER: readonly BenchmarkRankTierId[] = [
+  'bronze',
+  'silver',
+  'gold',
+  'platinum',
+  'diamond',
+  'ascendant',
+  'immortal',
+  'radiant',
+] as const;
+
+export interface BenchmarkDrillSpec {
+  scenarioId: string;
+  pillar: SkillPillarId;
+  nameZh: string;
+  nameEn: string;
+  durationSec: number;
+  thresholds: Record<BenchmarkRankTierId, number>;
+}
+
+export const BENCHMARK_DRILLS: readonly BenchmarkDrillSpec[] = [
+  // 1. Flicking (2)
+  {
+    scenarioId: 'four-target',
+    pillar: 'flicking',
+    nameZh: '四目标',
+    nameEn: 'Four Targets',
+    durationSec: 30,
+    thresholds: {
+      bronze: 1800,
+      silver: 2550,
+      gold: 3300,
+      platinum: 4050,
+      diamond: 4800,
+      ascendant: 5550,
+      immortal: 6300,
+      radiant: 7100,
+    },
+  },
+  {
+    scenarioId: 'al-spidershot',
+    pillar: 'flicking',
+    nameZh: '蜘蛛往返 · Spidershot',
+    nameEn: 'Spidershot · Center Return',
+    durationSec: 45,
+    thresholds: {
+      bronze: 2200,
+      silver: 3050,
+      gold: 3900,
+      platinum: 4750,
+      diamond: 5600,
+      ascendant: 6450,
+      immortal: 7300,
+      radiant: 8200,
+    },
+  },
+  // 2. Tracking (2)
+  {
+    scenarioId: 'bot-tracking',
+    pillar: 'tracking',
+    nameZh: '人物跟枪',
+    nameEn: 'Bot Tracking',
+    durationSec: 30,
+    thresholds: {
+      bronze: 850,
+      silver: 1220,
+      gold: 1600,
+      platinum: 1980,
+      diamond: 2350,
+      ascendant: 2700,
+      immortal: 3020,
+      radiant: 3320,
+    },
+  },
+  {
+    scenarioId: 'reactive-track',
+    pillar: 'tracking',
+    nameZh: '疾变跟枪',
+    nameEn: 'Reactive Tracking',
+    durationSec: 30,
+    thresholds: {
+      bronze: 700,
+      silver: 1040,
+      gold: 1380,
+      platinum: 1720,
+      diamond: 2060,
+      ascendant: 2400,
+      immortal: 2740,
+      radiant: 3080,
+    },
+  },
+  // 3. Switching (2)
+  {
+    scenarioId: 'target-switch',
+    pillar: 'switching',
+    nameZh: '转火训练',
+    nameEn: 'Target Switch',
+    durationSec: 45,
+    thresholds: {
+      bronze: 1900,
+      silver: 2650,
+      gold: 3450,
+      platinum: 4250,
+      diamond: 5050,
+      ascendant: 5850,
+      immortal: 6650,
+      radiant: 7500,
+    },
+  },
+  {
+    scenarioId: 'al-switchtrack',
+    pillar: 'switching',
+    nameZh: '切球追踪 · Switchtrack',
+    nameEn: 'Switchtrack · Orb Switch',
+    durationSec: 45,
+    thresholds: {
+      bronze: 1700,
+      silver: 2420,
+      gold: 3150,
+      platinum: 3900,
+      diamond: 4650,
+      ascendant: 5400,
+      immortal: 6150,
+      radiant: 6950,
+    },
+  },
+  // 4. Speed (2)
+  {
+    scenarioId: 'al-gridshot',
+    pillar: 'speed',
+    nameZh: '网格极速 · Gridshot',
+    nameEn: 'Gridshot · 4x4 Speed Grid',
+    durationSec: 45,
+    thresholds: {
+      bronze: 3200,
+      silver: 4500,
+      gold: 5850,
+      platinum: 7200,
+      diamond: 8600,
+      ascendant: 10000,
+      immortal: 11400,
+      radiant: 13000,
+    },
+  },
+  {
+    scenarioId: 'al-reflexshot',
+    pillar: 'speed',
+    nameZh: '闪现反应 · Reflexshot',
+    nameEn: 'Reflexshot · Flash Shrink',
+    durationSec: 45,
+    thresholds: {
+      bronze: 1900,
+      silver: 2700,
+      gold: 3550,
+      platinum: 4400,
+      diamond: 5250,
+      ascendant: 6100,
+      immortal: 6950,
+      radiant: 7850,
+    },
+  },
+  // 5. Precision (2)
+  {
+    scenarioId: 'six-target',
+    pillar: 'precision',
+    nameZh: '六目标',
+    nameEn: 'Sixshot',
+    durationSec: 45,
+    thresholds: {
+      bronze: 2100,
+      silver: 2950,
+      gold: 3850,
+      platinum: 4750,
+      diamond: 5650,
+      ascendant: 6550,
+      immortal: 7450,
+      radiant: 8400,
+    },
+  },
+  {
+    scenarioId: 'head-glitch-tap',
+    pillar: 'precision',
+    nameZh: '头皮位颗秒',
+    nameEn: 'Head-Glitch One-Tap',
+    durationSec: 45,
+    thresholds: {
+      bronze: 1600,
+      silver: 2300,
+      gold: 3050,
+      platinum: 3800,
+      diamond: 4550,
+      ascendant: 5300,
+      immortal: 6050,
+      radiant: 6850,
+    },
+  },
+  // 6. Cognition (2)
+  {
+    scenarioId: 'al-decisionshot',
+    pillar: 'cognition',
+    nameZh: '双色决策 · Decisionshot',
+    nameEn: 'Decisionshot · Color Choice',
+    durationSec: 45,
+    thresholds: {
+      bronze: 1600,
+      silver: 2300,
+      gold: 3050,
+      platinum: 3800,
+      diamond: 4550,
+      ascendant: 5300,
+      immortal: 6050,
+      radiant: 6850,
+    },
+  },
+  {
+    scenarioId: 'reaction-single',
+    pillar: 'cognition',
+    nameZh: '反应单球',
+    nameEn: 'Reaction Single',
+    durationSec: 30,
+    thresholds: {
+      bronze: 1400,
+      silver: 1980,
+      gold: 2580,
+      platinum: 3180,
+      diamond: 3780,
+      ascendant: 4380,
+      immortal: 4980,
+      radiant: 5600,
+    },
+  },
+] as const;
+
+export interface BenchmarkDrillEvaluation {
+  spec: BenchmarkDrillSpec;
+  runCount: number;
+  pbScore: number;
+  currentTier: RankTierInfo;
+  achievedBenchmarkTier: BenchmarkRankTierId | null;
+  nextTier: RankTierInfo | null;
+  nextThreshold: number | null;
+  deltaPointsNeeded: number;
+  progressToNextPct: number;
+}
+
+export interface BenchmarkPillarEvaluation {
+  pillar: SkillPillarId;
+  meta: PillarMeta;
+  drills: BenchmarkDrillEvaluation[];
+  completedDrills: number;
+  rankedDrills: number;
+  tier: RankTierInfo;
+}
+
+export interface BenchmarkLadderEvaluation {
+  drills: BenchmarkDrillEvaluation[];
+  pillars: BenchmarkPillarEvaluation[];
+  completedDrills: number;
+  rankedDrills: number;
+  totalDrills: number;
+  completionPct: number;
+  overallTier: RankTierInfo;
+}
+
+function getRankTierById(id: string): RankTierInfo {
+  return RANK_TIERS.find((t) => t.id === id) ?? RANK_TIERS[0];
+}
+
+/**
+ * Evaluates a player's Personal Bests across all 12 canonical 6-Pillar Benchmark Drills,
+ * returning per-drill PB, current tier, next tier threshold, delta points needed,
+ * and per-pillar + overall benchmark completion.
+ */
+export function evaluateBenchmarkLadder(
+  history: readonly RunTelemetry[],
+): BenchmarkLadderEvaluation {
+  const runsByScenario = new Map<string, RunTelemetry[]>();
+  for (const run of history) {
+    const arr = runsByScenario.get(run.scenarioId);
+    if (arr) arr.push(run);
+    else runsByScenario.set(run.scenarioId, [run]);
+  }
+
+  const drillEvals: BenchmarkDrillEvaluation[] = BENCHMARK_DRILLS.map((spec) => {
+    const runs = runsByScenario.get(spec.scenarioId) ?? [];
+    const runCount = runs.length;
+    const pbScore =
+      runCount > 0 ? Math.max(0, Math.round(Math.max(...runs.map((r) => r.score || 0)))) : 0;
+
+    let achievedIdx = -1;
+    if (runCount > 0) {
+      for (let i = BENCHMARK_TIER_ORDER.length - 1; i >= 0; i--) {
+        const tid = BENCHMARK_TIER_ORDER[i];
+        if (pbScore >= spec.thresholds[tid]) {
+          achievedIdx = i;
+          break;
+        }
+      }
+    }
+
+    const achievedBenchmarkTier: BenchmarkRankTierId | null =
+      achievedIdx >= 0 ? BENCHMARK_TIER_ORDER[achievedIdx] : null;
+    const currentTier: RankTierInfo =
+      achievedBenchmarkTier !== null
+        ? getRankTierById(achievedBenchmarkTier)
+        : runCount > 0 && pbScore > 0
+          ? getRankTierById('iron')
+          : RANK_TIERS[0];
+
+    const nextBenchmarkTierId: BenchmarkRankTierId | null =
+      achievedIdx < BENCHMARK_TIER_ORDER.length - 1
+        ? BENCHMARK_TIER_ORDER[achievedIdx + 1]
+        : null;
+    const nextTier = nextBenchmarkTierId ? getRankTierById(nextBenchmarkTierId) : null;
+    const nextThreshold = nextBenchmarkTierId ? spec.thresholds[nextBenchmarkTierId] : null;
+    const prevThreshold =
+      achievedBenchmarkTier !== null ? spec.thresholds[achievedBenchmarkTier] : 0;
+
+    const deltaPointsNeeded =
+      nextThreshold !== null ? Math.max(1, nextThreshold - pbScore) : 0;
+    const progressToNextPct =
+      nextThreshold !== null
+        ? clamp(
+            Math.round(
+              ((pbScore - prevThreshold) / Math.max(1, nextThreshold - prevThreshold)) * 100,
+            ),
+            0,
+            99,
+          )
+        : runCount > 0
+          ? 100
+          : 0;
+
+    return {
+      spec,
+      runCount,
+      pbScore,
+      currentTier,
+      achievedBenchmarkTier,
+      nextTier,
+      nextThreshold,
+      deltaPointsNeeded,
+      progressToNextPct,
+    };
+  });
+
+  const pillars: BenchmarkPillarEvaluation[] = PILLAR_METAS.map((meta) => {
+    const pDrills = drillEvals.filter((d) => d.spec.pillar === meta.id);
+    const completedDrills = pDrills.filter((d) => d.runCount > 0).length;
+    const rankedDrills = pDrills.filter((d) => d.achievedBenchmarkTier !== null).length;
+
+    let tier = RANK_TIERS[0];
+    if (completedDrills > 0) {
+      // Average achieved tier index across tested drills in this pillar (Iron = 0, Bronze..Radiant = 1..8)
+      const tierPoints = pDrills
+        .filter((d) => d.runCount > 0)
+        .map((d) =>
+          d.achievedBenchmarkTier !== null
+            ? BENCHMARK_TIER_ORDER.indexOf(d.achievedBenchmarkTier) + 1
+            : 0,
+        );
+      const avgTierPt = Math.floor(
+        tierPoints.reduce((s, v) => s + v, 0) / Math.max(1, tierPoints.length),
+      );
+      tier =
+        avgTierPt >= 1
+          ? getRankTierById(BENCHMARK_TIER_ORDER[Math.min(BENCHMARK_TIER_ORDER.length - 1, avgTierPt - 1)])
+          : getRankTierById('iron');
+    }
+
+    return {
+      pillar: meta.id,
+      meta,
+      drills: pDrills,
+      completedDrills,
+      rankedDrills,
+      tier,
+    };
+  });
+
+  const completedDrills = drillEvals.filter((d) => d.runCount > 0).length;
+  const rankedDrills = drillEvals.filter((d) => d.achievedBenchmarkTier !== null).length;
+  const completionPct = Math.round((completedDrills / BENCHMARK_DRILLS.length) * 100);
+
+  let overallTier = RANK_TIERS[0];
+  if (completedDrills > 0) {
+    const ratedDrillPts = drillEvals
+      .filter((d) => d.runCount > 0)
+      .map((d) =>
+        d.achievedBenchmarkTier !== null
+          ? BENCHMARK_TIER_ORDER.indexOf(d.achievedBenchmarkTier) + 1
+          : 0,
+      );
+    const avgPt = Math.round(
+      ratedDrillPts.reduce((s, v) => s + v, 0) / Math.max(1, ratedDrillPts.length),
+    );
+    overallTier =
+      avgPt >= 1
+        ? getRankTierById(BENCHMARK_TIER_ORDER[Math.min(BENCHMARK_TIER_ORDER.length - 1, avgPt - 1)])
+        : getRankTierById('iron');
+  }
+
+  return {
+    drills: drillEvals,
+    pillars,
+    completedDrills,
+    rankedDrills,
+    totalDrills: BENCHMARK_DRILLS.length,
+    completionPct,
+    overallTier,
   };
 }
 
