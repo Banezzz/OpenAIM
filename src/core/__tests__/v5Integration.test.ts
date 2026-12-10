@@ -7,7 +7,10 @@ import { PreaimRouteBar } from '../../components/common/PreaimRouteBar';
 import { SettingsModal } from '../../components/modals/settings/SettingsModal';
 import { ViewportHud } from '../../components/shell/ViewportHud';
 import { verifySegmentHitsCover } from './preaimInvariants';
-import { computeRouteCoverBoxes, hasLineOfSight, coverFootprintDistance, getFloorElevationAt, type PreaimMapRoute } from '../preaimMaps';
+import {
+  computeRouteCoverBoxes, coverFootprintDistance, createOctagonalPillarBoxes, getFloorElevationAt,
+  hasLineOfSight, hasWalkableFloorAt, minWalkableFloorY, type PreaimMapRoute,
+} from '../preaimMaps';
 import { AimEngine } from '../../engine/AimEngine';
 import { buildPreaimMapScene } from '../../engine/PreaimMapBuilder';
 import { SceneBuilder } from '../../engine/SceneBuilder';
@@ -312,7 +315,9 @@ describe('Pre-Aim route movement, shooting and visible geometry', () => {
     withRunningRoute('ascent-a-main', (dom, engine) => {
       const yaw = Math.PI / 4;
       const wall = { id: 'angled-wall', kind: 'wall', size: [5, 4, 0.5], center: [1, 2, -8], yawRad: yaw } as const;
-      const route: PreaimMapRoute = { ...getPreaimRouteById('ascent-a-main'), boxes: [wall], ramps: [], floorZones: [], roofRects: [] };
+      const route: PreaimMapRoute = {
+        ...getPreaimRouteById('ascent-a-main'), carvedFloorOnly: false, boxes: [wall], ramps: [], floorZones: [], roofRects: [],
+      };
       const state = engine as unknown as {
         sceneBuilder: SceneBuilder; playerPos: THREE.Vector3; yawRad: number;
         raycastCoverBoxes(p: THREE.Vector3, d: THREE.Vector3, far: number): { normal: THREE.Vector3; dist: number };
@@ -349,37 +354,49 @@ describe('Pre-Aim route movement, shooting and visible geometry', () => {
   });
 
   it.each([
-    ['abyss-a-attack', 5.7, -17.8, 6.6],
-    ['abyss-b-defense', 4.45, -18, 5.2],
-  ] as const)('%s slides along the rim during a jump', (id, x, z, edge) => {
+    ['abyss-a-attack', 'abyss-a-f0-118', -0.25],
+    ['abyss-b-defense', 'abyss-b-f0-1', -13.25],
+  ] as const)('%s slides along the rim during a jump', (id, zoneId, z) => {
     withRunningRoute(id, (dom, engine) => {
       const state = engine as unknown as { playerPos: THREE.Vector3; yawRad: number };
-      state.playerPos.set(x, 0, z);
+      const route = getPreaimRouteById(id);
+      const zone = route.floorZones.find(zone => zone.id === zoneId)!;
+      const edge = zone.xRange[1], floor = zone.elevationY;
+      expect(zone.layer).toBe(0);
+      expect(hasWalkableFloorAt(route, edge + 0.1, z)).toBe(false);
+      expect(edge).toBeLessThan(route.arenaBounds.xMax);
+      expect(hasLineOfSight([edge - 0.9, floor + 1, z], [edge + 0.1, floor + 1, z],
+        computeRouteCoverBoxes(route))).toBe(true);
+      state.playerPos.set(edge - 0.9, floor, z);
       state.yawRad = 0;
       for (const code of ['KeyD', 'KeyW', 'Space']) dom.dispatchWindow('keydown', { code });
-      let apex = 0;
+      let apex = floor;
       for (let frame = 0; frame < 38; frame++) {
         dom.tickFrames(1);
         apex = Math.max(apex, state.playerPos.y);
-        expect(state.playerPos.y).toBeGreaterThanOrEqual(-0.05);
+        expect(state.playerPos.y).toBeGreaterThanOrEqual(floor - 0.05);
         expect(state.playerPos.x).toBeLessThanOrEqual(edge - PREAIM_PLAYER_RADIUS + 1e-6);
       }
-      expect(apex).toBeGreaterThan(0.75);
+      expect(apex - floor).toBeGreaterThan(0.75);
       expect(state.playerPos.z).toBeLessThan(z - 0.8);
       expect(state.playerPos.x).toBeCloseTo(edge - PREAIM_PLAYER_RADIUS, 4);
       for (const code of ['KeyD', 'KeyW', 'Space']) dom.dispatchWindow('keyup', { code });
       dom.tickFrames(15);
-      expect(state.playerPos.y).toBeCloseTo(0);
-      state.playerPos.y = -6.5;
+      expect(state.playerPos.y).toBeCloseTo(floor);
+      state.playerPos.y = minWalkableFloorY(route) - 2.6;
       dom.tickFrames(1);
-      expect(state.playerPos.toArray()).toEqual([...getPreaimRouteById(id).waypoints[0].position]);
+      expect(state.playerPos.toArray()).toEqual([...route.waypoints[0].position]);
     });
   });
 
   it('blocks a jump into the Bind Tower wall and permits movement on its deck', () => {
     withRunningRoute('bind-a-short', (dom, engine) => {
       const state = engine as unknown as { playerPos: THREE.Vector3; yawRad: number };
-      state.playerPos.set(-2.1, 0, -22.3);
+      const route = getPreaimRouteById('bind-a-short');
+      const tower = route.floorZones.find(zone => zone.id === 'bind-a-f0-88')!;
+      const edge = tower.zRange[1];
+      expect(tower.elevationY).toBeGreaterThanOrEqual(2.5);
+      state.playerPos.set(8.75, 0, edge + 0.9);
       state.yawRad = 0;
       dom.dispatchWindow('keydown', { code: 'Space' });
       dom.dispatchWindow('keydown', { code: 'KeyW' });
@@ -387,36 +404,47 @@ describe('Pre-Aim route movement, shooting and visible geometry', () => {
       for (let frame = 0; frame < 60; frame++) {
         dom.tickFrames(1);
         apex = Math.max(apex, state.playerPos.y);
-        expect(state.playerPos.z).toBeGreaterThanOrEqual(-23.2 + PREAIM_PLAYER_RADIUS - 1e-6);
+        expect(state.playerPos.z).toBeGreaterThanOrEqual(edge + PREAIM_PLAYER_RADIUS - 1e-6);
       }
       expect(apex).toBeGreaterThan(0.75);
       expect(apex).toBeLessThan(1);
+      expect(state.playerPos.z).toBeCloseTo(edge + PREAIM_PLAYER_RADIUS, 4);
       expect(state.playerPos.y).toBeCloseTo(0);
     });
     withRunningRoute('bind-a-defense', (dom, engine) => {
       const state = engine as unknown as { playerPos: THREE.Vector3; yawRad: number };
-      const start = state.playerPos.clone();
+      const deck = getPreaimRouteById('bind-a-defense').floorZones.find(zone => zone.id === 'bind-a-f0-21')!;
+      state.playerPos.set(7, deck.elevationY, -21);
+      const startX = state.playerPos.x;
       state.yawRad = 0;
       dom.dispatchWindow('keydown', { code: 'KeyA' });
       dom.tickFrames(12);
-      expect(state.playerPos.x).toBeLessThan(start.x - 0.4);
-      expect(state.playerPos.y).toBeCloseTo(2.65);
+      expect(state.playerPos.x).toBeLessThan(startX - 0.4);
+      expect(state.playerPos.y).toBeCloseTo(deck.elevationY);
     });
   });
 
+  const breezeRoute = getPreaimRouteById('breeze-b-defense');
+  const lintel = breezeRoute.boxes.find(box => box.id === 'breeze-b-hdr-219-lintel')!;
+  const [lintelX, lintelY, lintelZ] = lintel.center;
+  const lintelBase = lintelY - lintel.size[1] / 2;
+  const doorwayFloor = getFloorElevationAt(breezeRoute, lintelX, lintelZ);
   it.each([false, true])('uses current foot height at the B Elbow lintel (jump=%s)', jump => {
     withRunningRoute('breeze-b-defense', (dom, engine) => {
       const state = engine as unknown as { playerPos: THREE.Vector3; yawRad: number };
-      state.playerPos.set(-6.6, 0, -18.1);
+      const contactZ = lintelZ + lintel.size[2] / 2 + PREAIM_PLAYER_RADIUS;
+      state.playerPos.set(lintelX, doorwayFloor, contactZ + 0.6);
       state.yawRad = 0;
       dom.dispatchWindow('keydown', { code: 'KeyW' });
       if (jump) dom.dispatchWindow('keydown', { code: 'Space' });
-      dom.tickFrames(22);
       if (jump) {
-        expect(state.playerPos.y).toBeGreaterThan(2.35 - 1.72);
-        expect(state.playerPos.z).toBeCloseTo(-19.4 + 0.325 + PREAIM_PLAYER_RADIUS, 4);
+        dom.tickFrames(20);
+        expect(state.playerPos.y).toBeGreaterThan(lintelBase - 1.72);
+        expect(state.playerPos.z).toBeCloseTo(contactZ, 4);
       } else {
-        expect(state.playerPos.z).toBeLessThan(-19.4);
+        dom.tickFrames(32);
+        expect(state.playerPos.z).toBeLessThan(lintelZ - lintel.size[2] / 2 - PREAIM_PLAYER_RADIUS);
+        expect(state.playerPos.y).toBeCloseTo(doorwayFloor);
       }
     });
   });
@@ -424,25 +452,29 @@ describe('Pre-Aim route movement, shooting and visible geometry', () => {
   it('stops an upward jump at the B Elbow lintel without lateral motion', () => {
     withRunningRoute('breeze-b-defense', (dom, engine) => {
       const { playerPos } = engine as unknown as { playerPos: THREE.Vector3 };
-      playerPos.set(-6.6, 0, -19.4);
+      playerPos.set(lintelX, doorwayFloor, lintelZ);
       dom.dispatchWindow('keydown', { code: 'Space' });
-      let apex = 0;
-      for (let frame = 0; frame < 15; frame++) {
+      let apex = doorwayFloor;
+      for (let frame = 0; frame < 25; frame++) {
         dom.tickFrames(1);
         apex = Math.max(apex, playerPos.y);
-        expect(playerPos.x).toBeCloseTo(-6.6, 4);
-        expect(playerPos.z).toBeCloseTo(-19.4, 4);
+        expect(playerPos.x).toBeCloseTo(lintelX, 4);
+        expect(playerPos.z).toBeCloseTo(lintelZ, 4);
       }
-      expect(apex).toBeCloseTo(2.35 - 1.72, 5);
+      expect(apex).toBeCloseTo(lintelBase - 1.72, 5);
     });
   });
 
   it('leaves the Sanctuary bevel clear for both LOS and the rendered scene', () => {
-    const route = getPreaimRouteById('lotus-c-defense');
+    const base = getPreaimRouteById('lotus-c-defense');
+    const [pillar] = createOctagonalPillarBoxes({ id: 'sanctuary-pillar', origin: [6, 0, -12.5] });
+    const route = { ...base, boxes: [...base.boxes, pillar] };
     const scene = buildPreaimMapScene(route, DEFAULT_SETTINGS.scene);
     try {
       scene.group.updateMatrixWorld(true);
-      const a = new THREE.Vector3(3, 1.5, -16.5), b = new THREE.Vector3(-0.5, 1.5, -13);
+      const [x, , z] = pillar.center;
+      // This line crosses the footprint's bounding square only at its cut corner.
+      const a = new THREE.Vector3(x + 1.9, 1.5, z + 0.75), b = new THREE.Vector3(x + 0.75, 1.5, z + 1.9);
       expect(hasLineOfSight(a, b, computeRouteCoverBoxes(route))).toBe(true);
       expect(new THREE.Raycaster(a, b.clone().sub(a).normalize(), 0, a.distanceTo(b))
         .intersectObjects(scene.envMeshes)).toHaveLength(0);
@@ -452,8 +484,8 @@ describe('Pre-Aim route movement, shooting and visible geometry', () => {
   it('keeps the Ruined Pillar solid between its axial faces and resolves player contact against its bevel', () => {
     withRunningRoute('breeze-b-defense', (dom, engine) => {
       const { sceneBuilder, playerPos } = engine as unknown as { sceneBuilder: SceneBuilder; playerPos: THREE.Vector3 };
-      const route = getPreaimRouteById('breeze-b-defense');
-      const spec = route.boxes.find(b => b.id === 'ruined-pillar-core')!;
+      const [spec] = createOctagonalPillarBoxes({ id: 'ruined-pillar', origin: [0.5, 0, -8] });
+      sceneBuilder.setPreaimRoute({ ...breezeRoute, boxes: [...breezeRoute.boxes, spec] }, DEFAULT_SETTINGS.scene);
       const [cx, cy, cz] = spec.center;
       const ray = new THREE.Raycaster(new THREE.Vector3(cx + 0.895, cy + spec.size[1], cz + 0.895),
         new THREE.Vector3(0, -1, 0));
@@ -468,15 +500,16 @@ describe('Pre-Aim route movement, shooting and visible geometry', () => {
 
   it('blocks rays through the raised Bind Tower pedestal even when its floor is non-walkable', () => {
     const base = getPreaimRouteById('bind-a-short');
+    const zoneId = 'bind-a-f0-88';
     const route = { ...base, floorZones: base.floorZones.map(zone =>
-      zone.id.endsWith('tower-floor') ? { ...zone, walkable: false } : zone) };
+      zone.id === zoneId ? { ...zone, walkable: false } : zone) };
     const scene = buildPreaimMapScene(route, DEFAULT_SETTINGS.scene);
     try {
       scene.group.updateMatrixWorld(true);
-      const a = new THREE.Vector3(-7, 1.5, -25), b = new THREE.Vector3(0, 1.5, -25);
+      const a = new THREE.Vector3(8.75, 1.5, -11.5), b = new THREE.Vector3(8.75, 1.5, -13);
       expect(hasLineOfSight(a, b, computeRouteCoverBoxes(route))).toBe(false);
       expect(new THREE.Raycaster(a, b.clone().sub(a).normalize(), 0, a.distanceTo(b))
-        .intersectObjects(scene.envMeshes)[0]?.object.name).toBe('bind-a-short-tower-floor');
+        .intersectObjects(scene.envMeshes)[0]?.object.name).toBe(zoneId);
     } finally { scene.dispose(); }
   });
 
@@ -499,9 +532,9 @@ describe('Pre-Aim route movement, shooting and visible geometry', () => {
     { routeId: 'bind-b-long', from: getPreaimRouteById('bind-b-long').angles[1].safePos, index: 3, offset: -0.14, hit: false },
     { routeId: 'bind-b-long', from: getPreaimRouteById('bind-b-long').angles[1].peekPos, index: 4, offset: 0.08, hit: false },
     { routeId: 'corrode-b-defense', from: getPreaimRouteById('corrode-b-defense').angles[1].peekPos, index: 4, offset: -0.10, hit: false },
-    { routeId: 'breeze-b-defense', from: [-0.75, 0, -18.75], index: 0, offset: 0, hit: true },
-    { routeId: 'bind-a-short', from: [-7, 0, -25], index: 3, offset: 0, hit: false, obstruction: 'bind-a-short-tower-floor' },
-    { routeId: 'breeze-b-defense', from: [-6, 0, -2], index: 2, offset: 0, hit: false, obstruction: 'b-elbow-lintel' },
+    { routeId: 'breeze-b-defense', from: breezeRoute.angles[0].peekPos, index: 0, offset: 0, hit: true },
+    { routeId: 'bind-a-short', from: [8.25, 0, -11.25], index: 2, offset: 0, hit: false, obstruction: 'bind-a-f0-104' },
+    { routeId: 'breeze-b-defense', from: [-0.5, -1.1, 22], index: 3, offset: 0, hit: false, obstruction: 'breeze-b-hdr-221-lintel' },
     { routeId: 'ascent-b-main', from: getPreaimRouteById('ascent-b-main').angles[0].peekPos, index: 0, offset: 0, hit: true },
     { routeId: 'ascent-b-main', from: getPreaimRouteById('ascent-b-main').angles[0].peekPos,
       index: 0, offset: 0, hit: false, obstruction: 'test-canopy' },
@@ -546,7 +579,9 @@ describe('Pre-Aim route movement, shooting and visible geometry', () => {
     });
   });
 
-  it.each(PREAIM_ROUTES)('$id isolates actual target head meshes at each authored slice', route => {
+  it.each(PREAIM_ROUTES)('$id isolates actual target head meshes at each authored slice', async route => {
+    // Let the worker service pending result messages between synchronous mesh scans.
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
     withRunningRoute(route.id, (dom, engine) => {
       const state = engine as unknown as {
         targets: { handle: ReturnType<typeof createTarget> }[];
@@ -835,6 +870,7 @@ describe('OpenAim v5.0 Cross-Module Integration Suite', () => {
         };
         const route = {
           ...getPreaimRouteById(settings.training.preaimRouteId),
+          carvedFloorOnly: false,
           boxes: [
             { id: 'side', kind: 'wall', center: [2, 2, -2], size: [1, 4, 8] },
             { id: 'back', kind: 'wall', center: [0, 2, -4], size: [6, 4, 1] },

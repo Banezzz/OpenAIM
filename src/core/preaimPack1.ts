@@ -560,7 +560,7 @@ export const SITE_HAVEN_A = decodeSite3D(
   '-21.5,-17.5,23,27,0;-8,-7.5,23,27,-2;-29,-28,23.5,27,0;-9.5,-8,23.5,27,-2;-17.5,-16,24,25.5,0;-16,-15,24,24.5,-0.25;-15,-14.5,24,26.5,-0.5;-14.5,-14,24,24.5,-0.75;-11,-9.5,24,27,-2;-1.5,-1,24,26.5,-2;2,2.5,24,24.5,-2;3,3.5,24,24.5,-2;' +
   '-32,-29,24.5,27,0;-26,-23.5,24.5,27,0;-16,-15.5,24.5,27,-0.25;-15.5,-15,24.5,26,-0.5;-14.5,-14,24.5,27,-0.5;-14,-13.5,24.5,25,-0.75;-13.5,-13,24.5,26.5,-1;-13,-12,24.5,25,-1.25;-12,-11.5,24.5,27,-1.5;-11.5,-11,24.5,25,-2;6.5,9,24.5,25,-2;-28,-26,25,27,0;' +
   '-14,-13.5,25,27,-1;-13,-12.5,25,26.5,-1;-12.5,-12,25,27,-1.5;-11.5,-11,25,25.5,-1.5;-1,-0.5,25,26,-2;-23.5,-23,25.5,27,0;-17.5,-16.5,25.5,27,0;-16.5,-16,25.5,26.5,-0.25;-11.5,-11,25.5,27,-2;-0.5,0,25.5,26,-2;-23,-21.5,26,27,0;-15.5,-15,26,27,-0.25;' +
-  '-16.5,-16,26.5,27,0;-15,-14.5,26.5,27,-0.25;-13.5,-12.5,26.5,27,-1.25;0,2,-18.5,-17,6,5;0,1.5,-17,-16,6,5;1.5,2,-16.5,-16,6,5;0.5,1.5,-16,-10.5,6,5;1.5,5.5,-14.5,-11,6,5;5.5,6.5,-14,-11,6,5;0,0.5,-13,-11,6,5;' +
+  '-16.5,-16,26.5,27,0;-15,-14.5,26.5,27,-0.25;-13.5,-12.5,26.5,27,-1.25;0,2,-18.5,-17,6,5;0,1.5,-17,-16,6,5;1.5,2,-16.5,-16,6,5;0.5,1.5,-16,-10.19,6,5;1.5,5.5,-14.5,-11,6,5;5.5,6.5,-14,-11,6,5;0,0.5,-13,-11,6,5;' +
   '1.5,2.5,-11,-10.5,6,5',
   '1,2.5,7.25,-23.25,1,2.5,1.5;0,-29.25,2.25,-21,0.5,4.5,3;1,2.25,7.25,-20.5,0.5,2.5,4;0,-29.75,2.25,-20.25,0.5,4.5,0.5;0,-28.25,2.25,-20.25,1.5,4.5,0.5;0,-24.75,2.25,-20.25,3.5,4.5,0.5;0,-16.75,2.25,-20.25,1.5,4.5,0.5;1,-15.75,1.75,-20.25,0.5,2.5,0.5;0,-15,3.25,-20.25,1,4.5,0.5;0,-13.75,3.25,-20.25,0.5,4.5,0.5;0,-13.25,3.75,-20.25,0.5,4.5,0.5;2,-12.75,1.88,-20.25,0.5,0.75,0.5;' +
   '2,-8.75,3.38,-20.25,0.5,0.75,0.5;1,-2.75,7,-20,0.5,3,1;0,-23.25,2.25,-19.25,0.5,4.5,1.5;0,-17.25,2.25,-19.25,0.5,4.5,1.5;0,-14.25,3.25,-19.5,0.5,4.5,1;2,-13.75,1.75,-19.75,0.5,1.5,0.5;0,-13.25,3.25,-19.75,0.5,4.5,0.5;0,-12.75,3.75,-19.75,0.5,4.5,0.5;0,-12,4.25,-19.75,1,4.5,0.5;0,-11,4.75,-19.75,1,4.5,0.5;0,-9.25,5.25,-19.75,2.5,4.5,0.5;0,-7.25,6.25,-19.75,1.5,4.5,0.5;' +
@@ -955,9 +955,9 @@ export const ASCENT_B_MAIN_ROUTE = makeSiteRoute({
       stance: "standing",
       waypointIndex: 0,
       position: [2.25, 2, 13.75],
-      facingYawRad: -1.2036,
-      safePos: [-3.25, 2, 15.25],
-      peekPos: [-4.25, 2, 16.25],
+      facingYawRad: -1.1903,
+      safePos: [-4.5, 2, 14],
+      peekPos: [-2.75, 2, 15.75],
       tipZh: "平移出掩体清理「工棚内角」。",
       tipEn: "Slice out to clear B Main Arch."
     },
@@ -1035,9 +1035,9 @@ export const ASCENT_B_MAIN_ROUTE = makeSiteRoute({
       stance: "crouch",
       waypointIndex: 5,
       position: [-2.75, 0, -8.75],
-      facingYawRad: -0.3906,
-      safePos: [-10.75, 2.5, 8.25],
-      peekPos: [-9.75, 2.5, 8.25],
+      facingYawRad: -0.4033,
+      safePos: [-12.5, 2.5, 8.25],
+      peekPos: [-10.75, 2.5, 10],
       tipZh: "压低准星清蹲位「下沉包点」。",
       tipEn: "Lower your crosshair for the crouched hold at Site Pit."
     },
@@ -1051,25 +1051,25 @@ export const ASCENT_B_MAIN_ROUTE = makeSiteRoute({
       stance: "standing",
       waypointIndex: 6,
       position: [18.25, 4, 3.75],
-      facingYawRad: -2.734,
-      safePos: [9.75, 2, -18.25],
-      peekPos: [8.75, 2, -18.25],
+      facingYawRad: -2.7537,
+      safePos: [9.25, 2, -19.5],
+      peekPos: [8.75, 2, -19.5],
       tipZh: "平移出掩体清理「船屋」。",
       tipEn: "Slice out to clear Boat House."
     }
   ],
   siteKey: "ascent_b",
-  playerSpawn: [-4.25, 2, 24.75, -0.1049],
+  playerSpawn: [-3.75, 2, 24.75, -0.1049],
   waypoints: [
     {
       index: 0,
       id: "ascent-b-main-wp-1",
       nameZh: "切角点 1 · 工棚内角",
       nameEn: "Slice 1 · B Main Arch",
-      position: [-3.25, 2, 15.25],
+      position: [-4.5, 2, 14],
       radius: 1.35,
-      guideYawRad: -1.2036,
-      peekVector: [-0.7071, 0, 0.7071]
+      guideYawRad: -1.1903,
+      peekVector: [0.7071, 0, 0.7071]
     },
     {
       index: 1,
@@ -1116,19 +1116,19 @@ export const ASCENT_B_MAIN_ROUTE = makeSiteRoute({
       id: "ascent-b-main-wp-6",
       nameZh: "切角点 6 · 下沉包点",
       nameEn: "Slice 6 · Site Pit",
-      position: [-10.75, 2.5, 8.25],
+      position: [-12.5, 2.5, 8.25],
       radius: 1.35,
-      guideYawRad: -0.3906,
-      peekVector: [1, 0, 0]
+      guideYawRad: -0.4033,
+      peekVector: [0.7071, 0, 0.7071]
     },
     {
       index: 6,
       id: "ascent-b-main-wp-7",
       nameZh: "切角点 7 · 船屋",
       nameEn: "Slice 7 · Boat House",
-      position: [9.75, 2, -18.25],
+      position: [9.25, 2, -19.5],
       radius: 1.35,
-      guideYawRad: -2.734,
+      guideYawRad: -2.7537,
       peekVector: [-1, 0, 0]
     }
   ],
@@ -1234,9 +1234,9 @@ export const BIND_A_SHORT_ROUTE = makeSiteRoute({
       stance: "standing",
       waypointIndex: 3,
       position: [6.25, 0, 11.75],
-      facingYawRad: 1.1384,
-      safePos: [19.25, 0, 16.25],
-      peekPos: [19.25, 0, 17.75],
+      facingYawRad: 1.142,
+      safePos: [16.75, 0, 14],
+      peekPos: [15, 0, 15.75],
       tipZh: "平移出掩体清理「三箱」。",
       tipEn: "Slice out to clear Triple Box."
     },
@@ -1311,10 +1311,10 @@ export const BIND_A_SHORT_ROUTE = makeSiteRoute({
       id: "bind-a-short-wp-4",
       nameZh: "切角点 4 · 三箱",
       nameEn: "Slice 4 · Triple Box",
-      position: [19.25, 0, 16.25],
+      position: [16.75, 0, 14],
       radius: 1.35,
-      guideYawRad: 1.1384,
-      peekVector: [0, 0, 1]
+      guideYawRad: 1.142,
+      peekVector: [-0.7071, 0, 0.7071]
     },
     {
       index: 4,
@@ -1415,9 +1415,9 @@ export const BIND_B_LONG_ROUTE = makeSiteRoute({
       stance: "standing",
       waypointIndex: 1,
       position: [-19.25, 0, 1.75],
-      facingYawRad: 0.6483,
-      safePos: [-8.25, 0, 18.25],
-      peekPos: [-6.75, 0, 18.25],
+      facingYawRad: 0.6435,
+      safePos: [-10.75, 0, 16],
+      peekPos: [-9.5, 0, 14.75],
       tipZh: "平移出掩体清理「手肘」。",
       tipEn: "Slice out to clear Elbow."
     },
@@ -1479,9 +1479,9 @@ export const BIND_B_LONG_ROUTE = makeSiteRoute({
       stance: "standing",
       waypointIndex: 5,
       position: [14.75, -1.25, -15.25],
-      facingYawRad: -1.6643,
-      safePos: [-1.25, 0, -15.75],
-      peekPos: [-1.25, 0, -16.75],
+      facingYawRad: -1.6383,
+      safePos: [-3.75, 0, -15.75],
+      peekPos: [-3.75, 0, -16.5],
       tipZh: "平移出掩体清理「警家门」。",
       tipEn: "Slice out to clear CT Door."
     }
@@ -1504,10 +1504,10 @@ export const BIND_B_LONG_ROUTE = makeSiteRoute({
       id: "bind-b-long-wp-2",
       nameZh: "切角点 2 · 手肘",
       nameEn: "Slice 2 · Elbow",
-      position: [-8.25, 0, 18.25],
+      position: [-10.75, 0, 16],
       radius: 1.35,
-      guideYawRad: 0.6483,
-      peekVector: [1, 0, 0]
+      guideYawRad: 0.6435,
+      peekVector: [0.7071, 0, -0.7071]
     },
     {
       index: 2,
@@ -1544,9 +1544,9 @@ export const BIND_B_LONG_ROUTE = makeSiteRoute({
       id: "bind-b-long-wp-6",
       nameZh: "切角点 6 · 警家门",
       nameEn: "Slice 6 · CT Door",
-      position: [-1.25, 0, -15.75],
+      position: [-3.75, 0, -15.75],
       radius: 1.35,
-      guideYawRad: -1.6643,
+      guideYawRad: -1.6383,
       peekVector: [0, 0, -1]
     }
   ],
@@ -1612,9 +1612,9 @@ export const HAVEN_A_LONG_ROUTE = makeSiteRoute({
       stance: "standing",
       waypointIndex: 0,
       position: [9.75, 0, 1.75],
-      facingYawRad: -0.4939,
-      safePos: [2.75, -1.75, 15.75],
-      peekPos: [2.75, -1.5, 14.75],
+      facingYawRad: -0.4852,
+      safePos: [2.5, -1.75, 16.25],
+      peekPos: [2.5, -1.75, 15.5],
       tipZh: "贴着矮掩体上沿预瞄「沙袋」。",
       tipEn: "Hold just above the low cover at Sandbags."
     },
@@ -1628,9 +1628,9 @@ export const HAVEN_A_LONG_ROUTE = makeSiteRoute({
       stance: "standing",
       waypointIndex: 1,
       position: [3.75, 0, -13.25],
-      facingYawRad: 0,
-      safePos: [2.75, -0.75, 11.25],
-      peekPos: [3.75, -0.75, 11.25],
+      facingYawRad: -0.0202,
+      safePos: [2.5, -0.5, 10.75],
+      peekPos: [3.25, -0.75, 11.5],
       tipZh: "平移出掩体清理「涂鸦墙角」。",
       tipEn: "Slice out to clear Graffiti Corner."
     },
@@ -1723,9 +1723,9 @@ export const HAVEN_A_LONG_ROUTE = makeSiteRoute({
       id: "haven-a-long-wp-1",
       nameZh: "切角点 1 · 沙袋",
       nameEn: "Slice 1 · Sandbags",
-      position: [2.75, -1.75, 15.75],
+      position: [2.5, -1.75, 16.25],
       radius: 1.35,
-      guideYawRad: -0.4939,
+      guideYawRad: -0.4852,
       peekVector: [0, 0, -1]
     },
     {
@@ -1733,10 +1733,10 @@ export const HAVEN_A_LONG_ROUTE = makeSiteRoute({
       id: "haven-a-long-wp-2",
       nameZh: "切角点 2 · 涂鸦墙角",
       nameEn: "Slice 2 · Graffiti Corner",
-      position: [2.75, -0.75, 11.25],
+      position: [2.5, -0.5, 10.75],
       radius: 1.35,
-      guideYawRad: 0,
-      peekVector: [1, 0, 0]
+      guideYawRad: -0.0202,
+      peekVector: [0.7071, 0, 0.7071]
     },
     {
       index: 2,
@@ -1792,14 +1792,14 @@ export const HAVEN_A_LONG_ROUTE = makeSiteRoute({
   overPeekProbes: [
     {
       id: "haven-a-long-overpeek-1",
-      wideFloorPos: [3.25, -2, 21.25],
+      wideFloorPos: [4, -2, 23],
       unclearedStartIndex: 0,
       descriptionZh: "大拉过宽会同时暴露给多个未清架枪位，应贴掩体小身位逐个切角。",
       descriptionEn: "Swinging too wide exposes multiple uncleared angles at once; slice tightly past cover."
     },
     {
       id: "haven-a-long-overpeek-2",
-      wideFloorPos: [3.25, -2, 21.25],
+      wideFloorPos: [4, -2, 23],
       unclearedStartIndex: 1,
       descriptionZh: "大拉过宽会同时暴露给多个未清架枪位，应贴掩体小身位逐个切角。",
       descriptionEn: "Swinging too wide exposes multiple uncleared angles at once; slice tightly past cover."
@@ -1931,9 +1931,9 @@ export const HAVEN_C_LONG_ROUTE = makeSiteRoute({
       stance: "crouch",
       waypointIndex: 5,
       position: [0.4, 0, -12.1],
-      facingYawRad: 0.7344,
-      safePos: [8.7, 0, -1.8],
-      peekPos: [9.7, 0, -1.8],
+      facingYawRad: 0.7409,
+      safePos: [7.95, 0, -3.3],
+      peekPos: [8.45, 0, -3.3],
       tipZh: "压低准星清蹲位「深角」。",
       tipEn: "Lower your crosshair for the crouched hold at Site Corner."
     }
@@ -1996,9 +1996,9 @@ export const HAVEN_C_LONG_ROUTE = makeSiteRoute({
       id: "haven-c-long-wp-6",
       nameZh: "切角点 6 · 深角",
       nameEn: "Slice 6 · Site Corner",
-      position: [8.7, 0, -1.8],
+      position: [7.95, 0, -3.3],
       radius: 1.35,
-      guideYawRad: 0.7344,
+      guideYawRad: 0.7409,
       peekVector: [1, 0, 0]
     }
   ],
@@ -2080,9 +2080,9 @@ export const ASCENT_A_RETAKE_ROUTE = makeSiteRoute({
       stance: "standing",
       waypointIndex: 1,
       position: [-2.25, -1, 6.25],
-      facingYawRad: 2.5088,
-      safePos: [7.75, 0, -8.75],
-      peekPos: [8.75, 0, -8.75],
+      facingYawRad: 2.5232,
+      safePos: [5.25, 0, -8.5],
+      peekPos: [7, 0, -6.75],
       tipZh: "平移出掩体清理「二楼栈桥」。",
       tipEn: "Slice out to clear Rafters."
     },
@@ -2169,10 +2169,10 @@ export const ASCENT_A_RETAKE_ROUTE = makeSiteRoute({
       id: "ascent-a-retake-wp-2",
       nameZh: "切角点 2 · 二楼栈桥",
       nameEn: "Slice 2 · Rafters",
-      position: [7.75, 0, -8.75],
+      position: [5.25, 0, -8.5],
       radius: 1.35,
-      guideYawRad: 2.5088,
-      peekVector: [1, 0, 0]
+      guideYawRad: 2.5232,
+      peekVector: [0.7071, 0, 0.7071]
     },
     {
       index: 2,
@@ -2309,9 +2309,9 @@ export const ASCENT_B_RETAKE_ROUTE = makeSiteRoute({
       stance: "standing",
       waypointIndex: 2,
       position: [7.75, 2, -8.75],
-      facingYawRad: 2.2198,
-      safePos: [23.75, 2, -19.75],
-      peekPos: [22.25, 2, -19.75],
+      facingYawRad: 2.2112,
+      safePos: [21.25, 2, -18.25],
+      peekPos: [20.5, 2, -18.25],
       tipZh: "平移出掩体清理「船屋」。",
       tipEn: "Slice out to clear Boat House."
     },
@@ -2357,9 +2357,9 @@ export const ASCENT_B_RETAKE_ROUTE = makeSiteRoute({
       stance: "standing",
       waypointIndex: 5,
       position: [-8.25, 0, -10.75],
-      facingYawRad: -0.1453,
-      safePos: [-9.75, 2.5, 9.75],
-      peekPos: [-11.25, 2.5, 9.75],
+      facingYawRad: -0.1419,
+      safePos: [-10.75, 2.5, 10.25],
+      peekPos: [-11.25, 2.5, 10.25],
       tipZh: "平移出掩体清理「B 大拱门」。",
       tipEn: "Slice out to clear B-Main Arch."
     }
@@ -2392,9 +2392,9 @@ export const ASCENT_B_RETAKE_ROUTE = makeSiteRoute({
       id: "ascent-b-retake-wp-3",
       nameZh: "切角点 3 · 船屋",
       nameEn: "Slice 3 · Boat House",
-      position: [23.75, 2, -19.75],
+      position: [21.25, 2, -18.25],
       radius: 1.35,
-      guideYawRad: 2.2198,
+      guideYawRad: 2.2112,
       peekVector: [-1, 0, 0]
     },
     {
@@ -2422,9 +2422,9 @@ export const ASCENT_B_RETAKE_ROUTE = makeSiteRoute({
       id: "ascent-b-retake-wp-6",
       nameZh: "切角点 6 · B 大拱门",
       nameEn: "Slice 6 · B-Main Arch",
-      position: [-9.75, 2.5, 9.75],
+      position: [-10.75, 2.5, 10.25],
       radius: 1.35,
-      guideYawRad: -0.1453,
+      guideYawRad: -0.1419,
       peekVector: [-1, 0, 0]
     }
   ],
@@ -2514,9 +2514,9 @@ export const BIND_A_DEFENSE_ROUTE = makeSiteRoute({
       stance: "standing",
       waypointIndex: 2,
       position: [7.25, 3, -13.75],
-      facingYawRad: -2.8049,
-      safePos: [2.75, 3, -23.75],
-      peekPos: [3.75, 3, -23.75],
+      facingYawRad: -2.7969,
+      safePos: [2, 3, -23.5],
+      peekPos: [3.75, 3, -23.5],
       tipZh: "平移出掩体清理「三箱」。",
       tipEn: "Slice out to clear Triple."
     },
@@ -2546,9 +2546,9 @@ export const BIND_A_DEFENSE_ROUTE = makeSiteRoute({
       stance: "standing",
       waypointIndex: 4,
       position: [-18.75, 1, 23.75],
-      facingYawRad: 2.889,
-      safePos: [-13.25, 0.5, 9.75],
-      peekPos: [-14.75, 1, 8.25],
+      facingYawRad: 2.8885,
+      safePos: [-14.5, 0.75, 9.25],
+      peekPos: [-15, 1, 9.25],
       tipZh: "平移出掩体清理「短道拐角」。",
       tipEn: "Slice out to clear Short Corner."
     },
@@ -2597,9 +2597,9 @@ export const BIND_A_DEFENSE_ROUTE = makeSiteRoute({
       id: "bind-a-defense-wp-3",
       nameZh: "切角点 3 · 三箱",
       nameEn: "Slice 3 · Triple",
-      position: [2.75, 3, -23.75],
+      position: [2, 3, -23.5],
       radius: 1.35,
-      guideYawRad: -2.8049,
+      guideYawRad: -2.7969,
       peekVector: [1, 0, 0]
     },
     {
@@ -2617,10 +2617,10 @@ export const BIND_A_DEFENSE_ROUTE = makeSiteRoute({
       id: "bind-a-defense-wp-5",
       nameZh: "切角点 5 · 短道拐角",
       nameEn: "Slice 5 · Short Corner",
-      position: [-13.25, 0.5, 9.75],
+      position: [-14.5, 0.75, 9.25],
       radius: 1.35,
-      guideYawRad: 2.889,
-      peekVector: [-0.7071, 0, -0.7071]
+      guideYawRad: 2.8885,
+      peekVector: [-1, 0, 0]
     },
     {
       index: 5,
@@ -2695,9 +2695,9 @@ export const BIND_B_DEFENSE_ROUTE = makeSiteRoute({
       stance: "crouch",
       waypointIndex: 0,
       position: [-24.75, 0, -6.25],
-      facingYawRad: 1.9075,
-      safePos: [-15.75, 0, -9.75],
-      peekPos: [-14.75, 0, -9.75],
+      facingYawRad: 1.9087,
+      safePos: [-17, 0, -11],
+      peekPos: [-15.5, 0, -9.5],
       tipZh: "压低准星清蹲位「后厅凹角」。",
       tipEn: "Lower your crosshair for the crouched hold at Cubby."
     },
@@ -2790,10 +2790,10 @@ export const BIND_B_DEFENSE_ROUTE = makeSiteRoute({
       id: "bind-b-defense-wp-1",
       nameZh: "切角点 1 · 后厅凹角",
       nameEn: "Slice 1 · Cubby",
-      position: [-15.75, 0, -9.75],
+      position: [-17, 0, -11],
       radius: 1.35,
-      guideYawRad: 1.9075,
-      peekVector: [1, 0, 0]
+      guideYawRad: 1.9087,
+      peekVector: [0.7071, 0, 0.7071]
     },
     {
       index: 1,
@@ -3137,9 +3137,9 @@ export const HAVEN_C_DEFENSE_ROUTE = makeSiteRoute({
       stance: "standing",
       waypointIndex: 1,
       position: [5.75, 0, 11.25],
-      facingYawRad: 2.9718,
-      safePos: [7.75, 0, -6.25],
-      peekPos: [8.75, 0, -6.25],
+      facingYawRad: 2.9787,
+      safePos: [7, 0, -8.75],
+      peekPos: [8.75, 0, -7],
       tipZh: "平移出掩体清理「后高台」。",
       tipEn: "Slice out to clear Back Plat."
     },
@@ -3185,9 +3185,9 @@ export const HAVEN_C_DEFENSE_ROUTE = makeSiteRoute({
       stance: "standing",
       waypointIndex: 4,
       position: [26.75, -1, 14.75],
-      facingYawRad: -2.3562,
-      safePos: [17.25, -0.75, 6.25],
-      peekPos: [18.25, -0.75, 6.25],
+      facingYawRad: -2.3268,
+      safePos: [16.25, -0.5, 6.5],
+      peekPos: [18, -0.75, 6.5],
       tipZh: "平移出掩体清理「长道出口」。",
       tipEn: "Slice out to clear C-Long Choke."
     },
@@ -3226,10 +3226,10 @@ export const HAVEN_C_DEFENSE_ROUTE = makeSiteRoute({
       id: "haven-c-defense-wp-2",
       nameZh: "切角点 2 · 后高台",
       nameEn: "Slice 2 · Back Plat",
-      position: [7.75, 0, -6.25],
+      position: [7, 0, -8.75],
       radius: 1.35,
-      guideYawRad: 2.9718,
-      peekVector: [1, 0, 0]
+      guideYawRad: 2.9787,
+      peekVector: [0.7071, 0, 0.7071]
     },
     {
       index: 2,
@@ -3256,9 +3256,9 @@ export const HAVEN_C_DEFENSE_ROUTE = makeSiteRoute({
       id: "haven-c-defense-wp-5",
       nameZh: "切角点 5 · 长道出口",
       nameEn: "Slice 5 · C-Long Choke",
-      position: [17.25, -0.75, 6.25],
+      position: [16.25, -0.5, 6.5],
       radius: 1.35,
-      guideYawRad: -2.3562,
+      guideYawRad: -2.3268,
       peekVector: [1, 0, 0]
     },
     {

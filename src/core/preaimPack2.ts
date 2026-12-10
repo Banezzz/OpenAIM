@@ -1677,7 +1677,7 @@ const ROUTE_SPLIT_B_DEFENSE = {
     }
   ],
   siteKey: "split_b",
-  playerSpawn: [5.75, 0, -19.25, -1.8158],
+  playerSpawn: [6.25, 0, -19.25, -1.8158],
   waypoints: [
     {
       index: 0,
@@ -2074,8 +2074,8 @@ const ROUTE_ICEBOX_B_DEFENSE = {
       waypointIndex: 2,
       position: [7.75, 0, -15.25],
       facingYawRad: 1.8158,
-      safePos: [27.75, 0, -21.25],
-      peekPos: [27.75, 0, -20.25],
+      safePos: [25.25, 0, -21.5],
+      peekPos: [26.75, 0, -20],
       tipZh: "连桥从青色货柜二层朝右伸出。",
       tipEn: "The bridge projects right from the second level of the teal container."
     },
@@ -2105,9 +2105,9 @@ const ROUTE_ICEBOX_B_DEFENSE = {
       stance: "standing",
       waypointIndex: 4,
       position: [7.75, 3.75, -3.75],
-      facingYawRad: 0.6132,
-      safePos: [15.75, 0, 11.25],
-      peekPos: [17.25, 0, 9.75],
+      facingYawRad: 0.6092,
+      safePos: [13.5, 0, 8.75],
+      peekPos: [15.25, 0, 7],
       tipZh: "车库位于厨房与橙箱后方的远左侧。",
       tipEn: "Garage sits at the far left beyond Kitchen and Orange."
     },
@@ -2172,10 +2172,10 @@ const ROUTE_ICEBOX_B_DEFENSE = {
       id: "icebox-b-defense-wp-3",
       nameZh: "切角点 3 · 二层连桥",
       nameEn: "Slice 3 · Nest Bridge",
-      position: [27.75, 0, -21.25],
+      position: [25.25, 0, -21.5],
       radius: 1.35,
       guideYawRad: 1.8158,
-      peekVector: [0, 0, 1]
+      peekVector: [0.7071, 0, 0.7071]
     },
     {
       index: 3,
@@ -2192,9 +2192,9 @@ const ROUTE_ICEBOX_B_DEFENSE = {
       id: "icebox-b-defense-wp-5",
       nameZh: "切角点 5 · 车库出口",
       nameEn: "Slice 5 · B Garage",
-      position: [15.75, 0, 11.25],
+      position: [13.5, 0, 8.75],
       radius: 1.35,
-      guideYawRad: 0.6132,
+      guideYawRad: 0.6092,
       peekVector: [0.7071, 0, -0.7071]
     },
     {
@@ -2296,9 +2296,9 @@ const ROUTE_BREEZE_A_ATTACK = {
       stance: "standing",
       waypointIndex: 1,
       position: [10.7, 1, 5.8],
-      facingYawRad: -1.1946,
-      safePos: [-9.4, 0, 13],
-      peekPos: [-9.3, 0, 13.7],
+      facingYawRad: -1.192,
+      safePos: [-10.4, 0, 14],
+      peekPos: [-9.9, 0, 14],
       tipZh: "木质双开门位于水池远左侧的长廊下。",
       tipEn: "The double wooden doors sit beneath Hall on the far left side of the basin."
     },
@@ -2385,10 +2385,10 @@ const ROUTE_BREEZE_A_ATTACK = {
       id: "breeze-a-attack-wp-2",
       nameZh: "切角点 2 · 中路双开门",
       nameEn: "Slice 2 · Mid Wood Doors",
-      position: [-9.4, 0, 13],
+      position: [-10.4, 0, 14],
       radius: 1.35,
-      guideYawRad: -1.1946,
-      peekVector: [0.1414, 0, 0.9899]
+      guideYawRad: -1.192,
+      peekVector: [1, 0, 0]
     },
     {
       index: 2,
@@ -2517,9 +2517,9 @@ const ROUTE_BREEZE_B_DEFENSE = {
       stance: "standing",
       waypointIndex: 2,
       position: [5.75, -1, -15.75],
-      facingYawRad: 0.3985,
-      safePos: [12.75, 0, 3.25],
-      peekPos: [13.75, 0, 3.25],
+      facingYawRad: 0.369,
+      safePos: [12, -0.25, 3],
+      peekPos: [13, 0, 3],
       tipZh: "主道石窗在手肘后方，窗台高出包点地面。",
       tipEn: "The raised B Main window looks across the site from beyond Elbow."
     },
@@ -2573,7 +2573,7 @@ const ROUTE_BREEZE_B_DEFENSE = {
     }
   ],
   siteKey: "breeze_b",
-  playerSpawn: [16.75, 0, -23.75, -2.3562],
+  playerSpawn: [17.25, 0, -23.25, -2.3562],
   waypoints: [
     {
       index: 0,
@@ -2600,9 +2600,9 @@ const ROUTE_BREEZE_B_DEFENSE = {
       id: "breeze-b-defense-wp-3",
       nameZh: "切角点 3 · 主道石窗",
       nameEn: "Slice 3 · B Main Window",
-      position: [12.75, 0, 3.25],
+      position: [12, -0.25, 3],
       radius: 1.35,
-      guideYawRad: 0.3985,
+      guideYawRad: 0.369,
       peekVector: [1, 0, 0]
     },
     {

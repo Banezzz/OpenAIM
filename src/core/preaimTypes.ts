@@ -763,15 +763,27 @@ function slabBox(rect: Rect, bottom: number, top: number): AabbBox {
     [rect.xRange[1] - rect.xRange[0], top - bottom, rect.zRange[1] - rect.zRange[0]], rect.yawRad);
 }
 
+function boundedSurfaces(route: PreaimMapRoute) {
+  return [...route.floorZones, ...route.ramps].map(surface => {
+    const [x0, x1] = surface.xRange, [z0, z1] = surface.zRange;
+    const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+    const yaw = surface.yawRad ?? 0;
+    const c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw));
+    const hx = (c * (x1 - x0) + s * (z1 - z0)) / 2;
+    const hz = (s * (x1 - x0) + c * (z1 - z0)) / 2;
+    return { surface, minX: cx - hx, maxX: cx + hx, minZ: cz - hz, maxZ: cz + hz };
+  });
+}
+
 // Partition each oriented edge at every neighbor's footprint and height transitions.
 // This preserves narrow openings and rotated seams without a fixed spatial sampling grid.
-function visitEdges(route: PreaimMapRoute, surface: FloorSurface, probe: number, visit: (
+function visitEdges(route: PreaimMapRoute, neighbors: ReturnType<typeof boundedSurfaces>, surface: FloorSurface, probe: number, visit: (
   center: Vec3Tuple, width: number, depth: number, outside: { x: number; z: number }, heightSpan: number
 ) => void) {
   const yaw = surface.yawRad ?? 0, c = Math.cos(yaw), s = Math.sin(yaw);
   const cx = (surface.xRange[1] + surface.xRange[0]) / 2, cz = (surface.zRange[1] + surface.zRange[0]) / 2;
   const hx = surface.xRange[1] - cx, hz = surface.zRange[1] - cz;
-  const neighbors = [...route.floorZones, ...route.ramps];
+  const margin = Math.max(Math.abs(probe), 0.05) + 0.05;
   for (const alongX of [true, false]) {
     for (const sign of [-1, 1]) {
       const nx = sign * (alongX ? s : c), nz = sign * (alongX ? c : -s);
@@ -781,7 +793,11 @@ function visitEdges(route: PreaimMapRoute, surface: FloorSurface, probe: number,
       const cuts = new Set([-half, half]);
       const cutAt = (value: number) => { if (value > -half && value < half) cuts.add(value); };
       const edgeSlope = elevation(surface, ex + tx, ez + tz) - elevation(surface, ex, ez);
-      for (const neighbor of neighbors) {
+      const extentX = Math.abs(tx) * half + margin, extentZ = Math.abs(tz) * half + margin;
+      const minX = ex - extentX, maxX = ex + extentX, minZ = ez - extentZ, maxZ = ez + extentZ;
+      for (const bounds of neighbors) {
+        if (bounds.maxX < minX || bounds.minX > maxX || bounds.maxZ < minZ || bounds.minZ > maxZ) continue;
+        const neighbor = bounds.surface;
         for (const gap of [probe, -0.0001]) {
           const px = ex + nx * gap, pz = ez + nz * gap;
           const start = localPoint(neighbor, px, pz), next = localPoint(neighbor, px + tx, pz + tz);
@@ -826,11 +842,15 @@ function visitEdges(route: PreaimMapRoute, surface: FloorSurface, probe: number,
   }
 }
 
+const routeStepWalls = new WeakMap<PreaimMapRoute, readonly AabbBox[]>();
 export function computeFloorStepWallBoxes(route: PreaimMapRoute): AabbBox[] {
+  const cached = routeStepWalls.get(route);
+  if (cached) return cached.slice();
+  const neighbors = boundedSurfaces(route);
   const walls: AabbBox[] = [];
   for (const zone of route.floorZones) {
     if (route.carvedFloorOnly ? (zone.layer ?? 0) !== 0 || !walkable(zone) : zone.elevationY >= route.baseFloorY - 0.01) continue;
-    visitEdges(route, zone, 0.0001, ([x, y, z], w, d, outside) => {
+    visitEdges(route, neighbors, zone, 0.0001, ([x, y, z], w, d, outside) => {
       const neighbor = layerSurfaces(route, outside.x, outside.z).get(0);
       if (neighbor && 'slopeAxis' in neighbor) return;
       if (route.carvedFloorOnly && (!neighbor || !walkable(neighbor))) return;
@@ -841,7 +861,8 @@ export function computeFloorStepWallBoxes(route: PreaimMapRoute): AabbBox[] {
       }
     });
   }
-  return walls;
+  routeStepWalls.set(route, walls);
+  return walls.slice();
 }
 
 interface VoidBarrier extends AabbBox {
@@ -859,9 +880,10 @@ export function getPreaimVoidBarriers(route: PreaimMapRoute): readonly VoidBarri
   if (cached) return cached;
   const rims: VoidBarrier[] = route.carvedFloorOnly ? [] : legacyVoidBarriers(route);
   if (route.carvedFloorOnly) {
-    for (const surface of [...route.floorZones, ...route.ramps]) {
+    const neighbors = boundedSurfaces(route);
+    for (const { surface } of neighbors) {
       if (!walkable(surface)) continue;
-      visitEdges(route, surface, 0.06, ([x, y, z], w, d, outside, heightSpan) => {
+      visitEdges(route, neighbors, surface, 0.06, ([x, y, z], w, d, outside, heightSpan) => {
         for (const other of layerSurfaces(route, outside.x, outside.z).values()) {
           const dy = elevation(other, outside.x, outside.z) - y;
           if (walkable(other) && dy >= -0.52 && dy <= PREAIM_STEP_UP_HEIGHT) return;
@@ -885,11 +907,15 @@ export function computeBoxAndFloorSlabs(route: PreaimMapRoute): AabbBox[] {
   return boxes;
 }
 
+const routeCover = new WeakMap<PreaimMapRoute, readonly AabbBox[]>();
 export function computeRouteCoverBoxes(route: PreaimMapRoute): AabbBox[] {
+  const cached = routeCover.get(route);
+  if (cached) return cached.slice();
   const boxes = computeBoxAndFloorSlabs(route);
   boxes.push(...computeFloorStepWallBoxes(route));
   for (const roof of route.roofRects ?? []) {
     if (roof.solidCover !== false) boxes.push(slabBox(roof, roof.bottomY, roof.bottomY + (roof.thickness ?? 0.24)));
   }
-  return boxes;
+  routeCover.set(route, boxes);
+  return boxes.slice();
 }
