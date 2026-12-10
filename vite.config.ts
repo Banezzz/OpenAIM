@@ -10,6 +10,7 @@ export default defineConfig({
   },
   test: {
     testTimeout: 30_000,
+    setupFiles: ['src/core/__tests__/vitestSetup.ts'],
   },
   build: {
     rollupOptions: {

@@ -109,10 +109,13 @@ export function assertAuthenticRouteInvariants(route: PreaimMapRoute, minClearan
   const boxes = computeRouteCoverBoxes(route);
   const obstacles = [...boxes, ...getPreaimVoidBarriers(route)];
   const checkClearance = ([x, y, z]: readonly number[], radius: number) => {
+    let minClear = Infinity;
     for (const box of obstacles) {
       if (box.max.y <= y + 0.36 || box.min.y >= y + 1.72) continue;
-      expect(coverFootprintDistance(box, x, z) + 1e-8, route.id + ' clearance at ' + [x, y, z]).toBeGreaterThanOrEqual(radius);
+      const d = coverFootprintDistance(box, x, z) + 1e-8;
+      if (d < minClear) minClear = d;
     }
+    expect(minClear, route.id + ' clearance at ' + [x, y, z]).toBeGreaterThanOrEqual(radius);
   };
   const checkFloor = (position: readonly number[]) => {
     const [x, y, z] = position;
@@ -164,11 +167,13 @@ export function assertAuthenticRouteInvariants(route: PreaimMapRoute, minClearan
     const supportY = getPreaimSupportElevationAt(route, angle.position[0], angle.position[2], angle.position[1]);
     expect(Math.abs(angle.position[1] - supportY), angle.id + ' physical floor or crate-top support').toBeLessThanOrEqual(0.08);
     const head = getDefenderHeadPosition(angle);
+    let minHeadDist = Infinity;
     for (const b of boxes) {
       const distance = Math.hypot(Math.max(0, coverFootprintDistance(b, head.x, head.z)),
         Math.max(0, b.min.y - head.y, head.y - b.max.y));
-      expect(distance, angle.id + ' head clearance').toBeGreaterThanOrEqual(0.13);
+      if (distance < minHeadDist) minHeadDist = distance;
     }
+    expect(minHeadDist, angle.id + ' head clearance').toBeGreaterThanOrEqual(0.13);
     const safe = getPlayerEyeAt(route, angle.safePos[0], angle.safePos[2], false, angle.safePos[1]);
     const peek = getPlayerEyeAt(route, angle.peekPos[0], angle.peekPos[2], false, angle.peekPos[1]);
     for (const [j, defender] of route.angles.entries()) {
