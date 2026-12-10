@@ -16,30 +16,42 @@ export type PreaimMapId =
 export type PreaimRouteId =
   | 'ascent-a-main'
   | 'ascent-b-main'
+  | 'ascent-mid-attack'
   | 'bind-a-short'
   | 'bind-b-long'
   | 'haven-a-long'
+  | 'haven-b-attack'
   | 'haven-c-long'
   | 'ascent-a-retake'
   | 'ascent-b-retake'
+  | 'ascent-mid-defense'
   | 'bind-a-defense'
   | 'bind-b-defense'
   | 'haven-a-defense'
+  | 'haven-b-defense'
   | 'haven-c-defense'
   | 'split-a-attack'
   | 'split-b-defense'
+  | 'split-mid-attack'
+  | 'split-mid-defense'
   | 'icebox-a-attack'
   | 'icebox-b-defense'
   | 'breeze-a-attack'
   | 'breeze-b-defense'
+  | 'breeze-mid-attack'
+  | 'breeze-mid-defense'
   | 'fracture-a-attack'
   | 'fracture-b-defense'
   | 'pearl-b-attack'
   | 'pearl-a-defense'
   | 'lotus-a-attack'
+  | 'lotus-b-attack'
+  | 'lotus-b-defense'
   | 'lotus-c-defense'
   | 'sunset-b-attack'
   | 'sunset-a-defense'
+  | 'sunset-mid-attack'
+  | 'sunset-mid-defense'
   | 'abyss-a-attack'
   | 'abyss-b-defense'
   | 'corrode-a-attack'
@@ -52,6 +64,126 @@ export type PreaimStance = 'standing' | 'crouch' | 'head_glitch';
 export type PreaimPracticeMode = 'teaching' | 'exam';
 
 export type PreaimSpawnMode = 'full' | 'random';
+
+export type PreaimThreatLevel = 'off' | 'normal' | 'hard' | 'radiant';
+
+export const PREAIM_THREAT_REACTION_MS: Record<Exclude<PreaimThreatLevel, 'off'>, number> = {
+  normal: 480,
+  hard: 310,
+  radiant: 215,
+};
+
+export interface PreaimAngleTelemetry {
+  angleId: string;
+  order: number;
+  calloutZh: string;
+  calloutEn: string;
+  cleared: boolean;
+  errorDeg: number | null;
+  yawErrorDeg: number | null;
+  pitchErrorDeg: number | null;
+  exposureMs: number | null;
+  overPeeked: boolean;
+  counterFired: number;
+}
+
+export interface CustomPreaimAngleInput {
+  calloutZh: string;
+  calloutEn: string;
+  stance: PreaimStance;
+  position: [number, number, number];
+  safePos: [number, number, number];
+  peekPos: [number, number, number];
+}
+
+export interface CustomPreaimRouteOverlay {
+  routeId: PreaimRouteId;
+  name: string;
+  angles: CustomPreaimAngleInput[];
+  updatedAt: number;
+}
+
+export function encodeCustomPreaimOverlay(overlay: CustomPreaimRouteOverlay): string {
+  const compact = {
+    v: 1,
+    r: overlay.routeId,
+    n: overlay.name.slice(0, 48),
+    a: overlay.angles.map((ang) => ({
+      cz: ang.calloutZh.slice(0, 32),
+      ce: ang.calloutEn.slice(0, 32),
+      s: ang.stance,
+      p: ang.position.map((x) => Number(x.toFixed(2))),
+      sf: ang.safePos.map((x) => Number(x.toFixed(2))),
+      pk: ang.peekPos.map((x) => Number(x.toFixed(2))),
+    })),
+  };
+  const json = JSON.stringify(compact);
+  const bytes = new TextEncoder().encode(json);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return `OA6P-${btoa(bin)}`;
+}
+
+export function decodeCustomPreaimOverlay(raw: string): {
+  overlay: CustomPreaimRouteOverlay | null;
+  error?: string;
+} {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('OA6P-')) {
+    return { overlay: null, error: '无效的自定义预瞄分享码（需以 OA6P- 开头）' };
+  }
+  try {
+    const bin = atob(trimmed.slice(5));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const parsed = JSON.parse(new TextDecoder().decode(bytes)) as {
+      v?: number;
+      r?: string;
+      n?: string;
+      a?: Array<{
+        cz?: string;
+        ce?: string;
+        s?: string;
+        p?: number[];
+        sf?: number[];
+        pk?: number[];
+      }>;
+    };
+    if (!parsed || typeof parsed.r !== 'string' || !Array.isArray(parsed.a) || parsed.a.length === 0) {
+      return { overlay: null, error: '分享码内容为空或格式缺失' };
+    }
+    const isVec3 = (v: unknown): v is [number, number, number] =>
+      Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === 'number' && Number.isFinite(n));
+    const angles: CustomPreaimAngleInput[] = [];
+    for (let i = 0; i < Math.min(20, parsed.a.length); i++) {
+      const item = parsed.a[i];
+      if (!item || !isVec3(item.p) || !isVec3(item.sf) || !isVec3(item.pk)) continue;
+      const stance: PreaimStance =
+        item.s === 'crouch' || item.s === 'head_glitch' ? item.s : 'standing';
+      angles.push({
+        calloutZh: typeof item.cz === 'string' && item.cz.trim() ? item.cz.trim() : `自定义架点 ${i + 1}`,
+        calloutEn: typeof item.ce === 'string' && item.ce.trim() ? item.ce.trim() : `Custom Hold ${i + 1}`,
+        stance,
+        position: item.p,
+        safePos: item.sf,
+        peekPos: item.pk,
+      });
+    }
+    if (angles.length === 0) {
+      return { overlay: null, error: '分享码中未包含合法的三维坐标点位' };
+    }
+    return {
+      overlay: {
+        routeId: parsed.r as PreaimRouteId,
+        name: typeof parsed.n === 'string' && parsed.n.trim() ? parsed.n.trim() : 'Custom Route',
+        angles,
+        updatedAt: Date.now(),
+      },
+    };
+  } catch {
+    return { overlay: null, error: '分享码解析失败，请检查是否复制完整' };
+  }
+}
 
 export type Vec3Tuple = readonly [number, number, number];
 
