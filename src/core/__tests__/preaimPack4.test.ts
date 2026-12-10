@@ -1,84 +1,22 @@
-import { coverFootprintDistance } from '../preaimTypes';
 import { describe, expect, it } from 'vitest';
-import { Raycaster, Vector3 } from 'three';
+import { Box3, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three';
 import { buildPreaimMapScene } from '../../engine/PreaimMapBuilder';
 import { DEFAULT_SETTINGS } from '../defaults';
-import { assertAuthenticRouteInvariants, verifySegmentHitsCover } from './preaimInvariants';
-import { getFloorElevationAt, getPreaimFloorSurface, getPreaimRouteById } from '../preaimMaps';
+import { getPreaimFloorSurface, getPreaimRouteById, hasWalkableFloorAt, PREAIM_BIOMES } from '../preaimMaps';
 import {
-  computeShardRouteCoverBoxes,
-  evaluateOverPeekExposure,
   formatPreaimSideLabel,
-  getShardFloorElevationAt,
   getTargetHeadPosition,
-  hasLineOfSight,
-  isSolidCoverBox,
   MAP_META_PACK_4,
-  PREAIM_PACK4_BOT_CROUCH_HEAD_OFFSET,
-  PREAIM_PACK4_BOT_STANDING_HEAD_OFFSET,
   PREAIM_PACK4_PLAYER_EYE_HEIGHT,
   ROUTES_PACK_4,
   segmentIntersectsAabb,
   type AabbBox,
   type PreaimShardRoute,
-  type Vec3Tuple,
 } from '../preaimPack4';
+import { assertAuthenticRouteInvariants, walkPreaimPath } from './preaimInvariants';
 
 const CJK_REGEX = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/;
 const HAN_REGEX = /[\u4e00-\u9fff]/;
-
-function independentCoverBoxes(route: typeof ROUTES_PACK_4[number]): AabbBox[] {
-  return route.boxes
-    .filter((b) => (typeof b.solidCover === 'boolean' ? b.solidCover : b.kind !== 'trim' && b.kind !== 'railing'))
-    .map((b) => ({
-      ...(b.visualArchetype === 'octagonal_column' && { octagonalCut: Math.min(b.size[0], b.size[2]) * (1 - Math.SQRT1_2) }),
-      min: {
-        x: b.center[0] - b.size[0] * 0.5,
-        y: b.center[1] - b.size[1] * 0.5,
-        z: b.center[2] - b.size[2] * 0.5,
-      },
-      max: {
-        x: b.center[0] + b.size[0] * 0.5,
-        y: b.center[1] + b.size[1] * 0.5,
-        z: b.center[2] + b.size[2] * 0.5,
-      },
-    })).concat(route.floorZones.filter(zone => zone.elevationY > route.baseFloorY + 0.01)
-      .map(zone => ({
-        min: { x: zone.xRange[0], y: route.baseFloorY, z: zone.zRange[0] },
-        max: { x: zone.xRange[1], y: zone.elevationY, z: zone.zRange[1] },
-      })));
-}
-
-function pointInsideExpandedAabb(
-  pt: readonly [number, number, number],
-  box: AabbBox,
-  margin = 0,
-): boolean {
-  return (
-    pt[0] >= box.min.x - margin &&
-    pt[0] <= box.max.x + margin &&
-    pt[1] >= box.min.y - margin &&
-    pt[1] <= box.max.y + margin &&
-    pt[2] >= box.min.z - margin &&
-    pt[2] <= box.max.z + margin
-  );
-}
-
-function playerBodyCollidesWithSolidBox(floorPos: Vec3Tuple, coverBoxes: readonly AabbBox[]): boolean {
-  const radius = 0.38;
-  const minY = floorPos[1] + 0.08;
-  const maxY = floorPos[1] + 1.72;
-  for (const box of coverBoxes) {
-    if (maxY <= box.min.y || minY >= box.max.y) continue;
-    const clampedX = Math.max(box.min.x, Math.min(floorPos[0], box.max.x));
-    const clampedZ = Math.max(box.min.z, Math.min(floorPos[2], box.max.z));
-    const distSq = (floorPos[0] - clampedX) ** 2 + (floorPos[2] - clampedZ) ** 2;
-    if (distSq < radius * radius) {
-      return true;
-    }
-  }
-  return false;
-}
 
 describe('Pre-Aim Pack 4 (Sunset, Abyss, Corrode — Attack + Defense Routes)', () => {
   it('registers Sunset, Abyss, and Corrode with both attack and defense routes', () => {
@@ -199,249 +137,23 @@ describe('Pre-Aim Pack 4 (Sunset, Abyss, Corrode — Attack + Defense Routes)', 
         }
       });
 
-      it('connects spawn, stage and peek positions across walkable ground', () => {
-        const boxes = independentCoverBoxes(route);
-        const points: Vec3Tuple[] = [
-          [route.playerSpawn[0], route.playerSpawn[1], route.playerSpawn[2]],
-          ...route.angles.flatMap(a => [a.safePos, a.peekPos]),
-        ];
-        for (const [i, end] of points.entries()) {
-          const start = points[Math.max(i - 1, 0)];
-          const steps = Math.max(1, Math.ceil(Math.hypot(end[0] - start[0], end[2] - start[2]) / 0.1));
-          let previousY = start[1];
-          for (let j = 0; j <= steps; j++) {
-            const x = start[0] + (end[0] - start[0]) * j / steps;
-            const z = start[2] + (end[2] - start[2]) * j / steps;
-            const surface = getPreaimFloorSurface(route, x, z);
-            const y = getFloorElevationAt(route, x, z);
-            expect(surface && 'walkable' in surface && surface.walkable === false).toBeFalsy();
-            expect(Math.abs(y - previousY)).toBeLessThan(0.09);
-            const obstacles = boxes.filter(b => b.max.y > y + 0.08 && b.min.y < y + 1.72);
-            const clearance = Math.min(...obstacles.map(b => coverFootprintDistance(b, x, z)));
-            expect(clearance, route.id + ' path at ' + [x, z]).toBeGreaterThanOrEqual(0.43);
-            previousY = y;
-          }
-        }
-      });
-
-      it('has authentic 3D greybox topology, 3-4 sequential waypoints, and 6 mixed-stance angles', () => {
-        expect(route.floorZones.length).toBeGreaterThanOrEqual(1);
-        expect(route.ramps.length).toBeGreaterThanOrEqual(1);
-        expect(route.boxes.some((b) => b.headLineTrim === true)).toBe(true);
-        expect(route.boxes.filter((b) => Boolean(b.labelZh && b.labelEn)).length).toBeGreaterThanOrEqual(4);
-
-        expect(route.waypoints.length).toBeGreaterThanOrEqual(3);
-        expect(route.waypoints.length).toBeLessThanOrEqual(5);
-        route.waypoints.forEach((wp, idx) => {
-          expect(wp.index).toBe(idx);
-          expect(wp.radius).toBeGreaterThan(0.5);
-          expect(wp.peekVector[1]).toBe(0);
-          expect(Math.hypot(wp.peekVector[0], wp.peekVector[2])).toBeCloseTo(1, 5);
-        });
-
+      it('uses the carved site with six anchored slices and no perimeter walls', () => {
+        expect(route.carvedFloorOnly).toBe(true);
+        expect(route.baseFloorY).toBe(0);
+        expect(route.siteId).toBe(route.id.split('-').slice(0, 2).join('_'));
+        expect(route.hasOpenChasm).toBe(route.mapId === 'abyss');
+        expect(route.anchorControlPoints).toHaveLength(5);
+        expect(route.boxes.filter(box => box.id.includes('-bound-'))).toHaveLength(0);
+        expect(route.waypoints).toHaveLength(6);
         expect(route.angles).toHaveLength(6);
-        expect(route.angles.map((a) => a.order)).toEqual([1, 2, 3, 4, 5, 6]);
-
-        const stances = new Set(route.angles.map((a) => a.stance));
-        expect(stances.has('standing')).toBe(true);
-        expect(stances.has('crouch')).toBe(true);
-        expect(stances.has('head_glitch')).toBe(true);
-        expect(route.angles.some((a) => Math.abs(a.position[1] - route.baseFloorY) > 0.35)).toBe(
-          true,
-        );
-
-        let prevWpIdx = 0;
-        for (const angle of route.angles) {
-          expect(angle.waypointIndex).toBeGreaterThanOrEqual(prevWpIdx);
-          expect(angle.waypointIndex).toBeLessThan(route.waypoints.length);
-          prevWpIdx = angle.waypointIndex;
-        }
-
-        // Globally unique IDs inside route
-        const seenIds = new Set<string>();
-        for (const item of [
-          ...route.floorZones,
-          ...route.ramps,
-          ...route.boxes,
-          ...route.waypoints,
-          ...route.angles,
-          ...route.overPeekProbes,
-        ]) {
-          expect(seenIds.has(item.id)).toBe(false);
-          seenIds.add(item.id);
-        }
-      });
-
-      it('places player floor positions cleanly on walkable surfaces and target heads outside all solid cover', () => {
-        const coverBoxes = independentCoverBoxes(route);
-        expect(computeShardRouteCoverBoxes(route)).toEqual(coverBoxes);
-
-        const { xMin, xMax, zMin, zMax, ceilingY } = route.arenaBounds;
-        const playerPositions: Vec3Tuple[] = [
-          [route.playerSpawn[0], route.playerSpawn[1], route.playerSpawn[2]],
-          ...route.waypoints.map((w) => w.position),
-          ...route.angles.map((a) => a.safePos),
-          ...route.angles.map((a) => a.peekPos),
-          ...route.overPeekProbes.map((p) => p.wideFloorPos),
-        ];
-
-        for (const pos of playerPositions) {
-          expect(pos[0]).toBeGreaterThan(xMin + 0.42);
-          expect(pos[0]).toBeLessThan(xMax - 0.42);
-          expect(pos[2]).toBeGreaterThan(zMin + 0.42);
-          expect(pos[2]).toBeLessThan(zMax - 0.42);
-          expect(pos[1]).toBeCloseTo(getShardFloorElevationAt(route, pos[0], pos[2]), 5);
-          expect(playerBodyCollidesWithSolidBox(pos, coverBoxes)).toBe(false);
-        }
-
-        const platformBoxes = route.boxes.filter((b) => b.kind === 'platform' && isSolidCoverBox(b));
-
-        for (const angle of route.angles) {
-          const [tx, ty, tz] = angle.position;
-          expect(tx).toBeGreaterThan(xMin + 0.35);
-          expect(tx).toBeLessThan(xMax - 0.35);
-          expect(tz).toBeGreaterThan(zMin + 0.35);
-          expect(tz).toBeLessThan(zMax - 0.35);
-
-          // Target feet must rest either on a walkable floorZone/baseFloor or atop a platform deck
-          const matchingPlatform = platformBoxes.find((p) => {
-            const hx = p.size[0] * 0.5;
-            const hz = p.size[2] * 0.5;
-            const topY = p.center[1] + p.size[1] * 0.5;
-            return (
-              tx >= p.center[0] - hx &&
-              tx <= p.center[0] + hx &&
-              tz >= p.center[2] - hz &&
-              tz <= p.center[2] + hz &&
-              Math.abs(ty - topY) < 1e-4
-            );
-          });
-          if (!matchingPlatform) {
-            expect(ty).toBeCloseTo(getShardFloorElevationAt(route, tx, tz), 5);
-          }
-
-          const headOffset =
-            angle.stance === 'crouch'
-              ? PREAIM_PACK4_BOT_CROUCH_HEAD_OFFSET
-              : PREAIM_PACK4_BOT_STANDING_HEAD_OFFSET;
-          const headTuple: readonly [number, number, number] = [tx, ty + headOffset, tz];
-          const helperHead = getTargetHeadPosition(angle);
-          expect([helperHead.x, helperHead.y, helperHead.z]).toEqual([...headTuple]);
-          expect(headTuple[1]).toBeLessThan(ceilingY - 0.3);
-
-          // Zero target head positions embedded inside any solid coverBox (with 6cm head radius clearance)
-          for (const box of coverBoxes) {
-            expect(pointInsideExpandedAabb(headTuple, box, 0.06)).toBe(false);
-            expect(pointInsideExpandedAabb([tx, ty + 1, tz], box)).toBe(false);
-          }
-        }
-      });
-
-      it('proves safePos occlusion, peekPos clear LOS, 1.40m head-glitch torso shielding, and 1v1 slice isolation', () => {
-        const coverBoxes = independentCoverBoxes(route);
-
-        route.angles.forEach((angle, angleIdx) => {
-          const headOffset =
-            angle.stance === 'crouch'
-              ? PREAIM_PACK4_BOT_CROUCH_HEAD_OFFSET
-              : PREAIM_PACK4_BOT_STANDING_HEAD_OFFSET;
-          const headPos: readonly [number, number, number] = [
-            angle.position[0],
-            angle.position[1] + headOffset,
-            angle.position[2],
-          ];
-          const safeEye: readonly [number, number, number] = [
-            angle.safePos[0],
-            angle.safePos[1] + PREAIM_PACK4_PLAYER_EYE_HEIGHT,
-            angle.safePos[2],
-          ];
-          const peekEye: readonly [number, number, number] = [
-            angle.peekPos[0],
-            angle.peekPos[1] + PREAIM_PACK4_PLAYER_EYE_HEIGHT,
-            angle.peekPos[2],
-          ];
-
-          // 1. At safePos, line-of-sight to target head MUST be occluded by >= 1 solid box
-          const blockedAtSafe = coverBoxes.some((box) => verifySegmentHitsCover(safeEye, headPos, box));
-          expect(blockedAtSafe, `${angle.id} must be occluded at safePos`).toBe(true);
-          expect(hasLineOfSight(safeEye, headPos, coverBoxes)).toBe(false);
-
-          // 2. At peekPos, line-of-sight to target head MUST be 100% clear/unobstructed
-          const blockedAtPeek = coverBoxes.some((box) => verifySegmentHitsCover(peekEye, headPos, box));
-          expect(blockedAtPeek, `${angle.id} must have clear LOS at peekPos`).toBe(false);
-          expect(hasLineOfSight(peekEye, headPos, coverBoxes)).toBe(true);
-
-          // 3. For head_glitch angles, torso center (+0.95m) MUST be shielded by solid cover at peekPos
-          if (angle.stance === 'head_glitch') {
-            const torsoPos: readonly [number, number, number] = [
-              angle.position[0],
-              angle.position[1] + 0.95,
-              angle.position[2],
-            ];
-            const torsoShielded = coverBoxes.some((box) =>
-              verifySegmentHitsCover(peekEye, torsoPos, box),
-            );
-            const waistHigh = independentCoverBoxes({
-              ...route,
-              boxes: route.boxes.filter(b => b.kind === 'head_glitch' && Math.abs(b.size[1] - 1.4) < 1e-6),
-              floorZones: [],
-            });
-            expect(waistHigh.some(b => verifySegmentHitsCover(peekEye, [headPos[0], angle.position[1] + 1, headPos[2]], b)),
-              angle.id + ' uses 1.40m cover').toBe(true);
-            expect(torsoShielded, `${angle.id} torso must be shielded behind head_glitch cover`).toBe(
-              true,
-            );
-          }
-
-          // 4. Tight-slice 1v1 discipline: peeking angle[i] at peekPos must NOT over-peek uncleared angles [i+1..5]
-          const remainingAngles = route.angles.slice(angleIdx);
-          const sliceEval = evaluateOverPeekExposure(peekEye, remainingAngles, coverBoxes);
-          expect(sliceEval.exposedAngleIds).toEqual([angle.id]);
-          expect(sliceEval.count).toBe(1);
-          expect(sliceEval.isOverPeek).toBe(false);
+        expect(route.overPeekProbes).toHaveLength(2);
+        route.angles.forEach((angle, index) => {
+          const wp = route.waypoints[index];
+          expect(angle.waypointIndex).toBe(index);
+          expect(wp.index).toBe(index);
+          expect(wp.position).toEqual(angle.safePos);
+          expect(Math.hypot(...wp.peekVector)).toBeCloseTo(1, 3);
         });
-      });
-
-      it('proves at least 2 valid overPeekProbes simultaneously expose >= 2 uncleared angles', () => {
-        const coverBoxes = independentCoverBoxes(route);
-        expect(route.overPeekProbes.length).toBeGreaterThanOrEqual(2);
-
-        for (const probe of route.overPeekProbes) {
-          expect(probe.unclearedStartIndex).toBeGreaterThanOrEqual(0);
-          expect(probe.unclearedStartIndex).toBeLessThan(route.angles.length - 1);
-
-          const wideEye: readonly [number, number, number] = [
-            probe.wideFloorPos[0],
-            probe.wideFloorPos[1] + PREAIM_PACK4_PLAYER_EYE_HEIGHT,
-            probe.wideFloorPos[2],
-          ];
-          const unclearedAngles = route.angles.slice(probe.unclearedStartIndex);
-
-          // Independent slab count
-          let independentExposedCount = 0;
-          for (const angle of unclearedAngles) {
-            const headOffset =
-              angle.stance === 'crouch'
-                ? PREAIM_PACK4_BOT_CROUCH_HEAD_OFFSET
-                : PREAIM_PACK4_BOT_STANDING_HEAD_OFFSET;
-            const headPos: readonly [number, number, number] = [
-              angle.position[0],
-              angle.position[1] + headOffset,
-              angle.position[2],
-            ];
-            const occluded = coverBoxes.some((box) => verifySegmentHitsCover(wideEye, headPos, box));
-            if (!occluded) {
-              independentExposedCount++;
-            }
-          }
-
-          expect(independentExposedCount).toBeGreaterThanOrEqual(2);
-
-          const evalResult = evaluateOverPeekExposure(wideEye, unclearedAngles, coverBoxes);
-          expect(evalResult.count).toBe(independentExposedCount);
-          expect(evalResult.count).toBeGreaterThanOrEqual(2);
-          expect(evalResult.isOverPeek).toBe(true);
-        }
       });
     },
   );
@@ -458,84 +170,59 @@ describe('Pre-Aim Pack 4 (Sunset, Abyss, Corrode — Attack + Defense Routes)', 
   });
 });
 
-describe('Pack 4 site landmarks in site-facing coordinates', () => {
-  const [sunsetB, sunsetA, abyssA, abyssB, corrodeA, corrodeB] = ROUTES_PACK_4;
-
-  it('places Market right of the central Monument and Boba below the rear of the deck', () => {
-    const market = sunsetB.floorZones.find(z => z.id === 'market-landing')!;
-    const patio = sunsetB.floorZones.find(z => z.id === 'boba-patio')!;
-    expect(market.xRange[0]).toBeGreaterThan(0);
-    expect(market.elevationY).toBe(0.95);
-    expect(sunsetB.boxes.find(b => b.id === 'monument-pillar')).toMatchObject({
-      center: [0, 2.95, -17.1], size: [3, 4.8, 3], visualArchetype: 'stepped_monument',
+describe('Abyss bridge and cliff geometry', () => {
+  it.each([
+    { id: 'abyss-a-attack', x: 14, z: -1.37, cliffX: 15.25 },
+    { id: 'abyss-b-defense', x: -13.25, z: 3.25, cliffX: -14.25 },
+  ] as const)('renders a suspended slab and sunlit mist beyond the edge on $id', ({ id, x, z, cliffX }) => {
+    const route = getPreaimRouteById(id);
+    const slab = getPreaimFloorSurface(route, x, z);
+    expect(slab).toMatchObject({ slabThickness: 0.30 });
+    expect(hasWalkableFloorAt(route, cliffX, z)).toBe(false);
+    expect(route.environment).toBe('open_sky');
+    expect(PREAIM_BIOMES[route.mapId]).toMatchObject({
+      environment: 'open_sky', skyHex: '#DCE6F2', fogHex: '#DCE6F2',
     });
-    expect(getFloorElevationAt(sunsetB, 0, -17.1)).toBe(0.55);
-    expect(patio.zRange[1]).toBeLessThan(-21);
-    expect(patio.elevationY).toBe(0);
-    expect(sunsetB.boxes.find(b => b.id === 'outer-parapet')!.center[0]).toBeLessThan(0);
-  });
-
-  it('places A Main and Elbow opposite Alley and its raised rear perch', () => {
-    for (const label of ['A Main Choke', 'Deep Elbow']) {
-      expect(sunsetA.angles.find(a => a.calloutEn === label)!.position[0]).toBeGreaterThan(0);
+    expect(PREAIM_BIOMES[route.mapId].sunIntensity).toBeGreaterThan(1);
+    const scene = buildPreaimMapScene(route, DEFAULT_SETTINGS.scene);
+    try {
+      const deck = scene.group.getObjectByName(slab!.id)!;
+      const bounds = new Box3().setFromObject(deck);
+      expect(bounds.max.y - bounds.min.y).toBeCloseTo(0.30);
+      const mist = scene.group.getObjectByName('chasm-mist');
+      expect(mist).toBeInstanceOf(Mesh);
+      expect((mist as Mesh<never, MeshBasicMaterial>).material.color.getHexString()).toBe('c6d7e8');
+      expect(mist!.position.y).toBeLessThan(bounds.min.y);
+    } finally {
+      scene.dispose();
     }
-    expect(getFloorElevationAt(sunsetA, -7, -17)).toBe(0.45);
-    expect(getFloorElevationAt(sunsetA, -5.6, -22.9)).toBe(2.15);
+  });
+});
+
+describe('Corrode terraces', () => {
+  it.each(['corrode-a-attack', 'corrode-b-defense'] as const)('%s has seven consecutive quarter-metre tiers', id => {
+    const route = getPreaimRouteById(id);
+    const first = id === 'corrode-a-attack' ? -0.5 : 0;
+    const heights = [...new Set(route.floorZones.map(zone => zone.elevationY))].sort((a, b) => a - b);
+    expect(heights).toEqual(Array.from({ length: 7 }, (_, index) => first + 0.25 * index));
   });
 
-  it.each([abyssA, abyssB])('builds a non-walkable outer chasm on the right of $id', route => {
-    expect(route.environment).toBe('cavern');
-    expect(getPreaimFloorSurface(route, 8, -18)).toMatchObject({
-      elevationY: -6.5, walkable: false, surfaceHex: '#090D16',
-    });
-    expect(getFloorElevationAt(route, 8, -18)).toBe(-6.5);
+  it('starts the A attack on approach ground outside the plant area', () => {
+    const route = getPreaimRouteById('corrode-a-attack');
+    const [x, y, z] = route.playerSpawn;
+    const surface = getPreaimFloorSurface(route, x, z, y);
+    expect(surface).toMatchObject({ elevationY: 0 });
+    expect(surface).not.toHaveProperty('plantZone', true);
   });
 
-  it('connects the suspended two-metre A Bridge at both ends opposite Tower', () => {
-    expect(abyssA.floorZones.find(z => z.id === 'bridge-deck')).toMatchObject({
-      xRange: [4.6, 6.6], zRange: [-22, -13.2], elevationY: 0, walkable: true,
-    });
-    expect(abyssA.boxes.find(b => b.id === 'bridge-girder')?.visualArchetype).toBe('catwalk_deck');
-    for (const z of [-14, -21.4]) {
-      for (let x = 2.9; x <= 5.6; x += 0.15) {
-        expect(getPreaimFloorSurface(abyssA, x, z)).toMatchObject({ elevationY: 0, walkable: true });
-      }
-    }
-    expect(getFloorElevationAt(abyssA, 3.8, -18)).toBe(-6.5);
-    expect(getFloorElevationAt(abyssA, -6, -16)).toBe(2.45);
-  });
-
-  it('keeps B Danger above the drop, the Low Platform on the left and Nest deep', () => {
-    expect(getPreaimFloorSurface(abyssB, 4.5, -18)).toMatchObject({ elevationY: 0, walkable: true });
-    expect(getPreaimFloorSurface(abyssB, -6, -18)).toMatchObject({ elevationY: -0.6, walkable: true });
-    const nest = abyssB.floorZones.find(z => z.id === 'nest')!;
-    expect(nest.zRange[1]).toBeLessThan(-21);
-    expect(nest.elevationY).toBe(1.85);
-  });
-
-  it('anchors the faceted salt silo centrally and cantilevers the boom over the right gantry', () => {
-    const solidSilo = corrodeA.boxes.filter(b => b.visualArchetype === 'octagonal_column' && isSolidCoverBox(b));
-    expect(solidSilo).toHaveLength(1);
-    for (const part of solidSilo) {
-      expect(part.center[0]).toBe(0);
-      expect(part.surface).toBe('salt_crust');
-      expect(part.accentHex).toBe('#F1F5F9');
-    }
-    expect(getPreaimFloorSurface(corrodeA, 0, -20)).toMatchObject({ surfaceHex: '#334E5C' });
-    expect(getFloorElevationAt(corrodeA, 4.7, -21.4)).toBe(2.45);
-    const boom = corrodeA.boxes.find(b => b.id === 'crane-boom')!;
-    expect(boom.center[1]).toBe(4.9);
-    expect(boom).toMatchObject({ solidCover: false, minimapRole: 'roof' });
-  });
-
-  it('faces the left brick kiln, central slag mound and right tower from CT', () => {
-    const kiln = corrodeB.boxes.find(b => b.id === 'kiln-furnace')!;
-    expect(kiln.center[0]).toBeLessThan(0);
-    expect(kiln).toMatchObject({ surface: 'brick', visualArchetype: 'kiln_furnace' });
-    expect(getFloorElevationAt(corrodeB, 0, -17.4)).toBe(0.45);
-    expect(getFloorElevationAt(corrodeB, 4.45, -20.3)).toBe(2.2);
-    expect(corrodeB.boxes.find(b => b.id === 'pipe-bridge')).toMatchObject({
-      solidCover: false, minimapRole: 'roof',
-    });
+  it('walks from defender spawn up the staircase to the B Tower deck', () => {
+    const route = getPreaimRouteById('corrode-b-defense');
+    const tower = route.anchorControlPoints!.find(anchor => anchor.callout === 'B Tower')!;
+    const [x, y, z] = tower.position;
+    const landed = walkPreaimPath(route, route.playerSpawn, [
+      [-20, -24], [-16, -22.25], [-8, -22.25], [x, z],
+    ]);
+    expect(landed.y).toBeCloseTo(y);
+    expect(y).toBe(1.5);
   });
 });

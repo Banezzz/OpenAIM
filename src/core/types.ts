@@ -485,6 +485,7 @@ export interface EngineRunOverrides {
 
 export interface LivePreaimHudState {
   playerX?: number;
+  playerY?: number;
   playerZ?: number;
   playerYawRad?: number;
   clearedAngleIds?: readonly string[];

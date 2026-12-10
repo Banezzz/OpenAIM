@@ -334,12 +334,16 @@ export function ViewportHud({
     (scenario.allowPlayerMove || Boolean(quickTweak.forceCounterStrafe)) &&
     hud.phase === 'running';
   const isPreaimCorridor = scenario.arena === 'preaim_corridor';
+  const [preaimTerrainPreview, setPreaimTerrainPreview] = useState(false);
+  useEffect(() => {
+    if (!isPreaimCorridor || hud.phase !== 'idle') setPreaimTerrainPreview(false);
+  }, [isPreaimCorridor, hud.phase]);
   const preaimState = hud.preaimState;
   const activePreaimRouteId = preaimState?.routeId ?? settings.training.preaimRouteId;
   const activePreaimTeaching =
     preaimState?.teachingMode ?? Boolean(settings.training.preaimTeachingMode);
   const showRunningPreaimBar =
-    isPreaimCorridor && (hud.phase === 'running' || hud.phase === 'paused' || hud.phase === 'countdown');
+    isPreaimCorridor && (hud.phase === 'running' || hud.phase === 'countdown');
 
   const showDecisionCue =
     hud.phase === 'running' &&
@@ -659,6 +663,35 @@ export function ViewportHud({
       </div>
     ) : null;
 
+  if (hud.phase === 'idle' && !hud.scatterCloudVisible && isPreaimCorridor && preaimTerrainPreview) {
+    const previewRoute = getPreaimRouteById(activePreaimRouteId);
+    return (
+      <div ref={rootRef} className="pointer-events-none absolute inset-0">
+        <div className="absolute right-4 top-4">
+          <PreaimMinimap route={previewRoute} lang={lang} teachingMode={activePreaimTeaching} actualHfovDeg={hud.actualHfovDeg} />
+        </div>
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex justify-center">
+          <div className="pointer-events-auto mb-3 flex items-center gap-3 self-center rounded-xl border border-white/15 bg-[#0B1118]/86 px-3.5 py-2 text-sm text-white shadow-xl backdrop-blur-md">
+            <span>{isEn ? previewRoute.nameEn : previewRoute.nameZh}</span>
+            <button type="button" data-testid="preaim-exit-preview-btn" onClick={() => setPreaimTerrainPreview(false)}>
+              {isEn ? 'Exit Preview' : '退出预览'}
+            </button>
+            <button type="button" className="ms-btn-primary-darkring px-3 py-1"
+              onClick={isComprehensivePending || isPlaylistPending ? handleContinueSession : onStartSingle}>
+              {isEn ? 'Start' : '开始训练'}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const terrainPreviewButton = isPreaimCorridor && (
+    <button type="button" data-testid="preaim-terrain-preview-btn" onClick={() => setPreaimTerrainPreview(true)}
+      className="pointer-events-auto rounded-lg border border-white/25 px-4 py-2 text-sm font-semibold text-white hover:bg-white/10">
+      {isEn ? 'Terrain Preview' : '预览地形'}
+    </button>
+  );
   return (
     <div
       ref={rootRef}
@@ -773,7 +806,7 @@ export function ViewportHud({
       )}
 
       {/* Top HUD bar */}
-      <div className={`absolute inset-x-4 top-4 items-start justify-between gap-3 ${showRunningPreaimBar ? 'grid grid-cols-2 @min-[48rem]:grid-cols-[1fr_minmax(0,calc(100%-26rem))_1fr]' : 'flex'} ${isPreaimCorridor && hud.phase === 'paused' ? 'z-[41]' : 'z-30'}`}>
+      <div className={`absolute inset-x-4 top-4 z-30 items-start justify-between gap-3 ${showRunningPreaimBar ? 'grid grid-cols-2 @min-[48rem]:grid-cols-[1fr_minmax(0,calc(100%-26rem))_1fr]' : 'flex'}`}>
         {/* Top-left: TIME REMAINING + metronome pulse + FPS / RAW INPUT */}
         <div className="flex flex-col items-start gap-2">
           <div className="flex items-start gap-2">
@@ -1115,7 +1148,7 @@ export function ViewportHud({
           </button>
           {isPreaimCorridor && hud.phase !== 'finished' && (
             <PreaimMinimap route={getPreaimRouteById(activePreaimRouteId)} lang={lang}
-              teachingMode={activePreaimTeaching} state={preaimState} actualHfovDeg={hud.actualHfovDeg} />
+              teachingMode={activePreaimTeaching} state={hud.phase === 'idle' ? null : preaimState} actualHfovDeg={hud.actualHfovDeg} />
           )}
         </div>
       </div>
@@ -1419,13 +1452,14 @@ export function ViewportHud({
       {/* Idle tactical start overlay matching mslab.gg */}
       {hud.phase === 'idle' && !hud.scatterCloudVisible && (
         <div
-          className={`pointer-events-none absolute inset-0 z-[25] flex flex-col items-center justify-center bg-gradient-to-b from-[#0A0F15]/25 via-[#0A0F15]/48 to-[#0A0F15]/35 px-6 text-center ${
-            isPreaimCorridor ? 'pt-24 pb-4 pr-[172px] xl:pr-[200px]' : ''
+          className={`pointer-events-none absolute inset-0 z-[25] flex flex-col items-center justify-center px-6 text-center ${
+            isPreaimCorridor ? 'pt-24 pb-4 pr-[172px] xl:pr-[200px]' :
+              'bg-gradient-to-b from-[#0A0F15]/25 via-[#0A0F15]/48 to-[#0A0F15]/35'
           }`}
         >
           <div
             className={`flex flex-col items-center ${
-              isPreaimCorridor ? 'max-w-4xl' : 'max-w-xl'
+              isPreaimCorridor ? 'max-w-4xl rounded-2xl border border-white/15 bg-[#0B1118]/84 px-6 py-5 shadow-2xl backdrop-blur-md' : 'max-w-xl'
             }`}
           >
             {isTunerTrial ? (
@@ -1541,6 +1575,7 @@ export function ViewportHud({
 
                 {preStartQuickBar}
                 <div className="pointer-events-auto mt-4 flex flex-wrap items-center justify-center gap-3">
+                  {terrainPreviewButton}
                   <button
                     type="button"
                     onClick={isComprehensivePending ? handleContinueSession : onStartSingle}
@@ -1623,6 +1658,7 @@ export function ViewportHud({
 
                 {preStartQuickBar}
                 <div className="pointer-events-auto mt-4 flex flex-wrap items-center justify-center gap-3">
+                  {terrainPreviewButton}
                   <button
                     type="button"
                     onClick={isPlaylistPending ? handleContinueSession : onStartSingle}
@@ -1725,6 +1761,7 @@ export function ViewportHud({
                     <Play className="h-4 w-4 fill-current" />
                     <span>{tr(lang, 'hud.startDrill', { name: scenario.name })}</span>
                   </button>
+                  {terrainPreviewButton}
                   <button
                     type="button"
                     onClick={onStartComprehensive}
@@ -1804,277 +1841,279 @@ export function ViewportHud({
 
       {/* Pause overlay with Zero-Interruption Quick Controls */}
       {hud.phase === 'paused' && (
-        <div className={`pointer-events-auto absolute inset-0 z-40 flex flex-col items-center justify-center gap-3 overflow-y-auto bg-[#090D12]/68 p-4 backdrop-blur-[5px] ${isPreaimCorridor ? 'pr-[172px] xl:pr-[200px]' : ''}`}>
-          {isPreaimCorridor && !isTunerTrial && (
-            <PreaimRouteBar
-              lang={lang}
-              routeId={activePreaimRouteId}
-              onSelectRoute={(nextId) => onSelectPreaimRoute?.(nextId)}
-              teachingMode={activePreaimTeaching}
-              onToggleTeachingMode={(nextMode) => onTogglePreaimTeaching?.(nextMode)}
-              currentAngleIndex={preaimState?.currentAngleIndex ?? 0}
-              clearedCount={preaimState?.clearedCount}
-              lastError={preaimState?.lastError ?? null}
-              isOverPeek={Boolean(preaimState?.isOverPeek)}
-              overPeekCount={preaimState?.overPeekCount ?? 2}
-              interactive={Boolean(onSelectPreaimRoute || onTogglePreaimTeaching)}
-              compact={false}
-            />
-          )}
-          <div
-            className="w-full max-w-[368px] overflow-hidden rounded-2xl border border-white/14 bg-[#121922]/94 shadow-2xl"
-            style={{ borderTop: '3px solid var(--accent-red)' }}
-          >
-            <div className="border-b border-white/10 px-5 py-3.5 text-center">
-              <div
-                className="text-[10px] font-bold uppercase tracking-[0.18em]"
-                style={{ color: 'var(--accent-red)' }}
-              >
-                PAUSED
-              </div>
-              <h2 className="mt-0.5 text-lg font-bold text-white">{tr(lang, 'hud.paused')}</h2>
-              <p className="mt-0.5 text-xs text-slate-400">
-                {scenario.name} · {pick(lang, '剩余', 'Left')} {formatDurationClock(hud.timeRemainingSec)}
-              </p>
-            </div>
-
-            {/* Inline Quick Controls (Sens stepper, Sniper Scope Mode, Target Size, Gun & Hit Volumes) */}
-            {!isTunerTrial &&
-              (onUpdateSens ||
-                onUpdateQuickTweak ||
-                onUpdateAudio ||
-                (isSniperDrill && onChangeAdsMode)) && (
-              <div className="flex flex-col gap-2.5 border-b border-white/10 bg-black/20 px-4 py-3 text-xs">
-                {isSniperDrill && onChangeAdsMode && (
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-slate-300">
-                      {pick(lang, '右键开镜方式', 'RMB Scope Mode')}
-                    </span>
-                    <div
-                      role="group"
-                      aria-label={pick(lang, '狙击开镜方式', 'Sniper scope mode')}
-                      className="inline-flex items-center gap-0.5 rounded-lg border border-white/14 bg-white/6 p-0.5 text-[10.5px]"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => onChangeAdsMode('hold')}
-                        className="cursor-pointer rounded-md px-2 py-0.5 font-semibold transition-colors"
-                        style={
-                          primaryScopeMode === 'hold'
-                            ? {
-                                backgroundColor: 'rgba(0, 185, 170, 0.28)',
-                                color: '#CCFBF1',
-                              }
-                            : {
-                                backgroundColor: 'transparent',
-                                color: '#94A3B8',
-                              }
-                        }
-                      >
-                        {pick(lang, '长按开镜', 'Hold Scope')}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onChangeAdsMode('toggle')}
-                        className="cursor-pointer rounded-md px-2 py-0.5 font-semibold transition-colors"
-                        style={
-                          primaryScopeMode === 'toggle'
-                            ? {
-                                backgroundColor: 'rgba(0, 185, 170, 0.28)',
-                                color: '#CCFBF1',
-                              }
-                            : {
-                                backgroundColor: 'transparent',
-                                color: '#94A3B8',
-                              }
-                        }
-                      >
-                        {pick(lang, '单击开/关镜', 'Click Toggle')}
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {onUpdateSens && (
-                  <div className="flex flex-col gap-1">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-semibold text-slate-300">
-                        {tr(lang, 'sidebar.sensLabel')} ({GAME_PRESETS[settings.game.activeGame].shortName})
-                      </span>
-                      <span className="font-mono-num text-[10px] text-slate-400">
-                        {pauseCm360.toFixed(1)} cm/360°
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-5 items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => nudgePauseSens(-0.01)}
-                        className="font-mono-num cursor-pointer rounded-md border border-white/14 bg-white/6 py-1 text-[10.5px] font-semibold text-slate-200 transition hover:bg-white/14"
-                      >
-                        -0.01
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => nudgePauseSens(-0.005)}
-                        className="font-mono-num cursor-pointer rounded-md border border-white/14 bg-white/6 py-1 text-[10.5px] font-semibold text-slate-200 transition hover:bg-white/14"
-                      >
-                        -.005
-                      </button>
-                      <div className="font-mono-num truncate rounded-md border border-rose-400/50 bg-rose-500/18 py-1 text-center text-[11px] font-bold text-rose-100">
-                        {formatSens(activeSens, settings.game.activeGame)}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => nudgePauseSens(0.005)}
-                        className="font-mono-num cursor-pointer rounded-md border border-white/14 bg-white/6 py-1 text-[10.5px] font-semibold text-slate-200 transition hover:bg-white/14"
-                      >
-                        +.005
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => nudgePauseSens(0.01)}
-                        className="font-mono-num cursor-pointer rounded-md border border-white/14 bg-white/6 py-1 text-[10.5px] font-semibold text-slate-200 transition hover:bg-white/14"
-                      >
-                        +0.01
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {onUpdateQuickTweak && (
-                  <label className="flex flex-col gap-1">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-semibold text-slate-300">
-                        {tr(lang, 'right.targetSize')}
-                      </span>
-                      <span className="font-mono-num font-bold text-teal-200">
-                        {quickTweak.sizeMultiplier.toFixed(2)}×
-                        {scenario.targetShape === 'sphere'
-                          ? ` (${sphereAngDeg.toFixed(2)}°)`
-                          : ''}
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.4}
-                      max={2.2}
-                      step={0.05}
-                      value={quickTweak.sizeMultiplier}
-                      onChange={(e) =>
-                        onUpdateQuickTweak({ sizeMultiplier: Number(e.target.value) })
-                      }
-                      className="ms-slider"
-                    />
-                  </label>
-                )}
-
-                {onUpdateAudio && (
-                  <div className="grid grid-cols-2 gap-2.5 pt-0.5">
-                    <label className="flex flex-col gap-1">
-                      <div className="flex items-center justify-between text-[10.5px]">
-                        <span className="text-slate-300">{tr(lang, 'hud.pauseGunVol')}</span>
-                        <span className="font-mono-num font-semibold text-slate-200">
-                          {Math.round(settings.audio.gunshot * 100)}%
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.02}
-                        value={settings.audio.gunshot}
-                        onChange={(e) =>
-                          onUpdateAudio({ gunshot: Number(e.target.value) })
-                        }
-                        className="ms-slider"
-                      />
-                    </label>
-                    <label className="flex flex-col gap-1">
-                      <div className="flex items-center justify-between text-[10.5px]">
-                        <span className="text-slate-300">{tr(lang, 'hud.pauseHitVol')}</span>
-                        <span className="font-mono-num font-semibold text-teal-200">
-                          {Math.round(settings.audio.hitKill * 100)}%
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.02}
-                        value={settings.audio.hitKill}
-                        onChange={(e) =>
-                          onUpdateAudio({ hitKill: Number(e.target.value) })
-                        }
-                        className="ms-slider"
-                      />
-                    </label>
-                  </div>
-                )}
-              </div>
+        <div className={`pointer-events-auto absolute inset-0 z-40 flex flex-col items-center overflow-y-auto bg-[#090D12]/68 p-4 backdrop-blur-[5px] ${isPreaimCorridor ? 'pr-[172px] xl:pr-[200px]' : ''}`}>
+          <div className="my-auto flex w-full flex-col items-center gap-3">
+            {isPreaimCorridor && !isTunerTrial && (
+              <PreaimRouteBar
+                lang={lang}
+                routeId={activePreaimRouteId}
+                onSelectRoute={(nextId) => onSelectPreaimRoute?.(nextId)}
+                teachingMode={activePreaimTeaching}
+                onToggleTeachingMode={(nextMode) => onTogglePreaimTeaching?.(nextMode)}
+                currentAngleIndex={preaimState?.currentAngleIndex ?? 0}
+                clearedCount={preaimState?.clearedCount}
+                lastError={preaimState?.lastError ?? null}
+                isOverPeek={Boolean(preaimState?.isOverPeek)}
+                overPeekCount={preaimState?.overPeekCount ?? 2}
+                interactive={Boolean(onSelectPreaimRoute || onTogglePreaimTeaching)}
+                compact={false}
+              />
             )}
+            <div
+              className="w-full max-w-[368px] overflow-hidden rounded-2xl border border-white/14 bg-[#121922]/94 shadow-2xl"
+              style={{ borderTop: '3px solid var(--accent-red)' }}
+            >
+              <div className="border-b border-white/10 px-5 py-3.5 text-center">
+                <div
+                  className="text-[10px] font-bold uppercase tracking-[0.18em]"
+                  style={{ color: 'var(--accent-red)' }}
+                >
+                  PAUSED
+                </div>
+                <h2 className="mt-0.5 text-lg font-bold text-white">{tr(lang, 'hud.paused')}</h2>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  {scenario.name} · {pick(lang, '剩余', 'Left')} {formatDurationClock(hud.timeRemainingSec)}
+                </p>
+              </div>
 
-            <div className="flex flex-col gap-2 p-4">
-              <button
-                type="button"
-                onClick={onResume}
-                className="ms-btn-primary-darkring flex h-10 w-full items-center justify-center gap-2 text-sm"
-              >
-                <Play className="h-3.5 w-3.5 fill-current" />
-                <span>{tr(lang, 'hud.resume')}</span>
-              </button>
+              {/* Inline Quick Controls (Sens stepper, Sniper Scope Mode, Target Size, Gun & Hit Volumes) */}
+              {!isTunerTrial &&
+                (onUpdateSens ||
+                  onUpdateQuickTweak ||
+                  onUpdateAudio ||
+                  (isSniperDrill && onChangeAdsMode)) && (
+                <div className="flex flex-col gap-2.5 border-b border-white/10 bg-black/20 px-4 py-3 text-xs">
+                  {isSniperDrill && onChangeAdsMode && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-slate-300">
+                        {pick(lang, '右键开镜方式', 'RMB Scope Mode')}
+                      </span>
+                      <div
+                        role="group"
+                        aria-label={pick(lang, '狙击开镜方式', 'Sniper scope mode')}
+                        className="inline-flex items-center gap-0.5 rounded-lg border border-white/14 bg-white/6 p-0.5 text-[10.5px]"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onChangeAdsMode('hold')}
+                          className="cursor-pointer rounded-md px-2 py-0.5 font-semibold transition-colors"
+                          style={
+                            primaryScopeMode === 'hold'
+                              ? {
+                                  backgroundColor: 'rgba(0, 185, 170, 0.28)',
+                                  color: '#CCFBF1',
+                                }
+                              : {
+                                  backgroundColor: 'transparent',
+                                  color: '#94A3B8',
+                                }
+                          }
+                        >
+                          {pick(lang, '长按开镜', 'Hold Scope')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onChangeAdsMode('toggle')}
+                          className="cursor-pointer rounded-md px-2 py-0.5 font-semibold transition-colors"
+                          style={
+                            primaryScopeMode === 'toggle'
+                              ? {
+                                  backgroundColor: 'rgba(0, 185, 170, 0.28)',
+                                  color: '#CCFBF1',
+                                }
+                              : {
+                                  backgroundColor: 'transparent',
+                                  color: '#94A3B8',
+                                }
+                          }
+                        >
+                          {pick(lang, '单击开/关镜', 'Click Toggle')}
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
-              {!isTunerTrial && onNextQuickDrill && nextQuickDrillLabel ? (
-                <div className="grid grid-cols-2 gap-2">
+                  {onUpdateSens && (
+                    <div className="flex flex-col gap-1">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-semibold text-slate-300">
+                          {tr(lang, 'sidebar.sensLabel')} ({GAME_PRESETS[settings.game.activeGame].shortName})
+                        </span>
+                        <span className="font-mono-num text-[10px] text-slate-400">
+                          {pauseCm360.toFixed(1)} cm/360°
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-5 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => nudgePauseSens(-0.01)}
+                          className="font-mono-num cursor-pointer rounded-md border border-white/14 bg-white/6 py-1 text-[10.5px] font-semibold text-slate-200 transition hover:bg-white/14"
+                        >
+                          -0.01
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => nudgePauseSens(-0.005)}
+                          className="font-mono-num cursor-pointer rounded-md border border-white/14 bg-white/6 py-1 text-[10.5px] font-semibold text-slate-200 transition hover:bg-white/14"
+                        >
+                          -.005
+                        </button>
+                        <div className="font-mono-num truncate rounded-md border border-rose-400/50 bg-rose-500/18 py-1 text-center text-[11px] font-bold text-rose-100">
+                          {formatSens(activeSens, settings.game.activeGame)}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => nudgePauseSens(0.005)}
+                          className="font-mono-num cursor-pointer rounded-md border border-white/14 bg-white/6 py-1 text-[10.5px] font-semibold text-slate-200 transition hover:bg-white/14"
+                        >
+                          +.005
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => nudgePauseSens(0.01)}
+                          className="font-mono-num cursor-pointer rounded-md border border-white/14 bg-white/6 py-1 text-[10.5px] font-semibold text-slate-200 transition hover:bg-white/14"
+                        >
+                          +0.01
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {onUpdateQuickTweak && (
+                    <label className="flex flex-col gap-1">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-semibold text-slate-300">
+                          {tr(lang, 'right.targetSize')}
+                        </span>
+                        <span className="font-mono-num font-bold text-teal-200">
+                          {quickTweak.sizeMultiplier.toFixed(2)}×
+                          {scenario.targetShape === 'sphere'
+                            ? ` (${sphereAngDeg.toFixed(2)}°)`
+                            : ''}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.4}
+                        max={2.2}
+                        step={0.05}
+                        value={quickTweak.sizeMultiplier}
+                        onChange={(e) =>
+                          onUpdateQuickTweak({ sizeMultiplier: Number(e.target.value) })
+                        }
+                        className="ms-slider"
+                      />
+                    </label>
+                  )}
+
+                  {onUpdateAudio && (
+                    <div className="grid grid-cols-2 gap-2.5 pt-0.5">
+                      <label className="flex flex-col gap-1">
+                        <div className="flex items-center justify-between text-[10.5px]">
+                          <span className="text-slate-300">{tr(lang, 'hud.pauseGunVol')}</span>
+                          <span className="font-mono-num font-semibold text-slate-200">
+                            {Math.round(settings.audio.gunshot * 100)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.02}
+                          value={settings.audio.gunshot}
+                          onChange={(e) =>
+                            onUpdateAudio({ gunshot: Number(e.target.value) })
+                          }
+                          className="ms-slider"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1">
+                        <div className="flex items-center justify-between text-[10.5px]">
+                          <span className="text-slate-300">{tr(lang, 'hud.pauseHitVol')}</span>
+                          <span className="font-mono-num font-semibold text-teal-200">
+                            {Math.round(settings.audio.hitKill * 100)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.02}
+                          value={settings.audio.hitKill}
+                          onChange={(e) =>
+                            onUpdateAudio({ hitKill: Number(e.target.value) })
+                          }
+                          className="ms-slider"
+                        />
+                      </label>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-col gap-2 p-4">
+                <button
+                  type="button"
+                  onClick={onResume}
+                  className="ms-btn-primary-darkring flex h-10 w-full items-center justify-center gap-2 text-sm"
+                >
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                  <span>{tr(lang, 'hud.resume')}</span>
+                </button>
+
+                {!isTunerTrial && onNextQuickDrill && nextQuickDrillLabel ? (
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={onRestart}
+                      className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/14 bg-white/6 px-2 text-xs font-semibold text-slate-100 transition-colors hover:bg-white/12"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">
+                        {tr(lang, 'hud.restart')} ({restartKey})
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onNextQuickDrill}
+                      title={nextQuickDrillLabel}
+                      className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-teal-400/40 bg-teal-500/14 px-2 text-xs font-semibold text-teal-100 transition-colors hover:bg-teal-500/24"
+                    >
+                      <SkipForward className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">{nextQuickDrillLabel}</span>
+                    </button>
+                  </div>
+                ) : (
                   <button
                     type="button"
                     onClick={onRestart}
-                    className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/14 bg-white/6 px-2 text-xs font-semibold text-slate-100 transition-colors hover:bg-white/12"
+                    className="flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-white/14 bg-white/6 text-xs font-semibold text-slate-100 transition-colors hover:bg-white/12"
                   >
-                    <RotateCcw className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>
                       {tr(lang, 'hud.restart')} ({restartKey})
                     </span>
                   </button>
+                )}
+
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={onNextQuickDrill}
-                    title={nextQuickDrillLabel}
-                    className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-teal-400/40 bg-teal-500/14 px-2 text-xs font-semibold text-teal-100 transition-colors hover:bg-teal-500/24"
+                    onClick={onOpenSettings}
+                    className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/12 bg-white/5 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/12"
                   >
-                    <SkipForward className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">{nextQuickDrillLabel}</span>
+                    <Settings className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{tr(lang, 'hud.openSettings')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onStopToIdle}
+                    className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/4 text-xs font-medium text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
+                  >
+                    <Home className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{tr(lang, 'hud.backHome')}</span>
                   </button>
                 </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={onRestart}
-                  className="flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-white/14 bg-white/6 text-xs font-semibold text-slate-100 transition-colors hover:bg-white/12"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span>
-                    {tr(lang, 'hud.restart')} ({restartKey})
-                  </span>
-                </button>
-              )}
-
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={onOpenSettings}
-                  className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/12 bg-white/5 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/12"
-                >
-                  <Settings className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">{tr(lang, 'hud.openSettings')}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onStopToIdle}
-                  className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/4 text-xs font-medium text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
-                >
-                  <Home className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">{tr(lang, 'hud.backHome')}</span>
-                </button>
               </div>
             </div>
           </div>

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {
   DEFAULT_PREAIM_ROUTE_ID,
-  PREAIM_BIOMES,
+  PREAIM_STANDARD_GREYBOX,
   getPreaimRouteById,
   type PreaimMapRoute,
 } from '../core/preaimMaps';
@@ -189,7 +189,7 @@ export class SceneBuilder {
       if (this.gridMat) this.gridMat.color.set('#6E49B8');
       if (this.crossLineMat) this.crossLineMat.color.set('#B77BFF');
     } else if (this.currentLayout === 'preaim_corridor') {
-      const biome = PREAIM_BIOMES[this.activePreaimRoute.mapId];
+      const biome = PREAIM_STANDARD_GREYBOX;
       this.hemiLight.color.set(biome.hemiSkyHex);
       this.hemiLight.groundColor.set(biome.hemiGroundHex);
       this.hemiLight.intensity = 1;
@@ -241,7 +241,7 @@ export class SceneBuilder {
 
   public getSkyColorHex(sceneSettings: SceneSettings): string {
     if (this.currentLayout === 'iso_duel') return '#0F091C';
-    if (this.currentLayout === 'preaim_corridor') return PREAIM_BIOMES[this.activePreaimRoute.mapId].skyHex;
+    if (this.currentLayout === 'preaim_corridor') return PREAIM_STANDARD_GREYBOX.skyHex;
     return sceneSettings.skyColor;
   }
 
