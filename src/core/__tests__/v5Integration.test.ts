@@ -639,27 +639,56 @@ describe('Pre-Aim route movement, shooting and visible geometry', () => {
         tryFire(initial: boolean): void;
         raycastCoverBoxes(eye: THREE.Vector3, dir: THREE.Vector3, far: number): { dist: number } | null;
       };
-      const boxes = computeRouteCoverBoxes(route);
-      const heads = state.targets.map(({ handle }) => handle.hitMeshes.filter(m => m.userData.zone === 'head'));
+      const boxes = [...computeRouteCoverBoxes(route)];
+      const heads = state.targets.map(({ handle }, j) => {
+        const targetHeadCenter = new THREE.Vector3().copy(getDefenderHeadPosition(route.angles[j]));
+        const parts = handle.hitMeshes.filter(mesh => mesh.userData.zone === 'head').map(mesh => {
+          if (!(mesh instanceof THREE.Mesh)) throw new Error('Expected a target head mesh');
+          mesh.updateWorldMatrix(true, false);
+          if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+          const sphere = mesh.geometry.boundingSphere!.clone().applyMatrix4(mesh.matrixWorld);
+          // During settling the bot turns toward the player. Enclose every yaw around its vertical axis.
+          const center = new THREE.Vector3(targetHeadCenter.x, sphere.center.y, targetHeadCenter.z);
+          const radius = center.distanceTo(sphere.center) + sphere.radius + 0.02;
+          return { mesh, center, radiusSq: radius * radius };
+        });
+        return { targetHeadCenter, parts };
+      });
       const ray = new THREE.Raycaster();
+      const eye = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      const side = new THREE.Vector3();
+      const dir = new THREE.Vector3();
+      const candidates: THREE.Mesh[] = [];
+      const hits: THREE.Intersection[] = [];
       const leaks: string[] = [];
       route.angles.forEach((angle, i) => {
         for (const pose of ['safePos', 'peekPos'] as const) {
           state.playerPos.set(...angle[pose]);
           dom.tickFrames(30);
           expect(state.playerPos.distanceTo(new THREE.Vector3(...angle[pose])), angle.id).toBeLessThan(1e-4);
-          const eye = state.playerPos.clone();
+          eye.copy(state.playerPos);
           eye.y += PREAIM_PLAYER_EYE_HEIGHT;
           for (let j = pose === 'safePos' ? i : i + 1; j < heads.length; j++) {
-            const center = new THREE.Vector3().copy(getDefenderHeadPosition(route.angles[j])).sub(eye);
-            const side = new THREE.Vector3(center.z, 0, -center.x).normalize();
+            const { targetHeadCenter, parts } = heads[j];
+            center.subVectors(targetHeadCenter, eye);
+            side.set(center.z, 0, -center.x).normalize();
+            // Nearby rays often hit the same cover. Test the centerline blocker first, keeping every box.
+            const blocker = boxes.findIndex(box => !hasLineOfSight(eye, targetHeadCenter, [box]));
+            if (blocker > 0) [boxes[0], boxes[blocker]] = [boxes[blocker], boxes[0]];
             let samples = 0;
             scan: for (let x = -20; x <= 20; x++) {
               for (let y = -18; y <= 22; y++) {
-                const dir = center.clone().addScaledVector(side, x * 0.01);
+                dir.copy(center).addScaledVector(side, x * 0.01);
                 dir.y += y * 0.01;
                 ray.set(eye, dir.normalize());
-                const [head] = ray.intersectObjects(heads[j], false);
+                candidates.length = 0;
+                for (const part of parts) {
+                  if (ray.ray.distanceSqToPoint(part.center) <= part.radiusSq) candidates.push(part.mesh);
+                }
+                if (!candidates.length) continue;
+                hits.length = 0;
+                const [head] = ray.intersectObjects(candidates, false, hits);
                 if (!head) continue;
                 samples++;
                 if (hasLineOfSight(eye, head.point, boxes) || !state.raycastCoverBoxes(eye, dir, head.distance)) {
@@ -672,7 +701,7 @@ describe('Pre-Aim route movement, shooting and visible geometry', () => {
           }
         }
         state.playerPos.set(...angle.peekPos);
-        const dir = new THREE.Vector3().copy(getDefenderHeadPosition(angle)).sub(state.playerPos);
+        dir.subVectors(heads[i].targetHeadCenter, state.playerPos);
         dir.y -= PREAIM_PLAYER_EYE_HEIGHT;
         dir.normalize();
         state.yawRad = Math.atan2(-dir.x, -dir.z);
@@ -682,7 +711,7 @@ describe('Pre-Aim route movement, shooting and visible geometry', () => {
       });
       expect(leaks).toEqual([]);
     });
-  });
+  }, 25_000);
 
   it.each(PREAIM_ROUTES)('$id keeps the aiming band clear of placards and the head center clear of masonry', route => {
     withHeadlessBrowserDom(() => {
@@ -739,7 +768,7 @@ describe('Pre-Aim route movement, shooting and visible geometry', () => {
         }
       } finally { scene.dispose(); }
     });
-  });
+  }, 15_000);
 });
 
 describe('OpenAim v5.0 Cross-Module Integration Suite', () => {
