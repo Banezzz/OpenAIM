@@ -334,6 +334,10 @@ export function ViewportHud({
     (scenario.allowPlayerMove || Boolean(quickTweak.forceCounterStrafe)) &&
     hud.phase === 'running';
   const isPreaimCorridor = scenario.arena === 'preaim_corridor';
+  const [preaimTerrainPreview, setPreaimTerrainPreview] = useState(false);
+  useEffect(() => {
+    if (!isPreaimCorridor || hud.phase !== 'idle') setPreaimTerrainPreview(false);
+  }, [isPreaimCorridor, hud.phase]);
   const preaimState = hud.preaimState;
   const activePreaimRouteId = preaimState?.routeId ?? settings.training.preaimRouteId;
   const activePreaimTeaching =
@@ -659,6 +663,35 @@ export function ViewportHud({
       </div>
     ) : null;
 
+  if (hud.phase === 'idle' && !hud.scatterCloudVisible && isPreaimCorridor && preaimTerrainPreview) {
+    const previewRoute = getPreaimRouteById(activePreaimRouteId);
+    return (
+      <div ref={rootRef} className="pointer-events-none absolute inset-0">
+        <div className="absolute right-4 top-4">
+          <PreaimMinimap route={previewRoute} lang={lang} teachingMode={activePreaimTeaching} actualHfovDeg={hud.actualHfovDeg} />
+        </div>
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex justify-center">
+          <div className="pointer-events-auto mb-3 flex items-center gap-3 self-center rounded-xl border border-white/15 bg-[#0B1118]/86 px-3.5 py-2 text-sm text-white shadow-xl backdrop-blur-md">
+            <span>{isEn ? previewRoute.nameEn : previewRoute.nameZh}</span>
+            <button type="button" data-testid="preaim-exit-preview-btn" onClick={() => setPreaimTerrainPreview(false)}>
+              {isEn ? 'Exit Preview' : '退出预览'}
+            </button>
+            <button type="button" className="ms-btn-primary-darkring px-3 py-1"
+              onClick={isComprehensivePending || isPlaylistPending ? handleContinueSession : onStartSingle}>
+              {isEn ? 'Start' : '开始训练'}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const terrainPreviewButton = isPreaimCorridor && (
+    <button type="button" data-testid="preaim-terrain-preview-btn" onClick={() => setPreaimTerrainPreview(true)}
+      className="pointer-events-auto rounded-lg border border-white/25 px-4 py-2 text-sm font-semibold text-white hover:bg-white/10">
+      {isEn ? 'Terrain Preview' : '预览地形'}
+    </button>
+  );
   return (
     <div
       ref={rootRef}
@@ -1115,7 +1148,7 @@ export function ViewportHud({
           </button>
           {isPreaimCorridor && hud.phase !== 'finished' && (
             <PreaimMinimap route={getPreaimRouteById(activePreaimRouteId)} lang={lang}
-              teachingMode={activePreaimTeaching} state={preaimState} actualHfovDeg={hud.actualHfovDeg} />
+              teachingMode={activePreaimTeaching} state={hud.phase === 'idle' ? null : preaimState} actualHfovDeg={hud.actualHfovDeg} />
           )}
         </div>
       </div>
@@ -1419,13 +1452,14 @@ export function ViewportHud({
       {/* Idle tactical start overlay matching mslab.gg */}
       {hud.phase === 'idle' && !hud.scatterCloudVisible && (
         <div
-          className={`pointer-events-none absolute inset-0 z-[25] flex flex-col items-center justify-center bg-gradient-to-b from-[#0A0F15]/25 via-[#0A0F15]/48 to-[#0A0F15]/35 px-6 text-center ${
-            isPreaimCorridor ? 'pt-24 pb-4 pr-[172px] xl:pr-[200px]' : ''
+          className={`pointer-events-none absolute inset-0 z-[25] flex flex-col items-center justify-center px-6 text-center ${
+            isPreaimCorridor ? 'pt-24 pb-4 pr-[172px] xl:pr-[200px]' :
+              'bg-gradient-to-b from-[#0A0F15]/25 via-[#0A0F15]/48 to-[#0A0F15]/35'
           }`}
         >
           <div
             className={`flex flex-col items-center ${
-              isPreaimCorridor ? 'max-w-4xl' : 'max-w-xl'
+              isPreaimCorridor ? 'max-w-4xl rounded-2xl border border-white/15 bg-[#0B1118]/84 px-6 py-5 shadow-2xl backdrop-blur-md' : 'max-w-xl'
             }`}
           >
             {isTunerTrial ? (
@@ -1541,6 +1575,7 @@ export function ViewportHud({
 
                 {preStartQuickBar}
                 <div className="pointer-events-auto mt-4 flex flex-wrap items-center justify-center gap-3">
+                  {terrainPreviewButton}
                   <button
                     type="button"
                     onClick={isComprehensivePending ? handleContinueSession : onStartSingle}
@@ -1623,6 +1658,7 @@ export function ViewportHud({
 
                 {preStartQuickBar}
                 <div className="pointer-events-auto mt-4 flex flex-wrap items-center justify-center gap-3">
+                  {terrainPreviewButton}
                   <button
                     type="button"
                     onClick={isPlaylistPending ? handleContinueSession : onStartSingle}
@@ -1725,6 +1761,7 @@ export function ViewportHud({
                     <Play className="h-4 w-4 fill-current" />
                     <span>{tr(lang, 'hud.startDrill', { name: scenario.name })}</span>
                   </button>
+                  {terrainPreviewButton}
                   <button
                     type="button"
                     onClick={onStartComprehensive}

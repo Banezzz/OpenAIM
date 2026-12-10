@@ -12,65 +12,92 @@ interface MinimapProps {
 
 const SIZE = 176;
 const RESOLUTION = 2;
-const floorplans = new WeakMap<PreaimMapRoute, Map<string, HTMLCanvasElement>>();
+type Bounds = Pick<PreaimMapRoute['arenaBounds'], 'xMin' | 'xMax' | 'zMin' | 'zMax'>;
+const contentBounds = new WeakMap<PreaimMapRoute, Bounds>();
+const floorplans = new WeakMap<PreaimMapRoute, { key: string; canvas: HTMLCanvasElement }>();
 
-function projection(route: PreaimMapRoute) {
-  const { xMin, xMax, zMin, zMax } = route.arenaBounds;
-  const scale = Math.min((SIZE - 18) / (xMax - xMin), (SIZE - 30) / (zMax - zMin));
-  return {
-    scale,
-    x: (x: number) => SIZE / 2 + (x - (xMax + xMin) / 2) * scale,
-    y: (z: number) => (SIZE - 16) / 2 + (z - (zMax + zMin) / 2) * scale,
-  };
+function boundsFor(route: PreaimMapRoute): Bounds {
+  if (!route.carvedFloorOnly) return route.arenaBounds;
+  const cached = contentBounds.get(route);
+  if (cached) return cached;
+  const bounds = { xMin: Infinity, xMax: -Infinity, zMin: Infinity, zMax: -Infinity };
+  function include(x: number, z: number, w: number, d: number, yaw = 0) {
+    const c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw));
+    const hx = (c * w + s * d) / 2, hz = (s * w + c * d) / 2;
+    bounds.xMin = Math.min(bounds.xMin, x - hx);
+    bounds.xMax = Math.max(bounds.xMax, x + hx);
+    bounds.zMin = Math.min(bounds.zMin, z - hz);
+    bounds.zMax = Math.max(bounds.zMax, z + hz);
+  }
+  for (const r of [...route.floorZones, ...route.ramps]) {
+    if ('walkable' in r && r.walkable === false) continue;
+    include((r.xRange[0] + r.xRange[1]) / 2, (r.zRange[0] + r.zRange[1]) / 2,
+      r.xRange[1] - r.xRange[0], r.zRange[1] - r.zRange[0], r.yawRad);
+  }
+  for (const b of route.boxes) {
+    if (isSolidCoverBox(b) && b.minimapRole !== 'hidden') include(b.center[0], b.center[2], b.size[0], b.size[2], b.yawRad);
+  }
+  const result = Number.isFinite(bounds.xMin) ? bounds : route.arenaBounds;
+  contentBounds.set(route, result);
+  return result;
 }
 
-function floorplan(route: PreaimMapRoute, lang: AppLanguage, teaching: boolean) {
-  const key = lang + '/' + teaching;
-  let layers = floorplans.get(route);
-  if (!layers) {
-    layers = new Map();
-    floorplans.set(route, layers);
-  }
-  const existing = layers.get(key);
-  if (existing) return existing;
-  const layer = document.createElement('canvas');
-  layer.width = layer.height = SIZE * RESOLUTION;
+function floorplan(route: PreaimMapRoute, bounds: Bounds, scale: number, refY: number) {
+  const distant = (y: number) => Math.abs(y - refY) > 1.75;
+  // Cache by visible story membership, so jumping and walking up ramps do not grow the cache.
+  const key = [scale, ...route.floorZones.map(z => distant(z.elevationY)),
+    ...route.boxes.map(b => distant(b.center[1] - b.size[1] / 2))].join(',');
+  const old = floorplans.get(route);
+  if (old?.key === key) return old.canvas;
+  const layer = old?.canvas ?? document.createElement('canvas');
+  layer.width = Math.ceil((bounds.xMax - bounds.xMin) * scale * RESOLUTION) + 2;
+  layer.height = Math.ceil((bounds.zMax - bounds.zMin) * scale * RESOLUTION) + 2;
   const ctx = layer.getContext('2d');
   if (!ctx) return null;
   ctx.scale(RESOLUTION, RESOLUTION);
-  const p = projection(route);
-  const bounds = route.arenaBounds;
-  const rect = (x0: number, x1: number, z0: number, z1: number, fill: string, elevated = false) => {
-    ctx.fillStyle = fill;
-    const w = (x1 - x0) * p.scale, h = (z1 - z0) * p.scale;
-    ctx.fillRect(p.x(x0), p.y(z0), w, h);
-    if (elevated) {
-      ctx.setLineDash([2, 1.5]);
-      ctx.strokeStyle = '#7DD3FC';
-      ctx.strokeRect(p.x(x0), p.y(z0), w, h);
-      ctx.setLineDash([]);
-    }
-  };
-  rect(bounds.xMin, bounds.xMax, bounds.zMin, bounds.zMax, '#384855');
-  for (const zone of route.floorZones) {
-    const elevated = zone.elevationY > route.baseFloorY + 0.01;
-    rect(...zone.xRange, ...zone.zRange, zone.surfaceHex ?? (zone.walkable === false
-      ? '#0A1018' : elevated ? '#496672' : '#274452'), elevated);
-  }
-  for (const r of route.ramps) {
-    rect(...r.xRange, ...r.zRange, '#506175');
+  const px = (x: number) => (x - bounds.xMin) * scale;
+  const py = (z: number) => (z - bounds.zMin) * scale;
+  const rect = (x: number, z: number, w: number, d: number, yaw: number, fill: string, stroke?: string) => {
     ctx.save();
-    const width = (r.xRange[1] - r.xRange[0]) * p.scale, depth = (r.zRange[1] - r.zRange[0]) * p.scale;
-    ctx.translate(p.x((r.xRange[0] + r.xRange[1]) / 2), p.y((r.zRange[0] + r.zRange[1]) / 2));
-    ctx.rotate((r.slopeAxis === 'x' ? 0 : Math.PI / 2) + (r.yAtMax < r.yAtMin ? Math.PI : 0));
-    const length = r.slopeAxis === 'x' ? width : depth;
-    const halfWidth = Math.min(3, (r.slopeAxis === 'x' ? depth : width) * 0.4);
+    ctx.translate(px(x), py(z));
+    ctx.rotate(-yaw);
+    ctx.fillStyle = fill;
+    ctx.fillRect(-w * scale / 2, -d * scale / 2, w * scale, d * scale);
+    if (stroke) {
+      ctx.strokeStyle = stroke;
+      ctx.strokeRect(-w * scale / 2, -d * scale / 2, w * scale, d * scale);
+    }
+    ctx.restore();
+  };
+  if (!route.carvedFloorOnly) {
+    ctx.fillStyle = '#384855';
+    ctx.fillRect(0, 0, layer.width / RESOLUTION, layer.height / RESOLUTION);
+  }
+  for (const zone of route.floorZones) {
+    if (route.carvedFloorOnly && zone.walkable === false) continue;
+    const elevated = zone.elevationY > route.baseFloorY + 0.01;
+    ctx.globalAlpha = distant(zone.elevationY) ? 0.36 : 1;
+    rect((zone.xRange[0] + zone.xRange[1]) / 2, (zone.zRange[0] + zone.zRange[1]) / 2,
+      zone.xRange[1] - zone.xRange[0], zone.zRange[1] - zone.zRange[0], zone.yawRad ?? 0,
+      zone.walkable === false ? '#0D1520' : zone.plantZone ? '#437D78' : elevated ? '#48627A' : '#334659',
+      zone.plantZone ? '#99F6E4' : elevated ? '#7DD3FC' : undefined);
+  }
+  ctx.globalAlpha = 1;
+  for (const r of route.ramps) {
+    const cx = (r.xRange[0] + r.xRange[1]) / 2, cz = (r.zRange[0] + r.zRange[1]) / 2;
+    const w = r.xRange[1] - r.xRange[0], d = r.zRange[1] - r.zRange[0];
+    rect(cx, cz, w, d, r.yawRad ?? 0, '#506175');
+    ctx.save();
+    ctx.translate(px(cx), py(cz));
+    ctx.rotate(-(r.yawRad ?? 0) + (r.slopeAxis === 'x' ? 0 : Math.PI / 2) + (r.yAtMax < r.yAtMin ? Math.PI : 0));
+    const length = (r.slopeAxis === 'x' ? w : d) * scale;
+    const halfWidth = Math.min(3, (r.slopeAxis === 'x' ? d : w) * scale * 0.4);
     ctx.strokeStyle = '#C3D7E0';
     for (const t of [-0.22, 0.22]) {
       ctx.beginPath();
-      ctx.moveTo(t * length - length * 0.1, -halfWidth);
-      ctx.lineTo(t * length + length * 0.1, 0);
-      ctx.lineTo(t * length - length * 0.1, halfWidth);
+      ctx.moveTo((t - 0.1) * length, -halfWidth);
+      ctx.lineTo((t + 0.1) * length, 0);
+      ctx.lineTo((t - 0.1) * length, halfWidth);
       ctx.stroke();
     }
     ctx.restore();
@@ -78,28 +105,32 @@ function floorplan(route: PreaimMapRoute, lang: AppLanguage, teaching: boolean) 
   for (const box of route.boxes) {
     if (!isSolidCoverBox(box) || box.minimapRole === 'hidden' || box.minimapRole === 'roof') continue;
     const [x, y, z] = box.center, [w, h, d] = box.size;
-
     const role = box.minimapRole ?? (box.kind === 'wall' || box.kind === 'pillar' ? 'wall' :
       box.kind === 'platform' ? 'elevated' : 'cover');
-    if (y - h / 2 >= route.baseFloorY + 2.1) {
-      if (role === 'elevated') rect(x - w / 2, x + w / 2, z - d / 2, z + d / 2, 'transparent', true);
-      continue;
-    }
-    rect(x - w / 2, x + w / 2, z - d / 2, z + d / 2, role === 'wall' ? '#94A5B3' : '#827562', role === 'elevated');
+    ctx.globalAlpha = distant(y - h / 2) ? 0.36 : 1;
+    rect(x, z, w, d, box.yawRad ?? 0, role === 'wall' ? '#94A5B3' : '#827562', role === 'elevated' ? '#7DD3FC' : undefined);
   }
-  layers.set(key, layer);
+  floorplans.set(route, { key, canvas: layer });
   return layer;
 }
 
 export function drawPreaimMinimap(ctx: CanvasRenderingContext2D, {
   route, lang, teachingMode, state, actualHfovDeg,
 }: MinimapProps): void {
-  const layer = floorplan(route, lang, teachingMode);
+  const bounds = boundsFor(route);
+  const width = bounds.xMax - bounds.xMin, depth = bounds.zMax - bounds.zMin;
+  const local = state != null && Math.max(width, depth) > 34;
+  const scale = local ? (SIZE - 16) / 32 : Math.min((SIZE - 18) / width, (SIZE - 30) / depth);
+  const cx = local ? state.playerX ?? route.playerSpawn[0] : (bounds.xMin + bounds.xMax) / 2;
+  const cz = local ? state.playerZ ?? route.playerSpawn[2] : (bounds.zMin + bounds.zMax) / 2;
+  const p = { x: (x: number) => SIZE / 2 + (x - cx) * scale,
+    y: (z: number) => (SIZE - 16) / 2 + (z - cz) * scale };
+  const layer = floorplan(route, bounds, scale, state?.playerY ?? route.playerSpawn[1]);
   if (!layer) return;
   ctx.setTransform(RESOLUTION, 0, 0, RESOLUTION, 0, 0);
-  ctx.clearRect(0, 0, SIZE, SIZE);
-  ctx.drawImage(layer, 0, 0, SIZE, SIZE);
-  const p = projection(route);
+  ctx.fillStyle = '#0D1520';
+  ctx.fillRect(0, 0, SIZE, SIZE);
+  ctx.drawImage(layer, p.x(bounds.xMin), p.y(bounds.zMin), layer.width / RESOLUTION, layer.height / RESOLUTION);
   const x = p.x(state?.playerX ?? route.playerSpawn[0]);
   const y = p.y(state?.playerZ ?? route.playerSpawn[2]);
   const heading = -Math.PI / 2 - (state?.playerYawRad ?? route.playerSpawn[3]);
