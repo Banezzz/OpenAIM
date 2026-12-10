@@ -663,20 +663,73 @@ export const SITE_HAVEN_C = decodeSite3D(
 );
 
 const sites = {
-  ascent_a: SITE_ASCENT_A,
-  ascent_b: SITE_ASCENT_B,
-  bind_a: SITE_BIND_A,
-  bind_b: SITE_BIND_B,
-  haven_a: SITE_HAVEN_A,
-  haven_c: SITE_HAVEN_C,
-};
+  ascent_a: {
+    ...SITE_ASCENT_A,
+    anchorControlPoints: [
+      { callout: "A Tree", position: [-21.61, -1.01, 6.76] },
+      { callout: "A Main", position: [-8.21, -1, 19.05] },
+      { callout: "A Window", position: [-21.19, 3, -15.66] },
+      { callout: "A Site", position: [0.18, 0, -0.12] },
+      { callout: "Mid Cubby", position: [-27.55, -1, 14.85] },
+    ],
+  },
+  ascent_b: {
+    ...SITE_ASCENT_B,
+    anchorControlPoints: [
+      { callout: "B Boat House", position: [-20.94, -0.16, -2.27] },
+      { callout: "B Main", position: [4.07, 2, 16.95] },
+      { callout: "B Site", position: [0.38, 0, -0.12] },
+      { callout: "B Back", position: [-0.18, 0, -11] },
+      { callout: "B Right", position: [13, 2, -6] },
+    ],
+  },
+  bind_a: {
+    ...SITE_BIND_A,
+    anchorControlPoints: [
+      { callout: "A Bath", position: [18.61, -0.02, 16.1] },
+      { callout: "A Short", position: [-17.85, 1, 27.34] },
+      { callout: "A Site", position: [0.32, 0, -0.31] },
+      { callout: "A Teleporter", position: [-20.82, 1, 12.85] },
+      { callout: "A Cubby", position: [-24.14, 1, 21.12] },
+    ],
+  },
+  bind_b: {
+    ...SITE_BIND_B,
+    anchorControlPoints: [
+      { callout: "B Window", position: [2.05, 1.94, 23.31] },
+      { callout: "B Exit", position: [27.63, 2, 22.36] },
+      { callout: "B Hall", position: [-4.27, 0, -18.24] },
+      { callout: "B Site", position: [-3.17, 0.5, 0.63] },
+      { callout: "B Teleporter", position: [-27.13, 0, 21.3] },
+    ],
+  },
+  haven_a: {
+    ...SITE_HAVEN_A,
+    anchorControlPoints: [
+      { callout: "A Sewer", position: [-28.49, -3.01, 12.79] },
+      { callout: "A Link", position: [-20.58, 0, -15.21] },
+      { callout: "A Lobby", position: [-28.63, 0, 26.82] },
+      { callout: "A Long", position: [-0.92, -2, 22.93] },
+      { callout: "A Site", position: [0.07, 0, -0.31] },
+    ],
+  },
+  haven_c: {
+    ...SITE_HAVEN_C,
+    anchorControlPoints: [
+      { callout: "C Garage", position: [25.85, -1.02, 10.28] },
+      { callout: "C Link", position: [23.17, 1, -9.77] },
+      { callout: "C Long", position: [-7.82, -1, 30.68] },
+      { callout: "C Window", position: [23.88, 1, 0.34] },
+      { callout: "C Site", position: [0.26, 0, 0.17] },
+    ],
+  },
+} as const;
 
 type RouteMetadata = Pick<PreaimMapRoute,
   'id' | 'mapId' | 'side' | 'nameZh' | 'nameEn' | 'calloutZh' | 'calloutEn' |
   'summaryZh' | 'summaryEn' | 'accentHex' | 'playerSpawn' | 'waypoints' | 'angles' | 'overPeekProbes'
 > & {
   siteKey: keyof typeof sites;
-  anchorControlPoints: NonNullable<PreaimMapRoute['anchorControlPoints']>;
 };
 
 export function makeSiteRoute<I extends RouteMetadata['id'], M extends RouteMetadata['mapId']>(
@@ -700,123 +753,123 @@ export const ASCENT_A_MAIN_ROUTE = makeSiteRoute({
   side: "attack",
   nameZh: "A 大进点",
   nameEn: "A Main Entry",
-  calloutZh: "红酒 → 树屋门 → 门开关 → 发电机 → 桥下 → 二楼栈桥 → 骰子箱",
-  calloutEn: "Wine -> Tree Door -> Door Switch -> Generator -> Hell -> Heaven Rafters -> Dice",
-  summaryZh: "从大厅右转进入砖廊，清过红酒凹室后再从拱门观察露天包点。",
-  summaryEn: "Turn from Lobby into the brick hall. Clear Wine before slicing the courtyard from the arch.",
+  calloutZh: "A 大道 → A 包点 → A 包点侧翼 → A 包点内角 → A 包点掩体位 → A 包点深位 → A 大道侧翼",
+  calloutEn: "A Main -> A Site -> A Site Flank -> A Site Corner -> A Site Cover -> A Site Deep -> A Main Flank",
+  summaryZh: "进攻逐角清点：依次清理 A 大道 → A 包点 → A 包点侧翼 → A 包点内角 → A 包点掩体位 → A 包点深位 → A 大道侧翼。",
+  summaryEn: "Attack progressive entry slicing: clear A Main -> A Site -> A Site Flank -> A Site Corner -> A Site Cover -> A Site Deep -> A Main Flank in tight sequential slices.",
   accentHex: "#38BDF8",
   angles: [
     {
       id: "ascent-a-main-ang-1",
       order: 1,
-      nameZh: "红酒",
-      nameEn: "Wine",
-      calloutZh: "红酒",
-      calloutEn: "Wine",
+      nameZh: "A 大道架点",
+      nameEn: "A Main Hold",
+      calloutZh: "A 大道",
+      calloutEn: "A Main",
       stance: "standing",
       waypointIndex: 0,
       position: [-0.25, -1, 15.25],
       facingYawRad: -1.141,
       safePos: [-12.25, -1, 19.75],
       peekPos: [-12.25, -1, 20.75],
-      tipZh: "平移出掩体清理「红酒」。",
-      tipEn: "Slice out to clear Wine."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 大道 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Main standing head height and counter-strafe cleanly."
     },
     {
       id: "ascent-a-main-ang-2",
       order: 2,
-      nameZh: "树屋门",
-      nameEn: "Tree Door",
-      calloutZh: "树屋门",
-      calloutEn: "Tree Door",
+      nameZh: "A 包点架点",
+      nameEn: "A Site Hold",
+      calloutZh: "A 包点",
+      calloutEn: "A Site",
       stance: "standing",
       waypointIndex: 1,
       position: [4.25, -1, 7.75],
       facingYawRad: -0.6747,
       safePos: [-7.25, -1, 18.75],
       peekPos: [-5.75, -1, 20.25],
-      tipZh: "平移出掩体清理「树屋门」。",
-      tipEn: "Slice out to clear Tree Door."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 包点 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Site standing head height and counter-strafe cleanly."
     },
     {
       id: "ascent-a-main-ang-3",
       order: 3,
-      nameZh: "门开关",
-      nameEn: "Door Switch",
-      calloutZh: "门开关",
-      calloutEn: "Door Switch",
+      nameZh: "A 包点侧翼架点",
+      nameEn: "A Site Flank Hold",
+      calloutZh: "A 包点侧翼",
+      calloutEn: "A Site Flank",
       stance: "crouch",
       waypointIndex: 2,
       position: [-4.25, -1, 6.75],
       facingYawRad: 0.5693,
       safePos: [3.75, -1, 17.75],
       peekPos: [3.75, -1, 19.25],
-      tipZh: "压低准星清蹲位「门开关」。",
-      tipEn: "Lower your crosshair for the crouched hold at Door Switch."
+      tipZh: "注意 A 包点侧翼 常见蹲姿反架，切角时提前预判低头线并控制拉出宽度，避免过拉暴露。",
+      tipEn: "Watch for an off-angle crouch hold at A Site Flank; keep your slice narrow so deeper sightlines stay occluded."
     },
     {
       id: "ascent-a-main-ang-4",
       order: 4,
-      nameZh: "发电机",
-      nameEn: "Generator",
-      calloutZh: "发电机",
-      calloutEn: "Generator",
+      nameZh: "A 包点内角架点",
+      nameEn: "A Site Corner Hold",
+      calloutZh: "A 包点内角",
+      calloutEn: "A Site Corner",
       stance: "standing",
       waypointIndex: 3,
       position: [-8.75, 0, -1.25],
       facingYawRad: 0.5443,
       safePos: [3.75, -1, 17.75],
       peekPos: [2.75, -1, 17.75],
-      tipZh: "平移出掩体清理「发电机」。",
-      tipEn: "Slice out to clear Generator."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 包点内角 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Site Corner standing head height and counter-strafe cleanly."
     },
     {
       id: "ascent-a-main-ang-5",
       order: 5,
-      nameZh: "桥下",
-      nameEn: "Hell",
-      calloutZh: "桥下",
-      calloutEn: "Hell",
+      nameZh: "A 包点掩体位架点",
+      nameEn: "A Site Cover Hold",
+      calloutZh: "A 包点掩体位",
+      calloutEn: "A Site Cover",
       stance: "standing",
       waypointIndex: 4,
       position: [-1.75, 0, -4.75],
       facingYawRad: -0.7658,
       safePos: [-15.75, -1, 8.25],
       peekPos: [-14.25, -1, 8.25],
-      tipZh: "贴着矮掩体上沿预瞄「桥下」。",
-      tipEn: "Hold just above the low cover at Hell."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 包点掩体位 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Site Cover standing head height and counter-strafe cleanly."
     },
     {
       id: "ascent-a-main-ang-6",
       order: 6,
-      nameZh: "二楼栈桥",
-      nameEn: "Heaven Rafters",
-      calloutZh: "二楼栈桥",
-      calloutEn: "Heaven Rafters",
+      nameZh: "A 包点深位架点",
+      nameEn: "A Site Deep Hold",
+      calloutZh: "A 包点深位",
+      calloutEn: "A Site Deep",
       stance: "standing",
       waypointIndex: 5,
       position: [4.75, -1, 3.75],
       facingYawRad: 3.0981,
       safePos: [4.25, 0, -7.75],
       peekPos: [5.25, 0, -7.75],
-      tipZh: "平移出掩体清理「二楼栈桥」。",
-      tipEn: "Slice out to clear Heaven Rafters."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 包点深位 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Site Deep standing head height and counter-strafe cleanly."
     },
     {
       id: "ascent-a-main-ang-7",
       order: 7,
-      nameZh: "骰子箱",
-      nameEn: "Dice",
-      calloutZh: "骰子箱",
-      calloutEn: "Dice",
+      nameZh: "A 大道侧翼架点",
+      nameEn: "A Main Flank Hold",
+      calloutZh: "A 大道侧翼",
+      calloutEn: "A Main Flank",
       stance: "standing",
       waypointIndex: 6,
       position: [-8.25, -1, 7.25],
       facingYawRad: 2.7686,
       safePos: [-0.25, 0, -15.75],
       peekPos: [0.75, 0, -15.75],
-      tipZh: "平移出掩体清理「骰子箱」。",
-      tipEn: "Slice out to clear Dice."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 大道侧翼 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Main Flank standing head height and counter-strafe cleanly."
     }
   ],
   siteKey: "ascent_a",
@@ -825,8 +878,8 @@ export const ASCENT_A_MAIN_ROUTE = makeSiteRoute({
     {
       index: 0,
       id: "ascent-a-main-wp-1",
-      nameZh: "切角点 1 · 红酒",
-      nameEn: "Slice 1 · Wine",
+      nameZh: "切角点 1 · A 大道",
+      nameEn: "Slice 1 · A Main",
       position: [-12.25, -1, 19.75],
       radius: 1.35,
       guideYawRad: -1.141,
@@ -835,8 +888,8 @@ export const ASCENT_A_MAIN_ROUTE = makeSiteRoute({
     {
       index: 1,
       id: "ascent-a-main-wp-2",
-      nameZh: "切角点 2 · 树屋门",
-      nameEn: "Slice 2 · Tree Door",
+      nameZh: "切角点 2 · A 包点",
+      nameEn: "Slice 2 · A Site",
       position: [-7.25, -1, 18.75],
       radius: 1.35,
       guideYawRad: -0.6747,
@@ -845,8 +898,8 @@ export const ASCENT_A_MAIN_ROUTE = makeSiteRoute({
     {
       index: 2,
       id: "ascent-a-main-wp-3",
-      nameZh: "切角点 3 · 门开关",
-      nameEn: "Slice 3 · Door Switch",
+      nameZh: "切角点 3 · A 包点侧翼",
+      nameEn: "Slice 3 · A Site Flank",
       position: [3.75, -1, 17.75],
       radius: 1.35,
       guideYawRad: 0.5693,
@@ -855,8 +908,8 @@ export const ASCENT_A_MAIN_ROUTE = makeSiteRoute({
     {
       index: 3,
       id: "ascent-a-main-wp-4",
-      nameZh: "切角点 4 · 发电机",
-      nameEn: "Slice 4 · Generator",
+      nameZh: "切角点 4 · A 包点内角",
+      nameEn: "Slice 4 · A Site Corner",
       position: [3.75, -1, 17.75],
       radius: 1.35,
       guideYawRad: 0.5443,
@@ -865,8 +918,8 @@ export const ASCENT_A_MAIN_ROUTE = makeSiteRoute({
     {
       index: 4,
       id: "ascent-a-main-wp-5",
-      nameZh: "切角点 5 · 桥下",
-      nameEn: "Slice 5 · Hell",
+      nameZh: "切角点 5 · A 包点掩体位",
+      nameEn: "Slice 5 · A Site Cover",
       position: [-15.75, -1, 8.25],
       radius: 1.35,
       guideYawRad: -0.7658,
@@ -875,8 +928,8 @@ export const ASCENT_A_MAIN_ROUTE = makeSiteRoute({
     {
       index: 5,
       id: "ascent-a-main-wp-6",
-      nameZh: "切角点 6 · 二楼栈桥",
-      nameEn: "Slice 6 · Heaven Rafters",
+      nameZh: "切角点 6 · A 包点深位",
+      nameEn: "Slice 6 · A Site Deep",
       position: [4.25, 0, -7.75],
       radius: 1.35,
       guideYawRad: 3.0981,
@@ -885,8 +938,8 @@ export const ASCENT_A_MAIN_ROUTE = makeSiteRoute({
     {
       index: 6,
       id: "ascent-a-main-wp-7",
-      nameZh: "切角点 7 · 骰子箱",
-      nameEn: "Slice 7 · Dice",
+      nameZh: "切角点 7 · A 大道侧翼",
+      nameEn: "Slice 7 · A Main Flank",
       position: [-0.25, 0, -15.75],
       radius: 1.35,
       guideYawRad: 2.7686,
@@ -909,28 +962,6 @@ export const ASCENT_A_MAIN_ROUTE = makeSiteRoute({
       descriptionEn: "Swinging too wide exposes multiple uncleared angles at once; slice tightly past cover."
     }
   ],
-  anchorControlPoints: [
-    {
-      callout: "A Tree",
-      position: [-21.61, -1.01, 6.76]
-    },
-    {
-      callout: "A Main",
-      position: [-8.21, -1.01, 19.05]
-    },
-    {
-      callout: "A Window",
-      position: [-21.19, 3.02, -15.66]
-    },
-    {
-      callout: "A Site",
-      position: [0.11, -0.01, -0.12]
-    },
-    {
-      callout: "Mid Cubby",
-      position: [-27.55, -1.01, 14.85]
-    }
-  ]
 });
 
 export const ASCENT_B_MAIN_ROUTE = makeSiteRoute({
@@ -939,123 +970,123 @@ export const ASCENT_B_MAIN_ROUTE = makeSiteRoute({
   side: "attack",
   nameZh: "B 大进点",
   nameEn: "B Main Entry",
-  calloutZh: "工棚内角 → 警家石阶 → 市场门 → 木堆 → 外道 → 下沉包点 → 船屋",
-  calloutEn: "B Main Arch -> Stairs -> Market Door -> Logs -> Lane -> Site Pit -> Boat House",
-  summaryZh: "从工棚拐角进入运河包点，沿上层步道观察市场，再下石阶清船屋。",
-  summaryEn: "Turn through the shed onto the upper walkway. Check Market before descending the steps to Boat House.",
+  calloutZh: "B 大道 → B 大道侧翼 → B区 Right → B 船屋 → B区 Right侧翼 → B 后点 → B 二楼高台",
+  calloutEn: "B Main -> B Main Flank -> B Right -> B Boat House -> B Right Flank -> B Back -> B High Ground",
+  summaryZh: "进攻逐角清点：依次清理 B 大道 → B 大道侧翼 → B区 Right → B 船屋 → B区 Right侧翼 → B 后点 → B 二楼高台。",
+  summaryEn: "Attack progressive entry slicing: clear B Main -> B Main Flank -> B Right -> B Boat House -> B Right Flank -> B Back -> B High Ground in tight sequential slices.",
   accentHex: "#38BDF8",
   angles: [
     {
       id: "ascent-b-main-ang-1",
       order: 1,
-      nameZh: "工棚内角",
-      nameEn: "B Main Arch",
-      calloutZh: "工棚内角",
-      calloutEn: "B Main Arch",
+      nameZh: "B 大道架点",
+      nameEn: "B Main Hold",
+      calloutZh: "B 大道",
+      calloutEn: "B Main",
       stance: "standing",
       waypointIndex: 0,
       position: [2.25, 2, 13.75],
       facingYawRad: -1.1903,
       safePos: [-4.5, 2, 14],
       peekPos: [-2.75, 2, 15.75],
-      tipZh: "平移出掩体清理「工棚内角」。",
-      tipEn: "Slice out to clear B Main Arch."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B 大道 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Main standing head height and counter-strafe cleanly."
     },
     {
       id: "ascent-b-main-ang-2",
       order: 2,
-      nameZh: "警家石阶",
-      nameEn: "Stairs",
-      calloutZh: "警家石阶",
-      calloutEn: "Stairs",
+      nameZh: "B 大道侧翼架点",
+      nameEn: "B Main Flank Hold",
+      calloutZh: "B 大道侧翼",
+      calloutEn: "B Main Flank",
       stance: "standing",
       waypointIndex: 1,
       position: [12.25, 2, 11.75],
       facingYawRad: -1.2315,
       safePos: [3.75, 2, 13.25],
       peekPos: [3.75, 2, 14.75],
-      tipZh: "平移出掩体清理「警家石阶」。",
-      tipEn: "Slice out to clear Stairs."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B 大道侧翼 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Main Flank standing head height and counter-strafe cleanly."
     },
     {
       id: "ascent-b-main-ang-3",
       order: 3,
-      nameZh: "市场门",
-      nameEn: "Market Door",
-      calloutZh: "市场门",
-      calloutEn: "Market Door",
+      nameZh: "B区 Right架点",
+      nameEn: "B Right Hold",
+      calloutZh: "B区 Right",
+      calloutEn: "B Right",
       stance: "standing",
       waypointIndex: 2,
       position: [11.75, 2, -11.25],
       facingYawRad: 0.0726,
       safePos: [13.75, 2, 15.25],
       peekPos: [13.75, 2, 16.25],
-      tipZh: "平移出掩体清理「市场门」。",
-      tipEn: "Slice out to clear Market Door."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B区 Right 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Right standing head height and counter-strafe cleanly."
     },
     {
       id: "ascent-b-main-ang-4",
       order: 4,
-      nameZh: "木堆",
-      nameEn: "Logs",
-      calloutZh: "木堆",
-      calloutEn: "Logs",
+      nameZh: "B 船屋架点",
+      nameEn: "B Boat House Hold",
+      calloutZh: "B 船屋",
+      calloutEn: "B Boat House",
       stance: "head_glitch",
       waypointIndex: 3,
       position: [-20.75, -0.25, -0.25],
       facingYawRad: 1.1571,
       safePos: [0.75, 2, 8.75],
       peekPos: [-0.25, 2, 8.75],
-      tipZh: "贴着矮掩体上沿预瞄「木堆」。",
-      tipEn: "Hold just above the low cover at Logs."
+      tipZh: "B 船屋 受前方半高掩体保护仅露头部，务必锁死水平头线精准爆头。",
+      tipEn: "B Boat House is protected behind waist-high cover exposing only the head; hold crisp head-level elevation before peeking."
     },
     {
       id: "ascent-b-main-ang-5",
       order: 5,
-      nameZh: "外道",
-      nameEn: "Lane",
-      calloutZh: "外道",
-      calloutEn: "Lane",
+      nameZh: "B区 Right侧翼架点",
+      nameEn: "B Right Flank Hold",
+      calloutZh: "B区 Right侧翼",
+      calloutEn: "B Right Flank",
       stance: "standing",
       waypointIndex: 4,
       position: [12.75, 2, -16.25],
       facingYawRad: 0.0831,
       safePos: [14.75, 2, -4.25],
       peekPos: [13.75, 2, -4.25],
-      tipZh: "平移出掩体清理「外道」。",
-      tipEn: "Slice out to clear Lane."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B区 Right侧翼 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Right Flank standing head height and counter-strafe cleanly."
     },
     {
       id: "ascent-b-main-ang-6",
       order: 6,
-      nameZh: "下沉包点",
-      nameEn: "Site Pit",
-      calloutZh: "下沉包点",
-      calloutEn: "Site Pit",
+      nameZh: "B 后点架点",
+      nameEn: "B Back Hold",
+      calloutZh: "B 后点",
+      calloutEn: "B Back",
       stance: "crouch",
       waypointIndex: 5,
       position: [-2.75, 0, -8.75],
       facingYawRad: -0.4033,
       safePos: [-12.5, 2.5, 8.25],
       peekPos: [-10.75, 2.5, 10],
-      tipZh: "压低准星清蹲位「下沉包点」。",
-      tipEn: "Lower your crosshair for the crouched hold at Site Pit."
+      tipZh: "注意 B 后点 常见蹲姿反架，切角时提前预判低头线并控制拉出宽度，避免过拉暴露。",
+      tipEn: "Watch for an off-angle crouch hold at B Back; keep your slice narrow so deeper sightlines stay occluded."
     },
     {
       id: "ascent-b-main-ang-7",
       order: 7,
-      nameZh: "船屋",
-      nameEn: "Boat House",
-      calloutZh: "船屋",
-      calloutEn: "Boat House",
+      nameZh: "B 二楼高台架点",
+      nameEn: "B High Ground Hold",
+      calloutZh: "B 二楼高台",
+      calloutEn: "B High Ground",
       stance: "standing",
       waypointIndex: 6,
       position: [18.25, 4, 3.75],
       facingYawRad: -2.7537,
       safePos: [9.25, 2, -19.5],
       peekPos: [8.75, 2, -19.5],
-      tipZh: "平移出掩体清理「船屋」。",
-      tipEn: "Slice out to clear Boat House."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B 二楼高台 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B High Ground standing head height and counter-strafe cleanly."
     }
   ],
   siteKey: "ascent_b",
@@ -1064,8 +1095,8 @@ export const ASCENT_B_MAIN_ROUTE = makeSiteRoute({
     {
       index: 0,
       id: "ascent-b-main-wp-1",
-      nameZh: "切角点 1 · 工棚内角",
-      nameEn: "Slice 1 · B Main Arch",
+      nameZh: "切角点 1 · B 大道",
+      nameEn: "Slice 1 · B Main",
       position: [-4.5, 2, 14],
       radius: 1.35,
       guideYawRad: -1.1903,
@@ -1074,8 +1105,8 @@ export const ASCENT_B_MAIN_ROUTE = makeSiteRoute({
     {
       index: 1,
       id: "ascent-b-main-wp-2",
-      nameZh: "切角点 2 · 警家石阶",
-      nameEn: "Slice 2 · Stairs",
+      nameZh: "切角点 2 · B 大道侧翼",
+      nameEn: "Slice 2 · B Main Flank",
       position: [3.75, 2, 13.25],
       radius: 1.35,
       guideYawRad: -1.2315,
@@ -1084,8 +1115,8 @@ export const ASCENT_B_MAIN_ROUTE = makeSiteRoute({
     {
       index: 2,
       id: "ascent-b-main-wp-3",
-      nameZh: "切角点 3 · 市场门",
-      nameEn: "Slice 3 · Market Door",
+      nameZh: "切角点 3 · B区 Right",
+      nameEn: "Slice 3 · B Right",
       position: [13.75, 2, 15.25],
       radius: 1.35,
       guideYawRad: 0.0726,
@@ -1094,8 +1125,8 @@ export const ASCENT_B_MAIN_ROUTE = makeSiteRoute({
     {
       index: 3,
       id: "ascent-b-main-wp-4",
-      nameZh: "切角点 4 · 木堆",
-      nameEn: "Slice 4 · Logs",
+      nameZh: "切角点 4 · B 船屋",
+      nameEn: "Slice 4 · B Boat House",
       position: [0.75, 2, 8.75],
       radius: 1.35,
       guideYawRad: 1.1571,
@@ -1104,8 +1135,8 @@ export const ASCENT_B_MAIN_ROUTE = makeSiteRoute({
     {
       index: 4,
       id: "ascent-b-main-wp-5",
-      nameZh: "切角点 5 · 外道",
-      nameEn: "Slice 5 · Lane",
+      nameZh: "切角点 5 · B区 Right侧翼",
+      nameEn: "Slice 5 · B Right Flank",
       position: [14.75, 2, -4.25],
       radius: 1.35,
       guideYawRad: 0.0831,
@@ -1114,8 +1145,8 @@ export const ASCENT_B_MAIN_ROUTE = makeSiteRoute({
     {
       index: 5,
       id: "ascent-b-main-wp-6",
-      nameZh: "切角点 6 · 下沉包点",
-      nameEn: "Slice 6 · Site Pit",
+      nameZh: "切角点 6 · B 后点",
+      nameEn: "Slice 6 · B Back",
       position: [-12.5, 2.5, 8.25],
       radius: 1.35,
       guideYawRad: -0.4033,
@@ -1124,8 +1155,8 @@ export const ASCENT_B_MAIN_ROUTE = makeSiteRoute({
     {
       index: 6,
       id: "ascent-b-main-wp-7",
-      nameZh: "切角点 7 · 船屋",
-      nameEn: "Slice 7 · Boat House",
+      nameZh: "切角点 7 · B 二楼高台",
+      nameEn: "Slice 7 · B High Ground",
       position: [9.25, 2, -19.5],
       radius: 1.35,
       guideYawRad: -2.7537,
@@ -1148,20 +1179,6 @@ export const ASCENT_B_MAIN_ROUTE = makeSiteRoute({
       descriptionEn: "Swinging too wide exposes multiple uncleared angles at once; slice tightly past cover."
     }
   ],
-  anchorControlPoints: [
-    {
-      callout: "B Main",
-      position: [4.07, 1.89, 16.95]
-    },
-    {
-      callout: "B Boat House",
-      position: [-20.94, -0.16, -2.27]
-    },
-    {
-      callout: "B Site",
-      position: [0.47, 1.89, -0.12]
-    }
-  ]
 });
 
 export const BIND_A_SHORT_ROUTE = makeSiteRoute({
@@ -1170,107 +1187,107 @@ export const BIND_A_SHORT_ROUTE = makeSiteRoute({
   side: "attack",
   nameZh: "A 短推进",
   nameEn: "A Short Push",
-  calloutZh: "油灯房门 → 近点木箱 → 卡车平板 → 三箱 → 浴室出口 → 高塔窗口",
-  calloutEn: "Lamps Door -> Close Box -> Truck -> Triple Box -> Showers Exit -> Heaven Tower",
-  summaryZh: "从短道木箱旁切入油灯房门线，以卡车平板和三箱为掩体查看浴室与高塔。",
-  summaryEn: "Round Short Boxes toward Lamps, then use the flatbed and Triple to clear Bath and Tower.",
+  calloutZh: "A 传送门 → A 包点 → A 高塔 → A 浴室 → A 高塔侧翼 → A 高塔内角",
+  calloutEn: "A Teleporter -> A Site -> A Tower -> A Bath -> A Tower Flank -> A Tower Corner",
+  summaryZh: "进攻逐角清点：依次清理 A 传送门 → A 包点 → A 高塔 → A 浴室 → A 高塔侧翼 → A 高塔内角。",
+  summaryEn: "Attack progressive entry slicing: clear A Teleporter -> A Site -> A Tower -> A Bath -> A Tower Flank -> A Tower Corner in tight sequential slices.",
   accentHex: "#F59E0B",
   angles: [
     {
       id: "bind-a-short-ang-1",
       order: 1,
-      nameZh: "油灯房门",
-      nameEn: "Lamps Door",
-      calloutZh: "油灯房门",
-      calloutEn: "Lamps Door",
+      nameZh: "A 传送门架点",
+      nameEn: "A Teleporter Hold",
+      calloutZh: "A 传送门",
+      calloutEn: "A Teleporter",
       stance: "standing",
       waypointIndex: 0,
       position: [-13.75, 0.75, 4.25],
       facingYawRad: -0.2583,
       safePos: [-22.25, 1, 30.75],
       peekPos: [-20.75, 1, 30.75],
-      tipZh: "平移出掩体清理「油灯房门」。",
-      tipEn: "Slice out to clear Lamps Door."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 传送门 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Teleporter standing head height and counter-strafe cleanly."
     },
     {
       id: "bind-a-short-ang-2",
       order: 2,
-      nameZh: "近点木箱",
-      nameEn: "Close Box",
-      calloutZh: "近点木箱",
-      calloutEn: "Close Box",
+      nameZh: "A 包点架点",
+      nameEn: "A Site Hold",
+      calloutZh: "A 包点",
+      calloutEn: "A Site",
       stance: "crouch",
       waypointIndex: 1,
       position: [0.25, 0, -1.75],
       facingYawRad: -0.8224,
       safePos: [-7.75, 0, 4.75],
       peekPos: [-6.75, 0, 4.75],
-      tipZh: "压低准星清蹲位「近点木箱」。",
-      tipEn: "Lower your crosshair for the crouched hold at Close Box."
+      tipZh: "注意 A 包点 常见蹲姿反架，切角时提前预判低头线并控制拉出宽度，避免过拉暴露。",
+      tipEn: "Watch for an off-angle crouch hold at A Site; keep your slice narrow so deeper sightlines stay occluded."
     },
     {
       id: "bind-a-short-ang-3",
       order: 3,
-      nameZh: "卡车平板",
-      nameEn: "Truck",
-      calloutZh: "卡车平板",
-      calloutEn: "Truck",
+      nameZh: "A 高塔架点",
+      nameEn: "A Tower Hold",
+      calloutZh: "A 高塔",
+      calloutEn: "A Tower",
       stance: "head_glitch",
       waypointIndex: 2,
       position: [8.25, 3, -18.75],
       facingYawRad: -0.5586,
       safePos: [-0.75, 0, -8.25],
       peekPos: [0.75, 0, -6.75],
-      tipZh: "贴着矮掩体上沿预瞄「卡车平板」。",
-      tipEn: "Hold just above the low cover at Truck."
+      tipZh: "A 高塔 受前方半高掩体保护仅露头部，务必锁死水平头线精准爆头。",
+      tipEn: "A Tower is protected behind waist-high cover exposing only the head; hold crisp head-level elevation before peeking."
     },
     {
       id: "bind-a-short-ang-4",
       order: 4,
-      nameZh: "三箱",
-      nameEn: "Triple Box",
-      calloutZh: "三箱",
-      calloutEn: "Triple Box",
+      nameZh: "A 浴室架点",
+      nameEn: "A Bath Hold",
+      calloutZh: "A 浴室",
+      calloutEn: "A Bath",
       stance: "standing",
       waypointIndex: 3,
       position: [6.25, 0, 11.75],
       facingYawRad: 1.142,
       safePos: [16.75, 0, 14],
       peekPos: [15, 0, 15.75],
-      tipZh: "平移出掩体清理「三箱」。",
-      tipEn: "Slice out to clear Triple Box."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 浴室 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Bath standing head height and counter-strafe cleanly."
     },
     {
       id: "bind-a-short-ang-5",
       order: 5,
-      nameZh: "浴室出口",
-      nameEn: "Showers Exit",
-      calloutZh: "浴室出口",
-      calloutEn: "Showers Exit",
+      nameZh: "A 高塔侧翼架点",
+      nameEn: "A Tower Flank Hold",
+      calloutZh: "A 高塔侧翼",
+      calloutEn: "A Tower Flank",
       stance: "standing",
       waypointIndex: 4,
       position: [-10.25, 1.25, -20.25],
       facingYawRad: -1.8491,
       safePos: [-26.75, 0, -25.25],
       peekPos: [-27.75, 0, -25.25],
-      tipZh: "平移出掩体清理「浴室出口」。",
-      tipEn: "Slice out to clear Showers Exit."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 高塔侧翼 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Tower Flank standing head height and counter-strafe cleanly."
     },
     {
       id: "bind-a-short-ang-6",
       order: 6,
-      nameZh: "高塔窗口",
-      nameEn: "Heaven Tower",
-      calloutZh: "高塔窗口",
-      calloutEn: "Heaven Tower",
+      nameZh: "A 高塔内角架点",
+      nameEn: "A Tower Corner Hold",
+      calloutZh: "A 高塔内角",
+      calloutEn: "A Tower Corner",
       stance: "standing",
       waypointIndex: 5,
       position: [-5.75, 2.25, -23.75],
       facingYawRad: 0.8685,
       safePos: [-0.25, 3, -18.25],
       peekPos: [0.75, 3, -18.25],
-      tipZh: "平移出掩体清理「高塔窗口」。",
-      tipEn: "Slice out to clear Heaven Tower."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 高塔内角 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Tower Corner standing head height and counter-strafe cleanly."
     }
   ],
   siteKey: "bind_a",
@@ -1279,8 +1296,8 @@ export const BIND_A_SHORT_ROUTE = makeSiteRoute({
     {
       index: 0,
       id: "bind-a-short-wp-1",
-      nameZh: "切角点 1 · 油灯房门",
-      nameEn: "Slice 1 · Lamps Door",
+      nameZh: "切角点 1 · A 传送门",
+      nameEn: "Slice 1 · A Teleporter",
       position: [-22.25, 1, 30.75],
       radius: 1.35,
       guideYawRad: -0.2583,
@@ -1289,8 +1306,8 @@ export const BIND_A_SHORT_ROUTE = makeSiteRoute({
     {
       index: 1,
       id: "bind-a-short-wp-2",
-      nameZh: "切角点 2 · 近点木箱",
-      nameEn: "Slice 2 · Close Box",
+      nameZh: "切角点 2 · A 包点",
+      nameEn: "Slice 2 · A Site",
       position: [-7.75, 0, 4.75],
       radius: 1.35,
       guideYawRad: -0.8224,
@@ -1299,8 +1316,8 @@ export const BIND_A_SHORT_ROUTE = makeSiteRoute({
     {
       index: 2,
       id: "bind-a-short-wp-3",
-      nameZh: "切角点 3 · 卡车平板",
-      nameEn: "Slice 3 · Truck",
+      nameZh: "切角点 3 · A 高塔",
+      nameEn: "Slice 3 · A Tower",
       position: [-0.75, 0, -8.25],
       radius: 1.35,
       guideYawRad: -0.5586,
@@ -1309,8 +1326,8 @@ export const BIND_A_SHORT_ROUTE = makeSiteRoute({
     {
       index: 3,
       id: "bind-a-short-wp-4",
-      nameZh: "切角点 4 · 三箱",
-      nameEn: "Slice 4 · Triple Box",
+      nameZh: "切角点 4 · A 浴室",
+      nameEn: "Slice 4 · A Bath",
       position: [16.75, 0, 14],
       radius: 1.35,
       guideYawRad: 1.142,
@@ -1319,8 +1336,8 @@ export const BIND_A_SHORT_ROUTE = makeSiteRoute({
     {
       index: 4,
       id: "bind-a-short-wp-5",
-      nameZh: "切角点 5 · 浴室出口",
-      nameEn: "Slice 5 · Showers Exit",
+      nameZh: "切角点 5 · A 高塔侧翼",
+      nameEn: "Slice 5 · A Tower Flank",
       position: [-26.75, 0, -25.25],
       radius: 1.35,
       guideYawRad: -1.8491,
@@ -1329,8 +1346,8 @@ export const BIND_A_SHORT_ROUTE = makeSiteRoute({
     {
       index: 5,
       id: "bind-a-short-wp-6",
-      nameZh: "切角点 6 · 高塔窗口",
-      nameEn: "Slice 6 · Heaven Tower",
+      nameZh: "切角点 6 · A 高塔内角",
+      nameEn: "Slice 6 · A Tower Corner",
       position: [-0.25, 3, -18.25],
       radius: 1.35,
       guideYawRad: 0.8685,
@@ -1353,28 +1370,6 @@ export const BIND_A_SHORT_ROUTE = makeSiteRoute({
       descriptionEn: "Swinging too wide exposes multiple uncleared angles at once; slice tightly past cover."
     }
   ],
-  anchorControlPoints: [
-    {
-      callout: "A Short",
-      position: [-17.85, 0.98, 27.34]
-    },
-    {
-      callout: "A Site",
-      position: [0.76, -0.02, -0.31]
-    },
-    {
-      callout: "A Teleporter",
-      position: [-20.99, 0.98, 12.85]
-    },
-    {
-      callout: "A Bath",
-      position: [18.61, -0.02, 16.1]
-    },
-    {
-      callout: "A Cubby",
-      position: [-24.14, 0.98, 21.12]
-    }
-  ]
 });
 
 export const BIND_B_LONG_ROUTE = makeSiteRoute({
@@ -1383,107 +1378,107 @@ export const BIND_B_LONG_ROUTE = makeSiteRoute({
   side: "attack",
   nameZh: "B 长进点",
   nameEn: "B Long Entry",
-  calloutZh: "花园拱门 → 手肘 → 钩子房窗口 → 后点柱 → 后厅矮墙 → 警家门",
-  calloutEn: "Garden Arch -> Elbow -> Hookah Window -> Back Site -> Hall Door -> CT Door",
-  summaryZh: "穿过传送门旁的花园，依次查看手肘、钩子房窗口和橙色通道后的双拱。",
-  summaryEn: "Cross Garden from the teleporter. Check Elbow and Hookah before the twin arches behind Tube.",
+  calloutZh: "B 花园 → B 手肘 → B 包点 → B 后厅 → B 钩子房 → B 低位区",
+  calloutEn: "B Garden -> B Elbow -> B Site -> B Hall -> B Window -> B Low Ground",
+  summaryZh: "进攻逐角清点：依次清理 B 花园 → B 手肘 → B 包点 → B 后厅 → B 钩子房 → B 低位区。",
+  summaryEn: "Attack progressive entry slicing: clear B Garden -> B Elbow -> B Site -> B Hall -> B Window -> B Low Ground in tight sequential slices.",
   accentHex: "#F59E0B",
   angles: [
     {
       id: "bind-b-long-ang-1",
       order: 1,
-      nameZh: "花园拱门",
-      nameEn: "Garden Arch",
-      calloutZh: "花园拱门",
-      calloutEn: "Garden Arch",
+      nameZh: "B 花园架点",
+      nameEn: "B Garden Hold",
+      calloutZh: "B 花园",
+      calloutEn: "B Garden",
       stance: "standing",
       waypointIndex: 0,
       position: [-10.25, 0, 13.25],
       facingYawRad: -0.8199,
       safePos: [-18.75, 0, 20.25],
       peekPos: [-17.75, 0, 20.25],
-      tipZh: "平移出掩体清理「花园拱门」。",
-      tipEn: "Slice out to clear Garden Arch."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B 花园 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Garden standing head height and counter-strafe cleanly."
     },
     {
       id: "bind-b-long-ang-2",
       order: 2,
-      nameZh: "手肘",
-      nameEn: "Elbow",
-      calloutZh: "手肘",
-      calloutEn: "Elbow",
+      nameZh: "B 手肘架点",
+      nameEn: "B Elbow Hold",
+      calloutZh: "B 手肘",
+      calloutEn: "B Elbow",
       stance: "standing",
       waypointIndex: 1,
       position: [-19.25, 0, 1.75],
       facingYawRad: 0.6435,
       safePos: [-10.75, 0, 16],
       peekPos: [-9.5, 0, 14.75],
-      tipZh: "平移出掩体清理「手肘」。",
-      tipEn: "Slice out to clear Elbow."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B 手肘 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Elbow standing head height and counter-strafe cleanly."
     },
     {
       id: "bind-b-long-ang-3",
       order: 3,
-      nameZh: "钩子房窗口",
-      nameEn: "Hookah Window",
-      calloutZh: "钩子房窗口",
-      calloutEn: "Hookah Window",
+      nameZh: "B 包点架点",
+      nameEn: "B Site Hold",
+      calloutZh: "B 包点",
+      calloutEn: "B Site",
       stance: "standing",
       waypointIndex: 2,
       position: [2.25, 0, -1.25],
       facingYawRad: -0.9828,
       safePos: [-6.25, 0, 3.75],
       peekPos: [-5.25, 0, 3.75],
-      tipZh: "平移出掩体清理「钩子房窗口」。",
-      tipEn: "Slice out to clear Hookah Window."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B 包点 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Site standing head height and counter-strafe cleanly."
     },
     {
       id: "bind-b-long-ang-4",
       order: 4,
-      nameZh: "后点柱",
-      nameEn: "Back Site",
-      calloutZh: "后点柱",
-      calloutEn: "Back Site",
+      nameZh: "B 后厅架点",
+      nameEn: "B Hall Hold",
+      calloutZh: "B 后厅",
+      calloutEn: "B Hall",
       stance: "crouch",
       waypointIndex: 3,
       position: [-3.75, 0, -12.25],
       facingYawRad: 0.8709,
       safePos: [4.75, 0, -4.25],
       peekPos: [5.75, 0, -4.25],
-      tipZh: "压低准星清蹲位「后点柱」。",
-      tipEn: "Lower your crosshair for the crouched hold at Back Site."
+      tipZh: "注意 B 后厅 常见蹲姿反架，切角时提前预判低头线并控制拉出宽度，避免过拉暴露。",
+      tipEn: "Watch for an off-angle crouch hold at B Hall; keep your slice narrow so deeper sightlines stay occluded."
     },
     {
       id: "bind-b-long-ang-5",
       order: 5,
-      nameZh: "后厅矮墙",
-      nameEn: "Hall Door",
-      calloutZh: "后厅矮墙",
-      calloutEn: "Hall Door",
+      nameZh: "B 钩子房架点",
+      nameEn: "B Window Hold",
+      calloutZh: "B 钩子房",
+      calloutEn: "B Window",
       stance: "head_glitch",
       waypointIndex: 4,
       position: [2.75, 2, 13.25],
       facingYawRad: -3.0828,
       safePos: [-0.25, 0, -12.25],
       peekPos: [1.25, 0, -12.25],
-      tipZh: "贴着矮掩体上沿预瞄「后厅矮墙」。",
-      tipEn: "Hold just above the low cover at Hall Door."
+      tipZh: "B 钩子房 受前方半高掩体保护仅露头部，务必锁死水平头线精准爆头。",
+      tipEn: "B Window is protected behind waist-high cover exposing only the head; hold crisp head-level elevation before peeking."
     },
     {
       id: "bind-b-long-ang-6",
       order: 6,
-      nameZh: "警家门",
-      nameEn: "CT Door",
-      calloutZh: "警家门",
-      calloutEn: "CT Door",
+      nameZh: "B 低位区架点",
+      nameEn: "B Low Ground Hold",
+      calloutZh: "B 低位区",
+      calloutEn: "B Low Ground",
       stance: "standing",
       waypointIndex: 5,
       position: [14.75, -1.25, -15.25],
       facingYawRad: -1.6383,
       safePos: [-3.75, 0, -15.75],
       peekPos: [-3.75, 0, -16.5],
-      tipZh: "平移出掩体清理「警家门」。",
-      tipEn: "Slice out to clear CT Door."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B 低位区 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Low Ground standing head height and counter-strafe cleanly."
     }
   ],
   siteKey: "bind_b",
@@ -1492,8 +1487,8 @@ export const BIND_B_LONG_ROUTE = makeSiteRoute({
     {
       index: 0,
       id: "bind-b-long-wp-1",
-      nameZh: "切角点 1 · 花园拱门",
-      nameEn: "Slice 1 · Garden Arch",
+      nameZh: "切角点 1 · B 花园",
+      nameEn: "Slice 1 · B Garden",
       position: [-18.75, 0, 20.25],
       radius: 1.35,
       guideYawRad: -0.8199,
@@ -1502,8 +1497,8 @@ export const BIND_B_LONG_ROUTE = makeSiteRoute({
     {
       index: 1,
       id: "bind-b-long-wp-2",
-      nameZh: "切角点 2 · 手肘",
-      nameEn: "Slice 2 · Elbow",
+      nameZh: "切角点 2 · B 手肘",
+      nameEn: "Slice 2 · B Elbow",
       position: [-10.75, 0, 16],
       radius: 1.35,
       guideYawRad: 0.6435,
@@ -1512,8 +1507,8 @@ export const BIND_B_LONG_ROUTE = makeSiteRoute({
     {
       index: 2,
       id: "bind-b-long-wp-3",
-      nameZh: "切角点 3 · 钩子房窗口",
-      nameEn: "Slice 3 · Hookah Window",
+      nameZh: "切角点 3 · B 包点",
+      nameEn: "Slice 3 · B Site",
       position: [-6.25, 0, 3.75],
       radius: 1.35,
       guideYawRad: -0.9828,
@@ -1522,8 +1517,8 @@ export const BIND_B_LONG_ROUTE = makeSiteRoute({
     {
       index: 3,
       id: "bind-b-long-wp-4",
-      nameZh: "切角点 4 · 后点柱",
-      nameEn: "Slice 4 · Back Site",
+      nameZh: "切角点 4 · B 后厅",
+      nameEn: "Slice 4 · B Hall",
       position: [4.75, 0, -4.25],
       radius: 1.35,
       guideYawRad: 0.8709,
@@ -1532,8 +1527,8 @@ export const BIND_B_LONG_ROUTE = makeSiteRoute({
     {
       index: 4,
       id: "bind-b-long-wp-5",
-      nameZh: "切角点 5 · 后厅矮墙",
-      nameEn: "Slice 5 · Hall Door",
+      nameZh: "切角点 5 · B 钩子房",
+      nameEn: "Slice 5 · B Window",
       position: [-0.25, 0, -12.25],
       radius: 1.35,
       guideYawRad: -3.0828,
@@ -1542,8 +1537,8 @@ export const BIND_B_LONG_ROUTE = makeSiteRoute({
     {
       index: 5,
       id: "bind-b-long-wp-6",
-      nameZh: "切角点 6 · 警家门",
-      nameEn: "Slice 6 · CT Door",
+      nameZh: "切角点 6 · B 低位区",
+      nameEn: "Slice 6 · B Low Ground",
       position: [-3.75, 0, -15.75],
       radius: 1.35,
       guideYawRad: -1.6383,
@@ -1566,28 +1561,6 @@ export const BIND_B_LONG_ROUTE = makeSiteRoute({
       descriptionEn: "Swinging too wide exposes multiple uncleared angles at once; slice tightly past cover."
     }
   ],
-  anchorControlPoints: [
-    {
-      callout: "B Exit",
-      position: [27.52, 2, 22.36]
-    },
-    {
-      callout: "B Hall",
-      position: [-4.27, -0.06, -18.24]
-    },
-    {
-      callout: "B Site",
-      position: [-3.17, 0.61, 0.49]
-    },
-    {
-      callout: "B Teleporter",
-      position: [-27.09, -0.06, 21.3]
-    },
-    {
-      callout: "B Window",
-      position: [2.05, 1.94, 23.31]
-    }
-  ]
 });
 
 export const HAVEN_A_LONG_ROUTE = makeSiteRoute({
@@ -1596,123 +1569,123 @@ export const HAVEN_A_LONG_ROUTE = makeSiteRoute({
   side: "attack",
   nameZh: "A 长接斜坡",
   nameEn: "A Long and Ramp",
-  calloutZh: "沙袋 → 涂鸦墙角 → 下水道 → 包点佛塔 → 桥下 → 二楼窗口 → 警家连廊",
-  calloutEn: "Sandbags -> Graffiti Corner -> Sewer Exit -> Default Shrine -> Hell -> Heaven Window -> CT Connector",
-  summaryZh: "从长道低位越过沙袋线，上坡后查看涂鸦墙、下水道出口及寺院二楼。",
-  summaryEn: "Start below site at Long, clear Sandbags and climb to the graffiti wall, Sewer and monastery window.",
+  calloutZh: "A 包点 → A 桥下 → A 包点侧翼 → A 连廊 → A 高塔 → A 连廊侧翼 → A 连廊内角",
+  calloutEn: "A Site -> A Hell -> A Site Flank -> A Link -> A Tower -> A Link Flank -> A Link Corner",
+  summaryZh: "进攻逐角清点：依次清理 A 包点 → A 桥下 → A 包点侧翼 → A 连廊 → A 高塔 → A 连廊侧翼 → A 连廊内角。",
+  summaryEn: "Attack progressive entry slicing: clear A Site -> A Hell -> A Site Flank -> A Link -> A Tower -> A Link Flank -> A Link Corner in tight sequential slices.",
   accentHex: "#2DD4BF",
   angles: [
     {
       id: "haven-a-long-ang-1",
       order: 1,
-      nameZh: "沙袋",
-      nameEn: "Sandbags",
-      calloutZh: "沙袋",
-      calloutEn: "Sandbags",
+      nameZh: "A 包点架点",
+      nameEn: "A Site Hold",
+      calloutZh: "A 包点",
+      calloutEn: "A Site",
       stance: "standing",
       waypointIndex: 0,
       position: [9.75, 0, 1.75],
       facingYawRad: -0.4852,
       safePos: [2.5, -1.75, 16.25],
       peekPos: [2.5, -1.75, 15.5],
-      tipZh: "贴着矮掩体上沿预瞄「沙袋」。",
-      tipEn: "Hold just above the low cover at Sandbags."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 包点 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Site standing head height and counter-strafe cleanly."
     },
     {
       id: "haven-a-long-ang-2",
       order: 2,
-      nameZh: "涂鸦墙角",
-      nameEn: "Graffiti Corner",
-      calloutZh: "涂鸦墙角",
-      calloutEn: "Graffiti Corner",
+      nameZh: "A 桥下架点",
+      nameEn: "A Hell Hold",
+      calloutZh: "A 桥下",
+      calloutEn: "A Hell",
       stance: "standing",
       waypointIndex: 1,
       position: [3.75, 0, -13.25],
       facingYawRad: -0.0202,
       safePos: [2.5, -0.5, 10.75],
       peekPos: [3.25, -0.75, 11.5],
-      tipZh: "平移出掩体清理「涂鸦墙角」。",
-      tipEn: "Slice out to clear Graffiti Corner."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 桥下 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Hell standing head height and counter-strafe cleanly."
     },
     {
       id: "haven-a-long-ang-3",
       order: 3,
-      nameZh: "下水道",
-      nameEn: "Sewer Exit",
-      calloutZh: "下水道",
-      calloutEn: "Sewer Exit",
+      nameZh: "A 包点侧翼架点",
+      nameEn: "A Site Flank Hold",
+      calloutZh: "A 包点侧翼",
+      calloutEn: "A Site Flank",
       stance: "standing",
       waypointIndex: 2,
       position: [0.75, 0, -8.75],
       facingYawRad: 0.5764,
       safePos: [6.25, 0, 1.25],
       peekPos: [7.25, 0, 1.25],
-      tipZh: "平移出掩体清理「下水道」。",
-      tipEn: "Slice out to clear Sewer Exit."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 包点侧翼 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Site Flank standing head height and counter-strafe cleanly."
     },
     {
       id: "haven-a-long-ang-4",
       order: 4,
-      nameZh: "包点佛塔",
-      nameEn: "Default Shrine",
-      calloutZh: "包点佛塔",
-      calloutEn: "Default Shrine",
+      nameZh: "A 连廊架点",
+      nameEn: "A Link Hold",
+      calloutZh: "A 连廊",
+      calloutEn: "A Link",
       stance: "standing",
       waypointIndex: 3,
       position: [-9.75, 0, -15.25],
       facingYawRad: 0.0907,
       safePos: [-9.75, 0, -4.25],
       peekPos: [-8.75, 0, -4.25],
-      tipZh: "平移出掩体清理「包点佛塔」。",
-      tipEn: "Slice out to clear Default Shrine."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 连廊 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Link standing head height and counter-strafe cleanly."
     },
     {
       id: "haven-a-long-ang-5",
       order: 5,
-      nameZh: "桥下",
-      nameEn: "Hell",
-      calloutZh: "桥下",
-      calloutEn: "Hell",
+      nameZh: "A 高塔架点",
+      nameEn: "A Tower Hold",
+      calloutZh: "A 高塔",
+      calloutEn: "A Tower",
       stance: "crouch",
       waypointIndex: 4,
       position: [0.25, 6, -15.75],
       facingYawRad: -1.4801,
       safePos: [-9.25, 0, -13.25],
       peekPos: [-10.75, 0, -14.75],
-      tipZh: "压低准星清蹲位「桥下」。",
-      tipEn: "Lower your crosshair for the crouched hold at Hell."
+      tipZh: "注意 A 高塔 常见蹲姿反架，切角时提前预判低头线并控制拉出宽度，避免过拉暴露。",
+      tipEn: "Watch for an off-angle crouch hold at A Tower; keep your slice narrow so deeper sightlines stay occluded."
     },
     {
       id: "haven-a-long-ang-6",
       order: 6,
-      nameZh: "二楼窗口",
-      nameEn: "Heaven Window",
-      calloutZh: "二楼窗口",
-      calloutEn: "Heaven Window",
+      nameZh: "A 连廊侧翼架点",
+      nameEn: "A Link Flank Hold",
+      calloutZh: "A 连廊侧翼",
+      calloutEn: "A Link Flank",
       stance: "standing",
       waypointIndex: 5,
       position: [-25.75, 0, -23.75],
       facingYawRad: 0.7854,
       safePos: [-14.25, 0, -13.25],
       peekPos: [-15.25, 0, -13.25],
-      tipZh: "平移出掩体清理「二楼窗口」。",
-      tipEn: "Slice out to clear Heaven Window."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 连廊侧翼 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Link Flank standing head height and counter-strafe cleanly."
     },
     {
       id: "haven-a-long-ang-7",
       order: 7,
-      nameZh: "警家连廊",
-      nameEn: "CT Connector",
-      calloutZh: "警家连廊",
-      calloutEn: "CT Connector",
+      nameZh: "A 连廊内角架点",
+      nameEn: "A Link Corner Hold",
+      calloutZh: "A 连廊内角",
+      calloutEn: "A Link Corner",
       stance: "standing",
       waypointIndex: 6,
       position: [-21.25, 0, -21.75],
       facingYawRad: 0.0788,
       safePos: [-20.75, 0, -2.75],
       peekPos: [-19.75, 0, -2.75],
-      tipZh: "平移出掩体清理「警家连廊」。",
-      tipEn: "Slice out to clear CT Connector."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 连廊内角 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Link Corner standing head height and counter-strafe cleanly."
     }
   ],
   siteKey: "haven_a",
@@ -1721,8 +1694,8 @@ export const HAVEN_A_LONG_ROUTE = makeSiteRoute({
     {
       index: 0,
       id: "haven-a-long-wp-1",
-      nameZh: "切角点 1 · 沙袋",
-      nameEn: "Slice 1 · Sandbags",
+      nameZh: "切角点 1 · A 包点",
+      nameEn: "Slice 1 · A Site",
       position: [2.5, -1.75, 16.25],
       radius: 1.35,
       guideYawRad: -0.4852,
@@ -1731,8 +1704,8 @@ export const HAVEN_A_LONG_ROUTE = makeSiteRoute({
     {
       index: 1,
       id: "haven-a-long-wp-2",
-      nameZh: "切角点 2 · 涂鸦墙角",
-      nameEn: "Slice 2 · Graffiti Corner",
+      nameZh: "切角点 2 · A 桥下",
+      nameEn: "Slice 2 · A Hell",
       position: [2.5, -0.5, 10.75],
       radius: 1.35,
       guideYawRad: -0.0202,
@@ -1741,8 +1714,8 @@ export const HAVEN_A_LONG_ROUTE = makeSiteRoute({
     {
       index: 2,
       id: "haven-a-long-wp-3",
-      nameZh: "切角点 3 · 下水道",
-      nameEn: "Slice 3 · Sewer Exit",
+      nameZh: "切角点 3 · A 包点侧翼",
+      nameEn: "Slice 3 · A Site Flank",
       position: [6.25, 0, 1.25],
       radius: 1.35,
       guideYawRad: 0.5764,
@@ -1751,8 +1724,8 @@ export const HAVEN_A_LONG_ROUTE = makeSiteRoute({
     {
       index: 3,
       id: "haven-a-long-wp-4",
-      nameZh: "切角点 4 · 包点佛塔",
-      nameEn: "Slice 4 · Default Shrine",
+      nameZh: "切角点 4 · A 连廊",
+      nameEn: "Slice 4 · A Link",
       position: [-9.75, 0, -4.25],
       radius: 1.35,
       guideYawRad: 0.0907,
@@ -1761,8 +1734,8 @@ export const HAVEN_A_LONG_ROUTE = makeSiteRoute({
     {
       index: 4,
       id: "haven-a-long-wp-5",
-      nameZh: "切角点 5 · 桥下",
-      nameEn: "Slice 5 · Hell",
+      nameZh: "切角点 5 · A 高塔",
+      nameEn: "Slice 5 · A Tower",
       position: [-9.25, 0, -13.25],
       radius: 1.35,
       guideYawRad: -1.4801,
@@ -1771,8 +1744,8 @@ export const HAVEN_A_LONG_ROUTE = makeSiteRoute({
     {
       index: 5,
       id: "haven-a-long-wp-6",
-      nameZh: "切角点 6 · 二楼窗口",
-      nameEn: "Slice 6 · Heaven Window",
+      nameZh: "切角点 6 · A 连廊侧翼",
+      nameEn: "Slice 6 · A Link Flank",
       position: [-14.25, 0, -13.25],
       radius: 1.35,
       guideYawRad: 0.7854,
@@ -1781,8 +1754,8 @@ export const HAVEN_A_LONG_ROUTE = makeSiteRoute({
     {
       index: 6,
       id: "haven-a-long-wp-7",
-      nameZh: "切角点 7 · 警家连廊",
-      nameEn: "Slice 7 · CT Connector",
+      nameZh: "切角点 7 · A 连廊内角",
+      nameEn: "Slice 7 · A Link Corner",
       position: [-20.75, 0, -2.75],
       radius: 1.35,
       guideYawRad: 0.0788,
@@ -1805,28 +1778,6 @@ export const HAVEN_A_LONG_ROUTE = makeSiteRoute({
       descriptionEn: "Swinging too wide exposes multiple uncleared angles at once; slice tightly past cover."
     }
   ],
-  anchorControlPoints: [
-    {
-      callout: "A Link",
-      position: [-20.58, -0.01, -15.21]
-    },
-    {
-      callout: "A Lobby",
-      position: [-28.63, -0.01, 29.34]
-    },
-    {
-      callout: "A Long",
-      position: [-0.92, -2.01, 22.93]
-    },
-    {
-      callout: "A Sewer",
-      position: [-28.49, -3.01, 12.79]
-    },
-    {
-      callout: "A Site",
-      position: [0.07, -0.01, -0.31]
-    }
-  ]
 });
 
 export const HAVEN_C_LONG_ROUTE = makeSiteRoute({
@@ -1835,107 +1786,107 @@ export const HAVEN_C_LONG_ROUTE = makeSiteRoute({
   side: "attack",
   nameZh: "C 长清点",
   nameEn: "C Long Entry",
-  calloutZh: "长道凹室 → 木堆 → 车库侧门 → 默认箱 → 后高台 → 深角 → 警家连廊",
-  calloutEn: "C Cubby -> Logs -> Garage Side -> Default Stack -> Back Plat -> Site Corner -> CT Cross",
-  summaryZh: "从大厅左转上长道，先排右手凹室，再切开木堆、车库及后高台。",
-  summaryEn: "Turn left from Lobby onto Long. Clear the recessed Cubby before Logs, Garage and Back Plat.",
+  calloutZh: "C 连廊 → C 凹室 → C 包点 → C 包点侧翼 → C 包点内角 → C 包点掩体位",
+  calloutEn: "C Link -> C Cubby -> C Site -> C Site Flank -> C Site Corner -> C Site Cover",
+  summaryZh: "进攻逐角清点：依次清理 C 连廊 → C 凹室 → C 包点 → C 包点侧翼 → C 包点内角 → C 包点掩体位。",
+  summaryEn: "Attack progressive entry slicing: clear C Link -> C Cubby -> C Site -> C Site Flank -> C Site Corner -> C Site Cover in tight sequential slices.",
   accentHex: "#2DD4BF",
   angles: [
     {
       id: "haven-c-long-ang-1",
       order: 1,
-      nameZh: "长道凹室",
-      nameEn: "C Cubby",
-      calloutZh: "长道凹室",
-      calloutEn: "C Cubby",
+      nameZh: "C 连廊架点",
+      nameEn: "C Link Hold",
+      calloutZh: "C 连廊",
+      calloutEn: "C Link",
       stance: "standing",
       waypointIndex: 0,
       position: [10.2, 0, -13.8],
       facingYawRad: -0.8583,
       safePos: [-8.9, 0, 3.5],
       peekPos: [-8.9, 0, 2.7],
-      tipZh: "平移出掩体清理「长道凹室」。",
-      tipEn: "Slice out to clear C Cubby."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 C 连廊 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at C Link standing head height and counter-strafe cleanly."
     },
     {
       id: "haven-c-long-ang-2",
       order: 2,
-      nameZh: "木堆",
-      nameEn: "Logs",
-      calloutZh: "木堆",
-      calloutEn: "Logs",
+      nameZh: "C 凹室架点",
+      nameEn: "C Cubby Hold",
+      calloutZh: "C 凹室",
+      calloutEn: "C Cubby",
       stance: "standing",
       waypointIndex: 1,
       position: [-2.4, -0.75, 18.1],
       facingYawRad: -2.8181,
       safePos: [-8.9, 0, 1.1],
       peekPos: [-8.1, 0, 1.1],
-      tipZh: "贴着矮掩体上沿预瞄「木堆」。",
-      tipEn: "Hold just above the low cover at Logs."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 C 凹室 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at C Cubby standing head height and counter-strafe cleanly."
     },
     {
       id: "haven-c-long-ang-3",
       order: 3,
-      nameZh: "车库侧门",
-      nameEn: "Garage Side",
-      calloutZh: "车库侧门",
-      calloutEn: "Garage Side",
+      nameZh: "C 包点架点",
+      nameEn: "C Site Hold",
+      calloutZh: "C 包点",
+      calloutEn: "C Site",
       stance: "standing",
       waypointIndex: 2,
       position: [-9.8, 0, -12.2],
       facingYawRad: 0.6537,
       safePos: [-0.3, 0, -0.8],
       peekPos: [-0.3, 0, 0.2],
-      tipZh: "平移出掩体清理「车库侧门」。",
-      tipEn: "Slice out to clear Garage Side."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 C 包点 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at C Site standing head height and counter-strafe cleanly."
     },
     {
       id: "haven-c-long-ang-4",
       order: 4,
-      nameZh: "默认箱",
-      nameEn: "Default Stack",
-      calloutZh: "默认箱",
-      calloutEn: "Default Stack",
+      nameZh: "C 包点侧翼架点",
+      nameEn: "C Site Flank Hold",
+      calloutZh: "C 包点侧翼",
+      calloutEn: "C Site Flank",
       stance: "standing",
       waypointIndex: 3,
       position: [9.7, 0, -10.3],
       facingYawRad: -0.1875,
       safePos: [5.2, 0, 9.2],
       peekPos: [6, 0, 9.2],
-      tipZh: "平移出掩体清理「默认箱」。",
-      tipEn: "Slice out to clear Default Stack."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 C 包点侧翼 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at C Site Flank standing head height and counter-strafe cleanly."
     },
     {
       id: "haven-c-long-ang-5",
       order: 5,
-      nameZh: "后高台",
-      nameEn: "Back Plat",
-      calloutZh: "后高台",
-      calloutEn: "Back Plat",
+      nameZh: "C 包点内角架点",
+      nameEn: "C Site Corner Hold",
+      calloutZh: "C 包点内角",
+      calloutEn: "C Site Corner",
       stance: "standing",
       waypointIndex: 4,
       position: [-0.8, 0, -7.3],
       facingYawRad: 2.2016,
       safePos: [8.1, 0, -14.6],
       peekPos: [8.1, 0, -13.8],
-      tipZh: "平移出掩体清理「后高台」。",
-      tipEn: "Slice out to clear Back Plat."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 C 包点内角 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at C Site Corner standing head height and counter-strafe cleanly."
     },
     {
       id: "haven-c-long-ang-6",
       order: 6,
-      nameZh: "深角",
-      nameEn: "Site Corner",
-      calloutZh: "深角",
-      calloutEn: "Site Corner",
+      nameZh: "C 包点掩体位架点",
+      nameEn: "C Site Cover Hold",
+      calloutZh: "C 包点掩体位",
+      calloutEn: "C Site Cover",
       stance: "crouch",
       waypointIndex: 5,
       position: [0.4, 0, -12.1],
       facingYawRad: 0.7409,
       safePos: [7.95, 0, -3.3],
       peekPos: [8.45, 0, -3.3],
-      tipZh: "压低准星清蹲位「深角」。",
-      tipEn: "Lower your crosshair for the crouched hold at Site Corner."
+      tipZh: "注意 C 包点掩体位 常见蹲姿反架，切角时提前预判低头线并控制拉出宽度，避免过拉暴露。",
+      tipEn: "Watch for an off-angle crouch hold at C Site Cover; keep your slice narrow so deeper sightlines stay occluded."
     }
   ],
   siteKey: "haven_c",
@@ -1944,8 +1895,8 @@ export const HAVEN_C_LONG_ROUTE = makeSiteRoute({
     {
       index: 0,
       id: "haven-c-long-wp-1",
-      nameZh: "切角点 1 · 长道凹室",
-      nameEn: "Slice 1 · C Cubby",
+      nameZh: "切角点 1 · C 连廊",
+      nameEn: "Slice 1 · C Link",
       position: [-8.9, 0, 3.5],
       radius: 1.35,
       guideYawRad: -0.8583,
@@ -1954,8 +1905,8 @@ export const HAVEN_C_LONG_ROUTE = makeSiteRoute({
     {
       index: 1,
       id: "haven-c-long-wp-2",
-      nameZh: "切角点 2 · 木堆",
-      nameEn: "Slice 2 · Logs",
+      nameZh: "切角点 2 · C 凹室",
+      nameEn: "Slice 2 · C Cubby",
       position: [-8.9, 0, 1.1],
       radius: 1.35,
       guideYawRad: -2.8181,
@@ -1964,8 +1915,8 @@ export const HAVEN_C_LONG_ROUTE = makeSiteRoute({
     {
       index: 2,
       id: "haven-c-long-wp-3",
-      nameZh: "切角点 3 · 车库侧门",
-      nameEn: "Slice 3 · Garage Side",
+      nameZh: "切角点 3 · C 包点",
+      nameEn: "Slice 3 · C Site",
       position: [-0.3, 0, -0.8],
       radius: 1.35,
       guideYawRad: 0.6537,
@@ -1974,8 +1925,8 @@ export const HAVEN_C_LONG_ROUTE = makeSiteRoute({
     {
       index: 3,
       id: "haven-c-long-wp-4",
-      nameZh: "切角点 4 · 默认箱",
-      nameEn: "Slice 4 · Default Stack",
+      nameZh: "切角点 4 · C 包点侧翼",
+      nameEn: "Slice 4 · C Site Flank",
       position: [5.2, 0, 9.2],
       radius: 1.35,
       guideYawRad: -0.1875,
@@ -1984,8 +1935,8 @@ export const HAVEN_C_LONG_ROUTE = makeSiteRoute({
     {
       index: 4,
       id: "haven-c-long-wp-5",
-      nameZh: "切角点 5 · 后高台",
-      nameEn: "Slice 5 · Back Plat",
+      nameZh: "切角点 5 · C 包点内角",
+      nameEn: "Slice 5 · C Site Corner",
       position: [8.1, 0, -14.6],
       radius: 1.35,
       guideYawRad: 2.2016,
@@ -1994,8 +1945,8 @@ export const HAVEN_C_LONG_ROUTE = makeSiteRoute({
     {
       index: 5,
       id: "haven-c-long-wp-6",
-      nameZh: "切角点 6 · 深角",
-      nameEn: "Slice 6 · Site Corner",
+      nameZh: "切角点 6 · C 包点掩体位",
+      nameEn: "Slice 6 · C Site Cover",
       position: [7.95, 0, -3.3],
       radius: 1.35,
       guideYawRad: 0.7409,
@@ -2018,28 +1969,6 @@ export const HAVEN_C_LONG_ROUTE = makeSiteRoute({
       descriptionEn: "Swinging too wide exposes multiple uncleared angles at once; slice tightly past cover."
     }
   ],
-  anchorControlPoints: [
-    {
-      callout: "C Link",
-      position: [23.17, 0.99, -9.77]
-    },
-    {
-      callout: "C Lobby",
-      position: [7.62, -1.01, 33.07]
-    },
-    {
-      callout: "C Long",
-      position: [-9.52, -1.01, 30.36]
-    },
-    {
-      callout: "C Garage",
-      position: [25.85, -1.02, 10.28]
-    },
-    {
-      callout: "C Window",
-      position: [23.94, 0.99, 0.34]
-    }
-  ]
 });
 
 export const ASCENT_A_RETAKE_ROUTE = makeSiteRoute({
@@ -2048,107 +1977,107 @@ export const ASCENT_A_RETAKE_ROUTE = makeSiteRoute({
   side: "defense",
   nameZh: "A 点警家回防",
   nameEn: "A Site Garden Retake",
-  calloutZh: "桥下 → 二楼栈桥 → 骰子箱 → 发电机 → A 大入口 → 红酒",
-  calloutEn: "Hell -> Rafters -> Dice -> Generator -> A-Main Choke -> Wine",
-  summaryZh: "从花园拱门查看左侧二楼与桥下，穿过骰子与发电机之间的空地反清 A 大。",
-  summaryEn: "Retake from Garden past Hell and Rafters on the left, then cross between Dice and Generator toward A Main.",
+  calloutZh: "A 包点 → A 包点侧翼 → A 红酒 → A 包点内角 → A 玻璃窗 → A 大道",
+  calloutEn: "A Site -> A Site Flank -> A Wine -> A Site Corner -> A Window -> A Main",
+  summaryZh: "回防逐角清点：依次清理 A 包点 → A 包点侧翼 → A 红酒 → A 包点内角 → A 玻璃窗 → A 大道。",
+  summaryEn: "Defense retake progressive slicing: clear A Site -> A Site Flank -> A Wine -> A Site Corner -> A Window -> A Main in tight sequential slices.",
   accentHex: "#38BDF8",
   angles: [
     {
       id: "ascent-a-retake-ang-1",
       order: 1,
-      nameZh: "桥下",
-      nameEn: "Hell",
-      calloutZh: "桥下",
-      calloutEn: "Hell",
+      nameZh: "A 包点架点",
+      nameEn: "A Site Hold",
+      calloutZh: "A 包点",
+      calloutEn: "A Site",
       stance: "head_glitch",
       waypointIndex: 0,
       position: [-7.75, -1, 3.75],
       facingYawRad: 2.5148,
       safePos: [2.75, 0, -9.75],
       peekPos: [2.75, 0, -10.75],
-      tipZh: "贴着矮掩体上沿预瞄「桥下」。",
-      tipEn: "Hold just above the low cover at Hell."
+      tipZh: "A 包点 受前方半高掩体保护仅露头部，务必锁死水平头线精准爆头。",
+      tipEn: "A Site is protected behind waist-high cover exposing only the head; hold crisp head-level elevation before peeking."
     },
     {
       id: "ascent-a-retake-ang-2",
       order: 2,
-      nameZh: "二楼栈桥",
-      nameEn: "Rafters",
-      calloutZh: "二楼栈桥",
-      calloutEn: "Rafters",
+      nameZh: "A 包点侧翼架点",
+      nameEn: "A Site Flank Hold",
+      calloutZh: "A 包点侧翼",
+      calloutEn: "A Site Flank",
       stance: "standing",
       waypointIndex: 1,
       position: [-2.25, -1, 6.25],
       facingYawRad: 2.5232,
       safePos: [5.25, 0, -8.5],
       peekPos: [7, 0, -6.75],
-      tipZh: "平移出掩体清理「二楼栈桥」。",
-      tipEn: "Slice out to clear Rafters."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 包点侧翼 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Site Flank standing head height and counter-strafe cleanly."
     },
     {
       id: "ascent-a-retake-ang-3",
       order: 3,
-      nameZh: "骰子箱",
-      nameEn: "Dice",
-      calloutZh: "骰子箱",
-      calloutEn: "Dice",
+      nameZh: "A 红酒架点",
+      nameEn: "A Wine Hold",
+      calloutZh: "A 红酒",
+      calloutEn: "A Wine",
       stance: "crouch",
       waypointIndex: 2,
       position: [11.25, -2, 20.25],
       facingYawRad: -1.9513,
       safePos: [-1.25, -1, 13.75],
       peekPos: [-1.25, -1, 15.25],
-      tipZh: "压低准星清蹲位「骰子箱」。",
-      tipEn: "Lower your crosshair for the crouched hold at Dice."
+      tipZh: "注意 A 红酒 常见蹲姿反架，切角时提前预判低头线并控制拉出宽度，避免过拉暴露。",
+      tipEn: "Watch for an off-angle crouch hold at A Wine; keep your slice narrow so deeper sightlines stay occluded."
     },
     {
       id: "ascent-a-retake-ang-4",
       order: 4,
-      nameZh: "发电机",
-      nameEn: "Generator",
-      calloutZh: "发电机",
-      calloutEn: "Generator",
+      nameZh: "A 包点内角架点",
+      nameEn: "A Site Corner Hold",
+      calloutZh: "A 包点内角",
+      calloutEn: "A Site Corner",
       stance: "standing",
       waypointIndex: 3,
       position: [-9.25, 0, -0.75],
       facingYawRad: 0.5555,
       safePos: [-1.25, -1, 13.75],
       peekPos: [-0.25, -1, 13.75],
-      tipZh: "平移出掩体清理「发电机」。",
-      tipEn: "Slice out to clear Generator."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 包点内角 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Site Corner standing head height and counter-strafe cleanly."
     },
     {
       id: "ascent-a-retake-ang-5",
       order: 5,
-      nameZh: "A 大入口",
-      nameEn: "A-Main Choke",
-      calloutZh: "A 大入口",
-      calloutEn: "A-Main Choke",
+      nameZh: "A 玻璃窗架点",
+      nameEn: "A Window Hold",
+      calloutZh: "A 玻璃窗",
+      calloutEn: "A Window",
       stance: "standing",
       waypointIndex: 4,
       position: [-20.25, 3, -14.25],
       facingYawRad: 0.0928,
       safePos: [-19.25, -1, 7.25],
       peekPos: [-18.25, -1, 7.25],
-      tipZh: "平移出掩体清理「A 大入口」。",
-      tipEn: "Slice out to clear A-Main Choke."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 玻璃窗 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Window standing head height and counter-strafe cleanly."
     },
     {
       id: "ascent-a-retake-ang-6",
       order: 6,
-      nameZh: "红酒",
-      nameEn: "Wine",
-      calloutZh: "红酒",
-      calloutEn: "Wine",
+      nameZh: "A 大道架点",
+      nameEn: "A Main Hold",
+      calloutZh: "A 大道",
+      calloutEn: "A Main",
       stance: "standing",
       waypointIndex: 5,
       position: [-5.75, -1, 8.25],
       facingYawRad: -1.7094,
       safePos: [-27.25, -1, 6.25],
       peekPos: [-27.25, -1, 5.25],
-      tipZh: "平移出掩体清理「红酒」。",
-      tipEn: "Slice out to clear Wine."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 大道 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Main standing head height and counter-strafe cleanly."
     }
   ],
   siteKey: "ascent_a",
@@ -2157,8 +2086,8 @@ export const ASCENT_A_RETAKE_ROUTE = makeSiteRoute({
     {
       index: 0,
       id: "ascent-a-retake-wp-1",
-      nameZh: "切角点 1 · 桥下",
-      nameEn: "Slice 1 · Hell",
+      nameZh: "切角点 1 · A 包点",
+      nameEn: "Slice 1 · A Site",
       position: [2.75, 0, -9.75],
       radius: 1.35,
       guideYawRad: 2.5148,
@@ -2167,8 +2096,8 @@ export const ASCENT_A_RETAKE_ROUTE = makeSiteRoute({
     {
       index: 1,
       id: "ascent-a-retake-wp-2",
-      nameZh: "切角点 2 · 二楼栈桥",
-      nameEn: "Slice 2 · Rafters",
+      nameZh: "切角点 2 · A 包点侧翼",
+      nameEn: "Slice 2 · A Site Flank",
       position: [5.25, 0, -8.5],
       radius: 1.35,
       guideYawRad: 2.5232,
@@ -2177,8 +2106,8 @@ export const ASCENT_A_RETAKE_ROUTE = makeSiteRoute({
     {
       index: 2,
       id: "ascent-a-retake-wp-3",
-      nameZh: "切角点 3 · 骰子箱",
-      nameEn: "Slice 3 · Dice",
+      nameZh: "切角点 3 · A 红酒",
+      nameEn: "Slice 3 · A Wine",
       position: [-1.25, -1, 13.75],
       radius: 1.35,
       guideYawRad: -1.9513,
@@ -2187,8 +2116,8 @@ export const ASCENT_A_RETAKE_ROUTE = makeSiteRoute({
     {
       index: 3,
       id: "ascent-a-retake-wp-4",
-      nameZh: "切角点 4 · 发电机",
-      nameEn: "Slice 4 · Generator",
+      nameZh: "切角点 4 · A 包点内角",
+      nameEn: "Slice 4 · A Site Corner",
       position: [-1.25, -1, 13.75],
       radius: 1.35,
       guideYawRad: 0.5555,
@@ -2197,8 +2126,8 @@ export const ASCENT_A_RETAKE_ROUTE = makeSiteRoute({
     {
       index: 4,
       id: "ascent-a-retake-wp-5",
-      nameZh: "切角点 5 · A 大入口",
-      nameEn: "Slice 5 · A-Main Choke",
+      nameZh: "切角点 5 · A 玻璃窗",
+      nameEn: "Slice 5 · A Window",
       position: [-19.25, -1, 7.25],
       radius: 1.35,
       guideYawRad: 0.0928,
@@ -2207,8 +2136,8 @@ export const ASCENT_A_RETAKE_ROUTE = makeSiteRoute({
     {
       index: 5,
       id: "ascent-a-retake-wp-6",
-      nameZh: "切角点 6 · 红酒",
-      nameEn: "Slice 6 · Wine",
+      nameZh: "切角点 6 · A 大道",
+      nameEn: "Slice 6 · A Main",
       position: [-27.25, -1, 6.25],
       radius: 1.35,
       guideYawRad: -1.7094,
@@ -2231,28 +2160,6 @@ export const ASCENT_A_RETAKE_ROUTE = makeSiteRoute({
       descriptionEn: "Swinging too wide exposes multiple uncleared angles at once; slice tightly past cover."
     }
   ],
-  anchorControlPoints: [
-    {
-      callout: "A Tree",
-      position: [-21.61, -1.01, 6.76]
-    },
-    {
-      callout: "A Main",
-      position: [-8.21, -1.01, 19.05]
-    },
-    {
-      callout: "A Window",
-      position: [-21.19, 3.02, -15.66]
-    },
-    {
-      callout: "A Site",
-      position: [0.11, -0.01, -0.12]
-    },
-    {
-      callout: "Mid Cubby",
-      position: [-27.55, -1.01, 14.85]
-    }
-  ]
 });
 
 export const ASCENT_B_RETAKE_ROUTE = makeSiteRoute({
@@ -2261,107 +2168,107 @@ export const ASCENT_B_RETAKE_ROUTE = makeSiteRoute({
   side: "defense",
   nameZh: "B 点市场回防",
   nameEn: "B Site Market Retake",
-  calloutZh: "市场开关 → 木堆 → 船屋 → 外道 → 警家台阶 → B 大拱门",
-  calloutEn: "Switch -> Logs -> Boat House -> Lane -> Stairs -> B-Main Arch",
-  summaryZh: "清过市场里的开关，穿门查看左侧木堆、下沉包点与对面外道。",
-  summaryEn: "Clear the switch inside Market. Slice the doorway toward Logs, the sunken canal and the opposite Lane.",
+  calloutZh: "B区 Right → B区 Right侧翼 → B区 Right内角 → B 大道 → B 二楼高台 → B 后点",
+  calloutEn: "B Right -> B Right Flank -> B Right Corner -> B Main -> B High Ground -> B Back",
+  summaryZh: "回防逐角清点：依次清理 B区 Right → B区 Right侧翼 → B区 Right内角 → B 大道 → B 二楼高台 → B 后点。",
+  summaryEn: "Defense retake progressive slicing: clear B Right -> B Right Flank -> B Right Corner -> B Main -> B High Ground -> B Back in tight sequential slices.",
   accentHex: "#38BDF8",
   angles: [
     {
       id: "ascent-b-retake-ang-1",
       order: 1,
-      nameZh: "市场开关",
-      nameEn: "Switch",
-      calloutZh: "市场开关",
-      calloutEn: "Switch",
+      nameZh: "B区 Right架点",
+      nameEn: "B Right Hold",
+      calloutZh: "B区 Right",
+      calloutEn: "B Right",
       stance: "crouch",
       waypointIndex: 0,
       position: [14.25, 2, -14.75],
       facingYawRad: 1.9101,
       safePos: [21.75, 2, -16.75],
       peekPos: [22.75, 2, -17.75],
-      tipZh: "压低准星清蹲位「市场开关」。",
-      tipEn: "Lower your crosshair for the crouched hold at Switch."
+      tipZh: "注意 B区 Right 常见蹲姿反架，切角时提前预判低头线并控制拉出宽度，避免过拉暴露。",
+      tipEn: "Watch for an off-angle crouch hold at B Right; keep your slice narrow so deeper sightlines stay occluded."
     },
     {
       id: "ascent-b-retake-ang-2",
       order: 2,
-      nameZh: "木堆",
-      nameEn: "Logs",
-      calloutZh: "木堆",
-      calloutEn: "Logs",
+      nameZh: "B区 Right侧翼架点",
+      nameEn: "B Right Flank Hold",
+      calloutZh: "B区 Right侧翼",
+      calloutEn: "B Right Flank",
       stance: "standing",
       waypointIndex: 1,
       position: [11.25, 2, -12.25],
       facingYawRad: 2.0701,
       safePos: [23.25, 2, -18.25],
       peekPos: [22.25, 2, -18.25],
-      tipZh: "贴着矮掩体上沿预瞄「木堆」。",
-      tipEn: "Hold just above the low cover at Logs."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B区 Right侧翼 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Right Flank standing head height and counter-strafe cleanly."
     },
     {
       id: "ascent-b-retake-ang-3",
       order: 3,
-      nameZh: "船屋",
-      nameEn: "Boat House",
-      calloutZh: "船屋",
-      calloutEn: "Boat House",
+      nameZh: "B区 Right内角架点",
+      nameEn: "B Right Corner Hold",
+      calloutZh: "B区 Right内角",
+      calloutEn: "B Right Corner",
       stance: "standing",
       waypointIndex: 2,
       position: [7.75, 2, -8.75],
       facingYawRad: 2.2112,
       safePos: [21.25, 2, -18.25],
       peekPos: [20.5, 2, -18.25],
-      tipZh: "平移出掩体清理「船屋」。",
-      tipEn: "Slice out to clear Boat House."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B区 Right内角 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Right Corner standing head height and counter-strafe cleanly."
     },
     {
       id: "ascent-b-retake-ang-4",
       order: 4,
-      nameZh: "外道",
-      nameEn: "Lane",
-      calloutZh: "外道",
-      calloutEn: "Lane",
+      nameZh: "B 大道架点",
+      nameEn: "B Main Hold",
+      calloutZh: "B 大道",
+      calloutEn: "B Main",
       stance: "standing",
       waypointIndex: 3,
       position: [10.25, 2, 13.25],
       facingYawRad: 2.4275,
       safePos: [17.75, 2, 5.75],
       peekPos: [16.75, 2, 5.75],
-      tipZh: "平移出掩体清理「外道」。",
-      tipEn: "Slice out to clear Lane."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B 大道 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Main standing head height and counter-strafe cleanly."
     },
     {
       id: "ascent-b-retake-ang-5",
       order: 5,
-      nameZh: "警家台阶",
-      nameEn: "Stairs",
-      calloutZh: "警家台阶",
-      calloutEn: "Stairs",
+      nameZh: "B 二楼高台架点",
+      nameEn: "B High Ground Hold",
+      calloutZh: "B 二楼高台",
+      calloutEn: "B High Ground",
       stance: "standing",
       waypointIndex: 4,
       position: [18.75, 4, -3.25],
       facingYawRad: -0.3588,
       safePos: [12.25, 2, 16.75],
       peekPos: [11.25, 2, 16.75],
-      tipZh: "平移出掩体清理「警家台阶」。",
-      tipEn: "Slice out to clear Stairs."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B 二楼高台 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B High Ground standing head height and counter-strafe cleanly."
     },
     {
       id: "ascent-b-retake-ang-6",
       order: 6,
-      nameZh: "B 大拱门",
-      nameEn: "B-Main Arch",
-      calloutZh: "B 大拱门",
-      calloutEn: "B-Main Arch",
+      nameZh: "B 后点架点",
+      nameEn: "B Back Hold",
+      calloutZh: "B 后点",
+      calloutEn: "B Back",
       stance: "standing",
       waypointIndex: 5,
       position: [-8.25, 0, -10.75],
       facingYawRad: -0.1419,
       safePos: [-10.75, 2.5, 10.25],
       peekPos: [-11.25, 2.5, 10.25],
-      tipZh: "平移出掩体清理「B 大拱门」。",
-      tipEn: "Slice out to clear B-Main Arch."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B 后点 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Back standing head height and counter-strafe cleanly."
     }
   ],
   siteKey: "ascent_b",
@@ -2370,8 +2277,8 @@ export const ASCENT_B_RETAKE_ROUTE = makeSiteRoute({
     {
       index: 0,
       id: "ascent-b-retake-wp-1",
-      nameZh: "切角点 1 · 市场开关",
-      nameEn: "Slice 1 · Switch",
+      nameZh: "切角点 1 · B区 Right",
+      nameEn: "Slice 1 · B Right",
       position: [21.75, 2, -16.75],
       radius: 1.35,
       guideYawRad: 1.9101,
@@ -2380,8 +2287,8 @@ export const ASCENT_B_RETAKE_ROUTE = makeSiteRoute({
     {
       index: 1,
       id: "ascent-b-retake-wp-2",
-      nameZh: "切角点 2 · 木堆",
-      nameEn: "Slice 2 · Logs",
+      nameZh: "切角点 2 · B区 Right侧翼",
+      nameEn: "Slice 2 · B Right Flank",
       position: [23.25, 2, -18.25],
       radius: 1.35,
       guideYawRad: 2.0701,
@@ -2390,8 +2297,8 @@ export const ASCENT_B_RETAKE_ROUTE = makeSiteRoute({
     {
       index: 2,
       id: "ascent-b-retake-wp-3",
-      nameZh: "切角点 3 · 船屋",
-      nameEn: "Slice 3 · Boat House",
+      nameZh: "切角点 3 · B区 Right内角",
+      nameEn: "Slice 3 · B Right Corner",
       position: [21.25, 2, -18.25],
       radius: 1.35,
       guideYawRad: 2.2112,
@@ -2400,8 +2307,8 @@ export const ASCENT_B_RETAKE_ROUTE = makeSiteRoute({
     {
       index: 3,
       id: "ascent-b-retake-wp-4",
-      nameZh: "切角点 4 · 外道",
-      nameEn: "Slice 4 · Lane",
+      nameZh: "切角点 4 · B 大道",
+      nameEn: "Slice 4 · B Main",
       position: [17.75, 2, 5.75],
       radius: 1.35,
       guideYawRad: 2.4275,
@@ -2410,8 +2317,8 @@ export const ASCENT_B_RETAKE_ROUTE = makeSiteRoute({
     {
       index: 4,
       id: "ascent-b-retake-wp-5",
-      nameZh: "切角点 5 · 警家台阶",
-      nameEn: "Slice 5 · Stairs",
+      nameZh: "切角点 5 · B 二楼高台",
+      nameEn: "Slice 5 · B High Ground",
       position: [12.25, 2, 16.75],
       radius: 1.35,
       guideYawRad: -0.3588,
@@ -2420,8 +2327,8 @@ export const ASCENT_B_RETAKE_ROUTE = makeSiteRoute({
     {
       index: 5,
       id: "ascent-b-retake-wp-6",
-      nameZh: "切角点 6 · B 大拱门",
-      nameEn: "Slice 6 · B-Main Arch",
+      nameZh: "切角点 6 · B 后点",
+      nameEn: "Slice 6 · B Back",
       position: [-10.75, 2.5, 10.25],
       radius: 1.35,
       guideYawRad: -0.1419,
@@ -2444,20 +2351,6 @@ export const ASCENT_B_RETAKE_ROUTE = makeSiteRoute({
       descriptionEn: "Swinging too wide exposes multiple uncleared angles at once; slice tightly past cover."
     }
   ],
-  anchorControlPoints: [
-    {
-      callout: "B Main",
-      position: [4.07, 1.89, 16.95]
-    },
-    {
-      callout: "B Boat House",
-      position: [-20.94, -0.16, -2.27]
-    },
-    {
-      callout: "B Site",
-      position: [0.47, 1.89, -0.12]
-    }
-  ]
 });
 
 export const BIND_A_DEFENSE_ROUTE = makeSiteRoute({
@@ -2466,107 +2359,107 @@ export const BIND_A_DEFENSE_ROUTE = makeSiteRoute({
   side: "defense",
   nameZh: "A 点二楼回防",
   nameEn: "A Site Heaven Retake",
-  calloutZh: "浴室凹位 → 长凳 → 三箱 → 卡车平板 → 短道拐角 → 油灯房出口",
-  calloutEn: "Showers Cubby -> Bench -> Triple -> Truck Head-Glitch -> Short Corner -> Lamps Exit",
-  summaryZh: "从高塔窗口清浴室，沿右侧警家斜坡下到地面，再利用三箱和卡车反清 A 短。",
-  summaryEn: "Check Bath from the tower, descend the right CT ramp and work around Triple and Truck toward Short.",
+  calloutZh: "A 外围走廊 → A 包点 → A 高塔 → A 传送门 → A 短道 → A 油灯房",
+  calloutEn: "A Perimeter -> A Site -> A Tower -> A Teleporter -> A Short -> A Lamps",
+  summaryZh: "回防逐角清点：依次清理 A 外围走廊 → A 包点 → A 高塔 → A 传送门 → A 短道 → A 油灯房。",
+  summaryEn: "Defense retake progressive slicing: clear A Perimeter -> A Site -> A Tower -> A Teleporter -> A Short -> A Lamps in tight sequential slices.",
   accentHex: "#F59E0B",
   angles: [
     {
       id: "bind-a-defense-ang-1",
       order: 1,
-      nameZh: "浴室凹位",
-      nameEn: "Showers Cubby",
-      calloutZh: "浴室凹位",
-      calloutEn: "Showers Cubby",
+      nameZh: "A 外围走廊架点",
+      nameEn: "A Perimeter Hold",
+      calloutZh: "A 外围走廊",
+      calloutEn: "A Perimeter",
       stance: "standing",
       waypointIndex: 0,
       position: [-21.25, 0, -14.25],
       facingYawRad: 2.5673,
       safePos: [-14.25, 0, -22.75],
       peekPos: [-15.75, 0, -22.75],
-      tipZh: "平移出掩体清理「浴室凹位」。",
-      tipEn: "Slice out to clear Showers Cubby."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 外围走廊 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Perimeter standing head height and counter-strafe cleanly."
     },
     {
       id: "bind-a-defense-ang-2",
       order: 2,
-      nameZh: "长凳",
-      nameEn: "Bench",
-      calloutZh: "长凳",
-      calloutEn: "Bench",
+      nameZh: "A 包点架点",
+      nameEn: "A Site Hold",
+      calloutZh: "A 包点",
+      calloutEn: "A Site",
       stance: "crouch",
       waypointIndex: 1,
       position: [-0.75, 0, 7.75],
       facingYawRad: -2.874,
       safePos: [-9.25, 1.5, -22.25],
       peekPos: [-9.25, 1.5, -23.25],
-      tipZh: "压低准星清蹲位「长凳」。",
-      tipEn: "Lower your crosshair for the crouched hold at Bench."
+      tipZh: "注意 A 包点 常见蹲姿反架，切角时提前预判低头线并控制拉出宽度，避免过拉暴露。",
+      tipEn: "Watch for an off-angle crouch hold at A Site; keep your slice narrow so deeper sightlines stay occluded."
     },
     {
       id: "bind-a-defense-ang-3",
       order: 3,
-      nameZh: "三箱",
-      nameEn: "Triple",
-      calloutZh: "三箱",
-      calloutEn: "Triple",
+      nameZh: "A 高塔架点",
+      nameEn: "A Tower Hold",
+      calloutZh: "A 高塔",
+      calloutEn: "A Tower",
       stance: "standing",
       waypointIndex: 2,
       position: [7.25, 3, -13.75],
       facingYawRad: -2.7969,
       safePos: [2, 3, -23.5],
       peekPos: [3.75, 3, -23.5],
-      tipZh: "平移出掩体清理「三箱」。",
-      tipEn: "Slice out to clear Triple."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 高塔 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Tower standing head height and counter-strafe cleanly."
     },
     {
       id: "bind-a-defense-ang-4",
       order: 4,
-      nameZh: "卡车平板",
-      nameEn: "Truck Head-Glitch",
-      calloutZh: "卡车平板",
-      calloutEn: "Truck Head-Glitch",
+      nameZh: "A 传送门架点",
+      nameEn: "A Teleporter Hold",
+      calloutZh: "A 传送门",
+      calloutEn: "A Teleporter",
       stance: "head_glitch",
       waypointIndex: 3,
       position: [-21.75, 1, 7.25],
       facingYawRad: 1.7539,
       safePos: [-8.25, 0, 3.75],
       peekPos: [-8.25, 0, 4.75],
-      tipZh: "贴着矮掩体上沿预瞄「卡车平板」。",
-      tipEn: "Hold just above the low cover at Truck Head-Glitch."
+      tipZh: "A 传送门 受前方半高掩体保护仅露头部，务必锁死水平头线精准爆头。",
+      tipEn: "A Teleporter is protected behind waist-high cover exposing only the head; hold crisp head-level elevation before peeking."
     },
     {
       id: "bind-a-defense-ang-5",
       order: 5,
-      nameZh: "短道拐角",
-      nameEn: "Short Corner",
-      calloutZh: "短道拐角",
-      calloutEn: "Short Corner",
+      nameZh: "A 短道架点",
+      nameEn: "A Short Hold",
+      calloutZh: "A 短道",
+      calloutEn: "A Short",
       stance: "standing",
       waypointIndex: 4,
       position: [-18.75, 1, 23.75],
       facingYawRad: 2.8885,
       safePos: [-14.5, 0.75, 9.25],
       peekPos: [-15, 1, 9.25],
-      tipZh: "平移出掩体清理「短道拐角」。",
-      tipEn: "Slice out to clear Short Corner."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 短道 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Short standing head height and counter-strafe cleanly."
     },
     {
       id: "bind-a-defense-ang-6",
       order: 6,
-      nameZh: "油灯房出口",
-      nameEn: "Lamps Exit",
-      calloutZh: "油灯房出口",
-      calloutEn: "Lamps Exit",
+      nameZh: "A 油灯房架点",
+      nameEn: "A Lamps Hold",
+      calloutZh: "A 油灯房",
+      calloutEn: "A Lamps",
       stance: "standing",
       waypointIndex: 5,
       position: [-15.75, 1, 0.25],
       facingYawRad: -1.9614,
       safePos: [-22.75, 1, -3.25],
       peekPos: [-24.25, 1, -3.25],
-      tipZh: "平移出掩体清理「油灯房出口」。",
-      tipEn: "Slice out to clear Lamps Exit."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 油灯房 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Lamps standing head height and counter-strafe cleanly."
     }
   ],
   siteKey: "bind_a",
@@ -2575,8 +2468,8 @@ export const BIND_A_DEFENSE_ROUTE = makeSiteRoute({
     {
       index: 0,
       id: "bind-a-defense-wp-1",
-      nameZh: "切角点 1 · 浴室凹位",
-      nameEn: "Slice 1 · Showers Cubby",
+      nameZh: "切角点 1 · A 外围走廊",
+      nameEn: "Slice 1 · A Perimeter",
       position: [-14.25, 0, -22.75],
       radius: 1.35,
       guideYawRad: 2.5673,
@@ -2585,8 +2478,8 @@ export const BIND_A_DEFENSE_ROUTE = makeSiteRoute({
     {
       index: 1,
       id: "bind-a-defense-wp-2",
-      nameZh: "切角点 2 · 长凳",
-      nameEn: "Slice 2 · Bench",
+      nameZh: "切角点 2 · A 包点",
+      nameEn: "Slice 2 · A Site",
       position: [-9.25, 1.5, -22.25],
       radius: 1.35,
       guideYawRad: -2.874,
@@ -2595,8 +2488,8 @@ export const BIND_A_DEFENSE_ROUTE = makeSiteRoute({
     {
       index: 2,
       id: "bind-a-defense-wp-3",
-      nameZh: "切角点 3 · 三箱",
-      nameEn: "Slice 3 · Triple",
+      nameZh: "切角点 3 · A 高塔",
+      nameEn: "Slice 3 · A Tower",
       position: [2, 3, -23.5],
       radius: 1.35,
       guideYawRad: -2.7969,
@@ -2605,8 +2498,8 @@ export const BIND_A_DEFENSE_ROUTE = makeSiteRoute({
     {
       index: 3,
       id: "bind-a-defense-wp-4",
-      nameZh: "切角点 4 · 卡车平板",
-      nameEn: "Slice 4 · Truck Head-Glitch",
+      nameZh: "切角点 4 · A 传送门",
+      nameEn: "Slice 4 · A Teleporter",
       position: [-8.25, 0, 3.75],
       radius: 1.35,
       guideYawRad: 1.7539,
@@ -2615,8 +2508,8 @@ export const BIND_A_DEFENSE_ROUTE = makeSiteRoute({
     {
       index: 4,
       id: "bind-a-defense-wp-5",
-      nameZh: "切角点 5 · 短道拐角",
-      nameEn: "Slice 5 · Short Corner",
+      nameZh: "切角点 5 · A 短道",
+      nameEn: "Slice 5 · A Short",
       position: [-14.5, 0.75, 9.25],
       radius: 1.35,
       guideYawRad: 2.8885,
@@ -2625,8 +2518,8 @@ export const BIND_A_DEFENSE_ROUTE = makeSiteRoute({
     {
       index: 5,
       id: "bind-a-defense-wp-6",
-      nameZh: "切角点 6 · 油灯房出口",
-      nameEn: "Slice 6 · Lamps Exit",
+      nameZh: "切角点 6 · A 油灯房",
+      nameEn: "Slice 6 · A Lamps",
       position: [-22.75, 1, -3.25],
       radius: 1.35,
       guideYawRad: -1.9614,
@@ -2649,28 +2542,6 @@ export const BIND_A_DEFENSE_ROUTE = makeSiteRoute({
       descriptionEn: "Swinging too wide exposes multiple uncleared angles at once; slice tightly past cover."
     }
   ],
-  anchorControlPoints: [
-    {
-      callout: "A Short",
-      position: [-17.85, 0.98, 27.34]
-    },
-    {
-      callout: "A Site",
-      position: [0.76, -0.02, -0.31]
-    },
-    {
-      callout: "A Teleporter",
-      position: [-20.99, 0.98, 12.85]
-    },
-    {
-      callout: "A Bath",
-      position: [18.61, -0.02, 16.1]
-    },
-    {
-      callout: "A Cubby",
-      position: [-24.14, 0.98, 21.12]
-    }
-  ]
 });
 
 export const BIND_B_DEFENSE_ROUTE = makeSiteRoute({
@@ -2679,107 +2550,107 @@ export const BIND_B_DEFENSE_ROUTE = makeSiteRoute({
   side: "defense",
   nameZh: "B 点后厅回防",
   nameEn: "B Site Hall Retake",
-  calloutZh: "后厅凹角 → 后点柱 → 手肘 → 花园拱门 → 柱侧 → 钩子房窗口",
-  calloutEn: "Cubby -> Back Site -> Elbow -> Garden Arch -> Pillar -> Window/Hookah Drop",
-  summaryZh: "从警家转入后厅，从双拱之间观察后点柱，再绕橙色通道查看花园、手肘与窗口。",
-  summaryEn: "Turn from CT into Hall and clear the pillars through the twin arches, then work around Tube toward Garden and Hookah.",
+  calloutZh: "B 手肘 → B 后厅 → B 包点 → B 包点侧翼 → B 传送门 → B 包点内角",
+  calloutEn: "B Elbow -> B Hall -> B Site -> B Site Flank -> B Teleporter -> B Site Corner",
+  summaryZh: "回防逐角清点：依次清理 B 手肘 → B 后厅 → B 包点 → B 包点侧翼 → B 传送门 → B 包点内角。",
+  summaryEn: "Defense retake progressive slicing: clear B Elbow -> B Hall -> B Site -> B Site Flank -> B Teleporter -> B Site Corner in tight sequential slices.",
   accentHex: "#F59E0B",
   angles: [
     {
       id: "bind-b-defense-ang-1",
       order: 1,
-      nameZh: "后厅凹角",
-      nameEn: "Cubby",
-      calloutZh: "后厅凹角",
-      calloutEn: "Cubby",
+      nameZh: "B 手肘架点",
+      nameEn: "B Elbow Hold",
+      calloutZh: "B 手肘",
+      calloutEn: "B Elbow",
       stance: "crouch",
       waypointIndex: 0,
       position: [-24.75, 0, -6.25],
       facingYawRad: 1.9087,
       safePos: [-17, 0, -11],
       peekPos: [-15.5, 0, -9.5],
-      tipZh: "压低准星清蹲位「后厅凹角」。",
-      tipEn: "Lower your crosshair for the crouched hold at Cubby."
+      tipZh: "注意 B 手肘 常见蹲姿反架，切角时提前预判低头线并控制拉出宽度，避免过拉暴露。",
+      tipEn: "Watch for an off-angle crouch hold at B Elbow; keep your slice narrow so deeper sightlines stay occluded."
     },
     {
       id: "bind-b-defense-ang-2",
       order: 2,
-      nameZh: "后点柱",
-      nameEn: "Back Site",
-      calloutZh: "后点柱",
-      calloutEn: "Back Site",
+      nameZh: "B 后厅架点",
+      nameEn: "B Hall Hold",
+      calloutZh: "B 后厅",
+      calloutEn: "B Hall",
       stance: "standing",
       waypointIndex: 1,
       position: [6.25, 0, -13.75],
       facingYawRad: -1.8925,
       safePos: [-2.75, 0, -15.75],
       peekPos: [-2.75, 0, -16.75],
-      tipZh: "平移出掩体清理「后点柱」。",
-      tipEn: "Slice out to clear Back Site."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B 后厅 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Hall standing head height and counter-strafe cleanly."
     },
     {
       id: "bind-b-defense-ang-3",
       order: 3,
-      nameZh: "手肘",
-      nameEn: "Elbow",
-      calloutZh: "手肘",
-      calloutEn: "Elbow",
+      nameZh: "B 包点架点",
+      nameEn: "B Site Hold",
+      calloutZh: "B 包点",
+      calloutEn: "B Site",
       stance: "standing",
       waypointIndex: 2,
       position: [4.25, 0.75, 6.25],
       facingYawRad: -1.7648,
       safePos: [-22.75, 0, 0.75],
       peekPos: [-23.75, 0, 0.75],
-      tipZh: "平移出掩体清理「手肘」。",
-      tipEn: "Slice out to clear Elbow."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B 包点 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Site standing head height and counter-strafe cleanly."
     },
     {
       id: "bind-b-defense-ang-4",
       order: 4,
-      nameZh: "花园拱门",
-      nameEn: "Garden Arch",
-      calloutZh: "花园拱门",
-      calloutEn: "Garden Arch",
+      nameZh: "B 包点侧翼架点",
+      nameEn: "B Site Flank Hold",
+      calloutZh: "B 包点侧翼",
+      calloutEn: "B Site Flank",
       stance: "standing",
       waypointIndex: 3,
       position: [5.75, 0, -4.25],
       facingYawRad: -2.2655,
       safePos: [-4.25, 0, -11.75],
       peekPos: [-3.25, 0, -11.75],
-      tipZh: "平移出掩体清理「花园拱门」。",
-      tipEn: "Slice out to clear Garden Arch."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B 包点侧翼 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Site Flank standing head height and counter-strafe cleanly."
     },
     {
       id: "bind-b-defense-ang-5",
       order: 5,
-      nameZh: "柱侧",
-      nameEn: "Pillar",
-      calloutZh: "柱侧",
-      calloutEn: "Pillar",
+      nameZh: "B 传送门架点",
+      nameEn: "B Teleporter Hold",
+      calloutZh: "B 传送门",
+      calloutEn: "B Teleporter",
       stance: "standing",
       waypointIndex: 4,
       position: [-21.25, 0, 24.75],
       facingYawRad: 2.2348,
       safePos: [-8.25, 0, 17.25],
       peekPos: [-9.75, 0, 15.75],
-      tipZh: "平移出掩体清理「柱侧」。",
-      tipEn: "Slice out to clear Pillar."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B 传送门 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Teleporter standing head height and counter-strafe cleanly."
     },
     {
       id: "bind-b-defense-ang-6",
       order: 6,
-      nameZh: "钩子房窗口",
-      nameEn: "Window/Hookah Drop",
-      calloutZh: "钩子房窗口",
-      calloutEn: "Window/Hookah Drop",
+      nameZh: "B 包点内角架点",
+      nameEn: "B Site Corner Hold",
+      calloutZh: "B 包点内角",
+      calloutEn: "B Site Corner",
       stance: "standing",
       waypointIndex: 5,
       position: [-3.25, 0.5, 1.25],
       facingYawRad: -0.5972,
       safePos: [-21.75, 0, 24.75],
       peekPos: [-20.25, -0.25, 26.25],
-      tipZh: "贴着矮掩体上沿预瞄「钩子房窗口」。",
-      tipEn: "Hold just above the low cover at Window/Hookah Drop."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B 包点内角 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Site Corner standing head height and counter-strafe cleanly."
     }
   ],
   siteKey: "bind_b",
@@ -2788,8 +2659,8 @@ export const BIND_B_DEFENSE_ROUTE = makeSiteRoute({
     {
       index: 0,
       id: "bind-b-defense-wp-1",
-      nameZh: "切角点 1 · 后厅凹角",
-      nameEn: "Slice 1 · Cubby",
+      nameZh: "切角点 1 · B 手肘",
+      nameEn: "Slice 1 · B Elbow",
       position: [-17, 0, -11],
       radius: 1.35,
       guideYawRad: 1.9087,
@@ -2798,8 +2669,8 @@ export const BIND_B_DEFENSE_ROUTE = makeSiteRoute({
     {
       index: 1,
       id: "bind-b-defense-wp-2",
-      nameZh: "切角点 2 · 后点柱",
-      nameEn: "Slice 2 · Back Site",
+      nameZh: "切角点 2 · B 后厅",
+      nameEn: "Slice 2 · B Hall",
       position: [-2.75, 0, -15.75],
       radius: 1.35,
       guideYawRad: -1.8925,
@@ -2808,8 +2679,8 @@ export const BIND_B_DEFENSE_ROUTE = makeSiteRoute({
     {
       index: 2,
       id: "bind-b-defense-wp-3",
-      nameZh: "切角点 3 · 手肘",
-      nameEn: "Slice 3 · Elbow",
+      nameZh: "切角点 3 · B 包点",
+      nameEn: "Slice 3 · B Site",
       position: [-22.75, 0, 0.75],
       radius: 1.35,
       guideYawRad: -1.7648,
@@ -2818,8 +2689,8 @@ export const BIND_B_DEFENSE_ROUTE = makeSiteRoute({
     {
       index: 3,
       id: "bind-b-defense-wp-4",
-      nameZh: "切角点 4 · 花园拱门",
-      nameEn: "Slice 4 · Garden Arch",
+      nameZh: "切角点 4 · B 包点侧翼",
+      nameEn: "Slice 4 · B Site Flank",
       position: [-4.25, 0, -11.75],
       radius: 1.35,
       guideYawRad: -2.2655,
@@ -2828,8 +2699,8 @@ export const BIND_B_DEFENSE_ROUTE = makeSiteRoute({
     {
       index: 4,
       id: "bind-b-defense-wp-5",
-      nameZh: "切角点 5 · 柱侧",
-      nameEn: "Slice 5 · Pillar",
+      nameZh: "切角点 5 · B 传送门",
+      nameEn: "Slice 5 · B Teleporter",
       position: [-8.25, 0, 17.25],
       radius: 1.35,
       guideYawRad: 2.2348,
@@ -2838,8 +2709,8 @@ export const BIND_B_DEFENSE_ROUTE = makeSiteRoute({
     {
       index: 5,
       id: "bind-b-defense-wp-6",
-      nameZh: "切角点 6 · 钩子房窗口",
-      nameEn: "Slice 6 · Window/Hookah Drop",
+      nameZh: "切角点 6 · B 包点内角",
+      nameEn: "Slice 6 · B Site Corner",
       position: [-21.75, 0, 24.75],
       radius: 1.35,
       guideYawRad: -0.5972,
@@ -2862,28 +2733,6 @@ export const BIND_B_DEFENSE_ROUTE = makeSiteRoute({
       descriptionEn: "Swinging too wide exposes multiple uncleared angles at once; slice tightly past cover."
     }
   ],
-  anchorControlPoints: [
-    {
-      callout: "B Exit",
-      position: [27.52, 2, 22.36]
-    },
-    {
-      callout: "B Hall",
-      position: [-4.27, -0.06, -18.24]
-    },
-    {
-      callout: "B Site",
-      position: [-3.17, 0.61, 0.49]
-    },
-    {
-      callout: "B Teleporter",
-      position: [-27.09, -0.06, 21.3]
-    },
-    {
-      callout: "B Window",
-      position: [2.05, 1.94, 23.31]
-    }
-  ]
 });
 
 export const HAVEN_A_DEFENSE_ROUTE = makeSiteRoute({
@@ -2892,107 +2741,107 @@ export const HAVEN_A_DEFENSE_ROUTE = makeSiteRoute({
   side: "defense",
   nameZh: "A 点连廊回防",
   nameEn: "A Site Link Retake",
-  calloutZh: "默认佛塔 → 桥下 → 短道下水道 → 长道坡顶 → 长道低位 → 沙袋",
-  calloutEn: "Default Shrine -> Hell -> Short Sewer Exit -> Ramp Top -> Long Cubby -> Sandbags",
-  summaryZh: "从警家连廊贴近桥下，绕过佛塔查看短道下水道，再从坡顶向下清长道沙袋。",
-  summaryEn: "Enter from A Link, clear Hell and work past the shrine to Sewer before looking down Long toward Sandbags.",
+  calloutZh: "A 连廊 → A 外围走廊 → A 包点 → A 低位区 → A 包点侧翼 → A 大厅",
+  calloutEn: "A Link -> A Perimeter -> A Site -> A Low Ground -> A Site Flank -> A Lobby",
+  summaryZh: "回防逐角清点：依次清理 A 连廊 → A 外围走廊 → A 包点 → A 低位区 → A 包点侧翼 → A 大厅。",
+  summaryEn: "Defense retake progressive slicing: clear A Link -> A Perimeter -> A Site -> A Low Ground -> A Site Flank -> A Lobby in tight sequential slices.",
   accentHex: "#2DD4BF",
   angles: [
     {
       id: "haven-a-defense-ang-1",
       order: 1,
-      nameZh: "默认佛塔",
-      nameEn: "Default Shrine",
-      calloutZh: "默认佛塔",
-      calloutEn: "Default Shrine",
+      nameZh: "A 连廊架点",
+      nameEn: "A Link Hold",
+      calloutZh: "A 连廊",
+      calloutEn: "A Link",
       stance: "standing",
       waypointIndex: 0,
       position: [-21.75, 0, -2.25],
       facingYawRad: 2.906,
       safePos: [-18.75, 0, -16.25],
       peekPos: [-18.75, 0, -14.75],
-      tipZh: "平移出掩体清理「默认佛塔」。",
-      tipEn: "Slice out to clear Default Shrine."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 连廊 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Link standing head height and counter-strafe cleanly."
     },
     {
       id: "haven-a-defense-ang-2",
       order: 2,
-      nameZh: "桥下",
-      nameEn: "Hell",
-      calloutZh: "桥下",
-      calloutEn: "Hell",
+      nameZh: "A 外围走廊架点",
+      nameEn: "A Perimeter Hold",
+      calloutZh: "A 外围走廊",
+      calloutEn: "A Perimeter",
       stance: "crouch",
       waypointIndex: 1,
       position: [-25.75, 0, -0.25],
       facingYawRad: 2.5066,
       safePos: [-19.75, 0, -9.75],
       peekPos: [-18.75, 0, -9.75],
-      tipZh: "压低准星清蹲位「桥下」。",
-      tipEn: "Lower your crosshair for the crouched hold at Hell."
+      tipZh: "注意 A 外围走廊 常见蹲姿反架，切角时提前预判低头线并控制拉出宽度，避免过拉暴露。",
+      tipEn: "Watch for an off-angle crouch hold at A Perimeter; keep your slice narrow so deeper sightlines stay occluded."
     },
     {
       id: "haven-a-defense-ang-3",
       order: 3,
-      nameZh: "短道下水道",
-      nameEn: "Short Sewer Exit",
-      calloutZh: "短道下水道",
-      calloutEn: "Short Sewer Exit",
+      nameZh: "A 包点架点",
+      nameEn: "A Site Hold",
+      calloutZh: "A 包点",
+      calloutEn: "A Site",
       stance: "standing",
       waypointIndex: 2,
       position: [-7.75, 0, 10.75],
       facingYawRad: -3.1113,
       safePos: [-9.25, 0, -5.75],
       peekPos: [-8.25, 0, -5.75],
-      tipZh: "平移出掩体清理「短道下水道」。",
-      tipEn: "Slice out to clear Short Sewer Exit."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 包点 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Site standing head height and counter-strafe cleanly."
     },
     {
       id: "haven-a-defense-ang-4",
       order: 4,
-      nameZh: "长道坡顶",
-      nameEn: "Ramp Top",
-      calloutZh: "长道坡顶",
-      calloutEn: "Ramp Top",
+      nameZh: "A 低位区架点",
+      nameEn: "A Low Ground Hold",
+      calloutZh: "A 低位区",
+      calloutEn: "A Low Ground",
       stance: "standing",
       waypointIndex: 3,
       position: [-13.25, -1.25, 10.25],
       facingYawRad: 1.9614,
       safePos: [-5.75, 0, 6.75],
       peekPos: [-4.75, 0, 6.75],
-      tipZh: "平移出掩体清理「长道坡顶」。",
-      tipEn: "Slice out to clear Ramp Top."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 低位区 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Low Ground standing head height and counter-strafe cleanly."
     },
     {
       id: "haven-a-defense-ang-5",
       order: 5,
-      nameZh: "长道低位",
-      nameEn: "Long Cubby",
-      calloutZh: "长道低位",
-      calloutEn: "Long Cubby",
+      nameZh: "A 包点侧翼架点",
+      nameEn: "A Site Flank Hold",
+      calloutZh: "A 包点侧翼",
+      calloutEn: "A Site Flank",
       stance: "standing",
       waypointIndex: 4,
       position: [9.25, 0, 2.25],
       facingYawRad: -0.4845,
       safePos: [5.25, -0.75, 11.75],
       peekPos: [4.25, -0.75, 11.75],
-      tipZh: "平移出掩体清理「长道低位」。",
-      tipEn: "Slice out to clear Long Cubby."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 包点侧翼 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Site Flank standing head height and counter-strafe cleanly."
     },
     {
       id: "haven-a-defense-ang-6",
       order: 6,
-      nameZh: "沙袋",
-      nameEn: "Sandbags",
-      calloutZh: "沙袋",
-      calloutEn: "Sandbags",
+      nameZh: "A 大厅架点",
+      nameEn: "A Lobby Hold",
+      calloutZh: "A 大厅",
+      calloutEn: "A Lobby",
       stance: "standing",
       waypointIndex: 5,
       position: [-14.25, -0.5, 26.25],
       facingYawRad: 1.8158,
       safePos: [5.75, -2, 22.25],
       peekPos: [5.75, -2, 21.25],
-      tipZh: "贴着矮掩体上沿预瞄「沙袋」。",
-      tipEn: "Hold just above the low cover at Sandbags."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 大厅 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Lobby standing head height and counter-strafe cleanly."
     }
   ],
   siteKey: "haven_a",
@@ -3001,8 +2850,8 @@ export const HAVEN_A_DEFENSE_ROUTE = makeSiteRoute({
     {
       index: 0,
       id: "haven-a-defense-wp-1",
-      nameZh: "切角点 1 · 默认佛塔",
-      nameEn: "Slice 1 · Default Shrine",
+      nameZh: "切角点 1 · A 连廊",
+      nameEn: "Slice 1 · A Link",
       position: [-18.75, 0, -16.25],
       radius: 1.35,
       guideYawRad: 2.906,
@@ -3011,8 +2860,8 @@ export const HAVEN_A_DEFENSE_ROUTE = makeSiteRoute({
     {
       index: 1,
       id: "haven-a-defense-wp-2",
-      nameZh: "切角点 2 · 桥下",
-      nameEn: "Slice 2 · Hell",
+      nameZh: "切角点 2 · A 外围走廊",
+      nameEn: "Slice 2 · A Perimeter",
       position: [-19.75, 0, -9.75],
       radius: 1.35,
       guideYawRad: 2.5066,
@@ -3021,8 +2870,8 @@ export const HAVEN_A_DEFENSE_ROUTE = makeSiteRoute({
     {
       index: 2,
       id: "haven-a-defense-wp-3",
-      nameZh: "切角点 3 · 短道下水道",
-      nameEn: "Slice 3 · Short Sewer Exit",
+      nameZh: "切角点 3 · A 包点",
+      nameEn: "Slice 3 · A Site",
       position: [-9.25, 0, -5.75],
       radius: 1.35,
       guideYawRad: -3.1113,
@@ -3031,8 +2880,8 @@ export const HAVEN_A_DEFENSE_ROUTE = makeSiteRoute({
     {
       index: 3,
       id: "haven-a-defense-wp-4",
-      nameZh: "切角点 4 · 长道坡顶",
-      nameEn: "Slice 4 · Ramp Top",
+      nameZh: "切角点 4 · A 低位区",
+      nameEn: "Slice 4 · A Low Ground",
       position: [-5.75, 0, 6.75],
       radius: 1.35,
       guideYawRad: 1.9614,
@@ -3041,8 +2890,8 @@ export const HAVEN_A_DEFENSE_ROUTE = makeSiteRoute({
     {
       index: 4,
       id: "haven-a-defense-wp-5",
-      nameZh: "切角点 5 · 长道低位",
-      nameEn: "Slice 5 · Long Cubby",
+      nameZh: "切角点 5 · A 包点侧翼",
+      nameEn: "Slice 5 · A Site Flank",
       position: [5.25, -0.75, 11.75],
       radius: 1.35,
       guideYawRad: -0.4845,
@@ -3051,8 +2900,8 @@ export const HAVEN_A_DEFENSE_ROUTE = makeSiteRoute({
     {
       index: 5,
       id: "haven-a-defense-wp-6",
-      nameZh: "切角点 6 · 沙袋",
-      nameEn: "Slice 6 · Sandbags",
+      nameZh: "切角点 6 · A 大厅",
+      nameEn: "Slice 6 · A Lobby",
       position: [5.75, -2, 22.25],
       radius: 1.35,
       guideYawRad: 1.8158,
@@ -3075,28 +2924,6 @@ export const HAVEN_A_DEFENSE_ROUTE = makeSiteRoute({
       descriptionEn: "Swinging too wide exposes multiple uncleared angles at once; slice tightly past cover."
     }
   ],
-  anchorControlPoints: [
-    {
-      callout: "A Link",
-      position: [-20.58, -0.01, -15.21]
-    },
-    {
-      callout: "A Lobby",
-      position: [-28.63, -0.01, 29.34]
-    },
-    {
-      callout: "A Long",
-      position: [-0.92, -2.01, 22.93]
-    },
-    {
-      callout: "A Sewer",
-      position: [-28.49, -3.01, 12.79]
-    },
-    {
-      callout: "A Site",
-      position: [0.07, -0.01, -0.31]
-    }
-  ]
 });
 
 export const HAVEN_C_DEFENSE_ROUTE = makeSiteRoute({
@@ -3105,107 +2932,107 @@ export const HAVEN_C_DEFENSE_ROUTE = makeSiteRoute({
   side: "defense",
   nameZh: "C 点警家回防",
   nameEn: "C Site Link Retake",
-  calloutZh: "车库窗口 → 后高台 → 木堆 → 默认箱 → 长道出口 → 长道凹室",
-  calloutEn: "Garage Window -> Back Plat -> Logs -> Center Plat -> C-Long Choke -> Cubby",
-  summaryZh: "从连廊逐步查看左侧车库窗口和木堆，绕过默认箱反清长道及凹室。",
-  summaryEn: "Slice from C Link to the left Garage window and Logs, then clear Long and its recessed Cubby beyond Default.",
+  calloutZh: "C 包点 → C 包点侧翼 → C 包点内角 → 中路双门 → C 车库 → C 窗口",
+  calloutEn: "C Site -> C Site Flank -> C Site Corner -> Mid Doors -> C Garage -> C Window",
+  summaryZh: "回防逐角清点：依次清理 C 包点 → C 包点侧翼 → C 包点内角 → 中路双门 → C 车库 → C 窗口。",
+  summaryEn: "Defense retake progressive slicing: clear C Site -> C Site Flank -> C Site Corner -> Mid Doors -> C Garage -> C Window in tight sequential slices.",
   accentHex: "#2DD4BF",
   angles: [
     {
       id: "haven-c-defense-ang-1",
       order: 1,
-      nameZh: "车库窗口",
-      nameEn: "Garage Window",
-      calloutZh: "车库窗口",
-      calloutEn: "Garage Window",
+      nameZh: "C 包点架点",
+      nameEn: "C Site Hold",
+      calloutZh: "C 包点",
+      calloutEn: "C Site",
       stance: "standing",
       waypointIndex: 0,
       position: [7.75, 0, 1.75],
       facingYawRad: -3.1059,
       safePos: [6.25, 0, -12.25],
       peekPos: [7.25, 0, -12.25],
-      tipZh: "贴着矮掩体上沿预瞄「车库窗口」。",
-      tipEn: "Hold just above the low cover at Garage Window."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 C 包点 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at C Site standing head height and counter-strafe cleanly."
     },
     {
       id: "haven-c-defense-ang-2",
       order: 2,
-      nameZh: "后高台",
-      nameEn: "Back Plat",
-      calloutZh: "后高台",
-      calloutEn: "Back Plat",
+      nameZh: "C 包点侧翼架点",
+      nameEn: "C Site Flank Hold",
+      calloutZh: "C 包点侧翼",
+      calloutEn: "C Site Flank",
       stance: "standing",
       waypointIndex: 1,
       position: [5.75, 0, 11.25],
       facingYawRad: 2.9787,
       safePos: [7, 0, -8.75],
       peekPos: [8.75, 0, -7],
-      tipZh: "平移出掩体清理「后高台」。",
-      tipEn: "Slice out to clear Back Plat."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 C 包点侧翼 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at C Site Flank standing head height and counter-strafe cleanly."
     },
     {
       id: "haven-c-defense-ang-3",
       order: 3,
-      nameZh: "木堆",
-      nameEn: "Logs",
-      calloutZh: "木堆",
-      calloutEn: "Logs",
+      nameZh: "C 包点内角架点",
+      nameEn: "C Site Corner Hold",
+      calloutZh: "C 包点内角",
+      calloutEn: "C Site Corner",
       stance: "crouch",
       waypointIndex: 2,
       position: [-7.75, 0, 10.25],
       facingYawRad: 2.9927,
       safePos: [-5.75, 0, -9.75],
       peekPos: [-4.75, 0, -9.75],
-      tipZh: "压低准星清蹲位「木堆」。",
-      tipEn: "Lower your crosshair for the crouched hold at Logs."
+      tipZh: "注意 C 包点内角 常见蹲姿反架，切角时提前预判低头线并控制拉出宽度，避免过拉暴露。",
+      tipEn: "Watch for an off-angle crouch hold at C Site Corner; keep your slice narrow so deeper sightlines stay occluded."
     },
     {
       id: "haven-c-defense-ang-4",
       order: 4,
-      nameZh: "默认箱",
-      nameEn: "Center Plat",
-      calloutZh: "默认箱",
-      calloutEn: "Center Plat",
+      nameZh: "中路双门架点",
+      nameEn: "Mid Doors Hold",
+      calloutZh: "中路双门",
+      calloutEn: "Mid Doors",
       stance: "standing",
       waypointIndex: 3,
       position: [23.25, -1, 25.75],
       facingYawRad: -2.167,
       safePos: [-3.75, 0, 6.75],
       peekPos: [-4.75, 0, 6.75],
-      tipZh: "平移出掩体清理「默认箱」。",
-      tipEn: "Slice out to clear Center Plat."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 中路双门 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at Mid Doors standing head height and counter-strafe cleanly."
     },
     {
       id: "haven-c-defense-ang-5",
       order: 5,
-      nameZh: "长道出口",
-      nameEn: "C-Long Choke",
-      calloutZh: "长道出口",
-      calloutEn: "C-Long Choke",
+      nameZh: "C 车库架点",
+      nameEn: "C Garage Hold",
+      calloutZh: "C 车库",
+      calloutEn: "C Garage",
       stance: "standing",
       waypointIndex: 4,
       position: [26.75, -1, 14.75],
       facingYawRad: -2.3268,
       safePos: [16.25, -0.5, 6.5],
       peekPos: [18, -0.75, 6.5],
-      tipZh: "平移出掩体清理「长道出口」。",
-      tipEn: "Slice out to clear C-Long Choke."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 C 车库 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at C Garage standing head height and counter-strafe cleanly."
     },
     {
       id: "haven-c-defense-ang-6",
       order: 6,
-      nameZh: "长道凹室",
-      nameEn: "Cubby",
-      calloutZh: "长道凹室",
-      calloutEn: "Cubby",
+      nameZh: "C 窗口架点",
+      nameEn: "C Window Hold",
+      calloutZh: "C 窗口",
+      calloutEn: "C Window",
       stance: "standing",
       waypointIndex: 5,
       position: [24.25, 1, 1.25],
       facingYawRad: -0.0476,
       safePos: [22.25, -1, 11.75],
       peekPos: [23.75, -1, 11.75],
-      tipZh: "平移出掩体清理「长道凹室」。",
-      tipEn: "Slice out to clear Cubby."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 C 窗口 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at C Window standing head height and counter-strafe cleanly."
     }
   ],
   siteKey: "haven_c",
@@ -3214,8 +3041,8 @@ export const HAVEN_C_DEFENSE_ROUTE = makeSiteRoute({
     {
       index: 0,
       id: "haven-c-defense-wp-1",
-      nameZh: "切角点 1 · 车库窗口",
-      nameEn: "Slice 1 · Garage Window",
+      nameZh: "切角点 1 · C 包点",
+      nameEn: "Slice 1 · C Site",
       position: [6.25, 0, -12.25],
       radius: 1.35,
       guideYawRad: -3.1059,
@@ -3224,8 +3051,8 @@ export const HAVEN_C_DEFENSE_ROUTE = makeSiteRoute({
     {
       index: 1,
       id: "haven-c-defense-wp-2",
-      nameZh: "切角点 2 · 后高台",
-      nameEn: "Slice 2 · Back Plat",
+      nameZh: "切角点 2 · C 包点侧翼",
+      nameEn: "Slice 2 · C Site Flank",
       position: [7, 0, -8.75],
       radius: 1.35,
       guideYawRad: 2.9787,
@@ -3234,8 +3061,8 @@ export const HAVEN_C_DEFENSE_ROUTE = makeSiteRoute({
     {
       index: 2,
       id: "haven-c-defense-wp-3",
-      nameZh: "切角点 3 · 木堆",
-      nameEn: "Slice 3 · Logs",
+      nameZh: "切角点 3 · C 包点内角",
+      nameEn: "Slice 3 · C Site Corner",
       position: [-5.75, 0, -9.75],
       radius: 1.35,
       guideYawRad: 2.9927,
@@ -3244,8 +3071,8 @@ export const HAVEN_C_DEFENSE_ROUTE = makeSiteRoute({
     {
       index: 3,
       id: "haven-c-defense-wp-4",
-      nameZh: "切角点 4 · 默认箱",
-      nameEn: "Slice 4 · Center Plat",
+      nameZh: "切角点 4 · 中路双门",
+      nameEn: "Slice 4 · Mid Doors",
       position: [-3.75, 0, 6.75],
       radius: 1.35,
       guideYawRad: -2.167,
@@ -3254,8 +3081,8 @@ export const HAVEN_C_DEFENSE_ROUTE = makeSiteRoute({
     {
       index: 4,
       id: "haven-c-defense-wp-5",
-      nameZh: "切角点 5 · 长道出口",
-      nameEn: "Slice 5 · C-Long Choke",
+      nameZh: "切角点 5 · C 车库",
+      nameEn: "Slice 5 · C Garage",
       position: [16.25, -0.5, 6.5],
       radius: 1.35,
       guideYawRad: -2.3268,
@@ -3264,8 +3091,8 @@ export const HAVEN_C_DEFENSE_ROUTE = makeSiteRoute({
     {
       index: 5,
       id: "haven-c-defense-wp-6",
-      nameZh: "切角点 6 · 长道凹室",
-      nameEn: "Slice 6 · Cubby",
+      nameZh: "切角点 6 · C 窗口",
+      nameEn: "Slice 6 · C Window",
       position: [22.25, -1, 11.75],
       radius: 1.35,
       guideYawRad: -0.0476,
@@ -3288,28 +3115,6 @@ export const HAVEN_C_DEFENSE_ROUTE = makeSiteRoute({
       descriptionEn: "Swinging too wide exposes multiple uncleared angles at once; slice tightly past cover."
     }
   ],
-  anchorControlPoints: [
-    {
-      callout: "C Link",
-      position: [23.17, 0.99, -9.77]
-    },
-    {
-      callout: "C Lobby",
-      position: [7.62, -1.01, 33.07]
-    },
-    {
-      callout: "C Long",
-      position: [-9.52, -1.01, 30.36]
-    },
-    {
-      callout: "C Garage",
-      position: [25.85, -1.02, 10.28]
-    },
-    {
-      callout: "C Window",
-      position: [23.94, 0.99, 0.34]
-    }
-  ]
 });
 
 export const ROUTES_PACK_1: readonly PreaimShardRoute[] = [

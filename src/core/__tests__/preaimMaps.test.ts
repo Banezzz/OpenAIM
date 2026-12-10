@@ -226,8 +226,9 @@ describe('decomposePreaimError & getFloorElevationAt Math', () => {
     const scene = buildPreaimMapScene(route, DEFAULT_SETTINGS.scene);
     try {
       for (const { id, color } of [...route.boxes, { id: 'plant', color: studio.plantZoneHex }]) {
-        const mesh = scene.group.getObjectByName(id) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
-        expect(mesh.material.color.getHexString()).toBe(color.slice(1).toLowerCase());
+        const mesh = scene.group.getObjectByName(id) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial | THREE.MeshStandardMaterial[]>;
+        const topMaterial = Array.isArray(mesh.material) ? mesh.material[2] : mesh.material;
+        expect(topMaterial.color.getHexString()).toBe(color.slice(1).toLowerCase());
       }
       const mist = scene.group.getObjectByName('chasm-mist')!;
       expect(mist.position.y).toBe(-11.5);
@@ -597,7 +598,60 @@ describe('Shared 3D site terrain', () => {
     expect(hasLineOfSight([-1, 2.7, -16], [-1, 3.1, -16], cover)).toBe(false);
   });
 
-  it.each(classicRoutes)('$id can reach every authored position from spawn and walk each tight slice', route => {
+  it('blocks the same descending Lotus sightline in cover math and on the rendered floor', () => {
+    const route = getPreaimRouteById('lotus-c-defense');
+    const eye = getPlayerEyeAt(route, -7.75, 4.75, false, -1);
+    const head = getDefenderHeadPosition(route.angles[1]);
+    expect(hasLineOfSight(eye, head, computeRouteCoverBoxes(route))).toBe(false);
+    const scene = buildPreaimMapScene(route, DEFAULT_SETTINGS.scene);
+    try {
+      scene.group.updateMatrixWorld(true);
+      const origin = new THREE.Vector3().copy(eye);
+      const dir = new THREE.Vector3().copy(head).sub(origin);
+      const far = dir.length();
+      const ray = new THREE.Raycaster(origin, dir.normalize(), 0, far);
+      expect(ray.intersectObjects(scene.envMeshes)[0]?.object.name).toBe('lotus-c-f0-134');
+    } finally { scene.dispose(); }
+  });
+
+  it('keeps both Ascent slab tops on the same world grid at the half-metre seam', () => {
+    const scene = buildPreaimMapScene(getPreaimRouteById('ascent-a-main'), DEFAULT_SETTINGS.scene);
+    try {
+      scene.group.updateMatrixWorld(true);
+      const ray = new THREE.Raycaster(new THREE.Vector3(-13.5, 4, -19.25), new THREE.Vector3(0, -1, 0));
+      for (const id of ['ascent-a-f0-5', 'ascent-a-f0-10']) {
+        const mesh = scene.group.getObjectByName(id) as THREE.Mesh;
+        expect(mesh.geometry).toBeInstanceOf(THREE.BoxGeometry);
+        const uv = ray.intersectObject(mesh)[0]?.uv;
+        expect(uv?.x, id).toBeCloseTo(-13.5, 5);
+        expect(uv?.y, id).toBeCloseTo(19.25, 5);
+      }
+    } finally { scene.dispose(); }
+  });
+
+  it('draws only the exposed part of a shared Corrode plant-zone edge', () => {
+    const scene = buildPreaimMapScene(getPreaimRouteById('corrode-a-attack'), DEFAULT_SETTINGS.scene);
+    try {
+      scene.group.updateMatrixWorld(true);
+      const borders: THREE.Mesh[] = [];
+      scene.group.traverse(mesh => {
+        if (mesh instanceof THREE.Mesh && mesh.material instanceof THREE.MeshBasicMaterial &&
+          mesh.material.color.getHex() === 0xd5ece8) borders.push(mesh);
+      });
+      const ray = new THREE.Raycaster(new THREE.Vector3(), new THREE.Vector3(0, -1, 0));
+      const hasBorder = (x: number, z: number) => {
+        ray.ray.origin.set(x, 1, z);
+        return ray.intersectObjects(borders, false).length > 0;
+      };
+      // At x=7 the eastern tile extends 0.5 m farther south than its neighbor.
+      expect(hasBorder(7.025, -5.75)).toBe(true);
+      for (let z = -5.375; z < 5; z += 0.25) {
+        expect(hasBorder(6.975, z) || hasBorder(7.025, z)).toBe(false);
+      }
+    } finally { scene.dispose(); }
+  });
+
+  it.each(PREAIM_ROUTES)('$id can reach every authored position from spawn and walk each tight slice', route => {
     assertConnectedApproach(route);
   });
 
@@ -635,40 +689,71 @@ function assertConnectedApproach(route: PreaimMapRoute) {
   const cell = (x: number, z: number) => Math.round((z - zMin) / step) * cols + Math.round((x - xMin) / step);
   const xAt = (k: number) => xMin + (k % cols) * step;
   const zAt = (k: number) => zMin + Math.floor(k / cols) * step;
-  const standable = (x: number, z: number, y: number) =>
-    x >= xMin + 0.43 && x <= xMax - 0.43 && z >= zMin + 0.43 && z <= zMax - 0.43 &&
-    boxes.every(b => b.max.y <= y + 0.36 || b.min.y >= y + 1.72 ||
-      Math.hypot(Math.max(b.min.x - x, 0, x - b.max.x), Math.max(b.min.z - z, 0, z - b.max.z)) >= 0.43);
-  const canWalk = (x: number, z: number, tx: number, tz: number) => {
+  // Keep floor and footprint queries local while retaining authored surface order and layers.
+  const geometryInTile = (tx: number, tz: number) => {
+    const left = tx * 4, right = left + 4, near = tz * 4, far = near + 4;
+    const intersects = (rect: { xRange: readonly number[]; zRange: readonly number[]; yawRad?: number }) =>
+      rect.yawRad || (rect.xRange[0] <= right && rect.xRange[1] >= left && rect.zRange[0] <= far && rect.zRange[1] >= near);
+    return {
+      terrain: { ...route, floorZones: route.floorZones.filter(intersects), ramps: route.ramps.filter(intersects) },
+      boxes: boxes.filter(b => b.min.x < right + 0.43 && b.max.x > left - 0.43 &&
+        b.min.z < far + 0.43 && b.max.z > near - 0.43),
+    };
+  };
+  const tiles = new Map<string, ReturnType<typeof geometryInTile>>();
+  const walkTo = (x: number, z: number, fromY: number, tx: number, tz: number): number | undefined => {
     const steps = Math.max(1, Math.ceil(Math.hypot(tx - x, tz - z) / 0.125));
-    let previousY = getFloorElevationAt(route, x, z);
+    let py = fromY;
     for (let i = 1; i <= steps; i++) {
       const sx = x + (tx - x) * i / steps, sz = z + (tz - z) * i / steps;
-      const y = getFloorElevationAt(route, sx, sz);
-      if (!standable(sx, sz, y) || Math.abs(y - previousY) > 0.36) return false;
-      previousY = y;
+      if (sx < xMin + 0.43 || sx > xMax - 0.43 || sz < zMin + 0.43 || sz > zMax - 0.43) return;
+      const tileX = Math.floor(sx / 4), tileZ = Math.floor(sz / 4), tileKey = tileX + ',' + tileZ;
+      let tile = tiles.get(tileKey);
+      if (!tile) { tile = geometryInTile(tileX, tileZ); tiles.set(tileKey, tile); }
+      if (!hasWalkableFloorAt(tile.terrain, sx, sz)) return;
+      const y = getFloorElevationAt(tile.terrain, sx, sz, py);
+      if (y - py > 0.36 + 1e-4 || py - y > 2.2) return;
+      if (tile.boxes.some(b => b.max.y > y + 0.36 && b.min.y < y + 1.72 &&
+        coverFootprintDistance(b, sx, sz) < 0.43)) return;
+      py = y;
     }
-    return true;
+    return py;
   };
-  const [sx, , sz] = route.playerSpawn;
-  const queue = [cell(sx, sz)];
-  const reached = new Set(queue);
-  expect(canWalk(sx, sz, xAt(queue[0]), zAt(queue[0]))).toBe(true);
+  const [sx, sy, sz] = route.playerSpawn;
+  const start = cell(sx, sz);
+  const startY = walkTo(sx, sz, sy, xAt(start), zAt(start));
+  expect(startY, route.id + ' spawn').toBeDefined();
+  const queue = [{ k: start, y: startY! }];
+  // Each horizontal cell can be reached on more than one floor.
+  const reached = new Map<number, Map<number, number>>([[start, new Map([[Math.round(startY! * 2), startY!]])]]);
   for (let i = 0; i < queue.length; i++) {
-    const k = queue[i];
+    const { k, y } = queue[i];
     for (const n of [k - cols, k + cols, k - 1, k + 1]) {
-      if (n < 0 || n >= cols * rows || reached.has(n) || Math.abs(xAt(k) - xAt(n)) > step) continue;
-      if (canWalk(xAt(k), zAt(k), xAt(n), zAt(n))) { reached.add(n); queue.push(n); }
+      if (n < 0 || n >= cols * rows || Math.abs(xAt(k) - xAt(n)) > step) continue;
+      const nextY = walkTo(xAt(k), zAt(k), y, xAt(n), zAt(n));
+      if (nextY === undefined) continue;
+      let levels = reached.get(n);
+      if (!levels) { levels = new Map(); reached.set(n, levels); }
+      const level = Math.round(nextY * 2);
+      if (!levels.has(level)) {
+        levels.set(level, nextY);
+        queue.push({ k: n, y: nextY });
+      }
     }
   }
   const required = [...route.waypoints.map(w => w.position), ...route.overPeekProbes.map(p => p.wideFloorPos)];
   for (const angle of route.angles) {
     required.push(angle.safePos, angle.peekPos);
-    expect(canWalk(angle.safePos[0], angle.safePos[2], angle.peekPos[0], angle.peekPos[2]), angle.id).toBe(true);
+    const [x, y, z] = angle.safePos;
+    expect(walkTo(x, z, y, angle.peekPos[0], angle.peekPos[2]), angle.id).toBeCloseTo(angle.peekPos[1], 4);
   }
-  for (const [x, , z] of required) {
+  for (const [x, y, z] of required) {
     const k = cell(x, z);
-    expect([k, k - 1, k + 1, k - cols, k + cols].some(n =>
-      reached.has(n) && canWalk(xAt(n), zAt(n), x, z)), 'unreachable ' + [x, z]).toBe(true);
+    const reachable = [k, k - 1, k + 1, k - cols, k + cols].some(n =>
+      [...(reached.get(n)?.values() ?? [])].some(startHeight => {
+        const endY = walkTo(xAt(n), zAt(n), startHeight, x, z);
+        return endY !== undefined && Math.abs(endY - y) <= 1e-4;
+      }));
+    expect(reachable, route.id + ' unreachable ' + [x, y, z]).toBe(true);
   }
 }

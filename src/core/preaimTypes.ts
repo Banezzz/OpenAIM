@@ -616,10 +616,10 @@ function localPoint(rect: Rect, x: number, z: number) {
   return { x: cx + (x - cx) * c - (z - cz) * s, z: cz + (x - cx) * s + (z - cz) * c };
 }
 
-function contains(rect: Rect, x: number, z: number) {
+export function floorRectContains(rect: Rect, x: number, z: number, tolerance = 1e-8) {
   const p = localPoint(rect, x, z);
-  return p.x >= rect.xRange[0] - 1e-8 && p.x <= rect.xRange[1] + 1e-8 &&
-    p.z >= rect.zRange[0] - 1e-8 && p.z <= rect.zRange[1] + 1e-8;
+  return p.x >= rect.xRange[0] - tolerance && p.x <= rect.xRange[1] + tolerance &&
+    p.z >= rect.zRange[0] - tolerance && p.z <= rect.zRange[1] + tolerance;
 }
 
 function elevation(surface: FloorSurface, x: number, z: number) {
@@ -632,11 +632,11 @@ function elevation(surface: FloorSurface, x: number, z: number) {
 function layerSurfaces(route: FloorTerrain, x: number, z: number) {
   const layers = new Map<number, FloorSurface>();
   for (const zone of route.floorZones) {
-    if ((!route.carvedFloorOnly || walkable(zone)) && contains(zone, x, z)) layers.set(zone.layer ?? 0, zone);
+    if ((!route.carvedFloorOnly || walkable(zone)) && floorRectContains(zone, x, z)) layers.set(zone.layer ?? 0, zone);
   }
   for (let i = route.ramps.length - 1; i >= 0; i--) {
     const ramp = route.ramps[i];
-    if (contains(ramp, x, z)) layers.set(ramp.layer ?? 0, ramp);
+    if (floorRectContains(ramp, x, z)) layers.set(ramp.layer ?? 0, ramp);
   }
   return layers;
 }
@@ -751,6 +751,7 @@ function coverBox(center: Vec3Tuple, size: Vec3Tuple, yawRad = 0, cut?: number):
 export function floorSlabBottom(route: FloorTerrain, zone: PreaimFloorZoneSpec) {
   if (zone.slabThickness !== undefined && zone.slabThickness > 0) return zone.elevationY - zone.slabThickness;
   if (zone.elevationY > route.baseFloorY + 0.01) return route.baseFloorY;
+  if (route.carvedFloorOnly && zone.walkable !== false) return zone.elevationY - 0.16;
   return undefined;
 }
 
@@ -773,6 +774,25 @@ function boundedSurfaces(route: PreaimMapRoute) {
     const hz = (s * (x1 - x0) + c * (z1 - z0)) / 2;
     return { surface, minX: cx - hx, maxX: cx + hx, minZ: cz - hz, maxZ: cz + hz };
   });
+}
+
+/** Clip a segment parameterized by center + tangent * t to an oriented floor rectangle. */
+export function clipFloorEdge(rect: Rect, x: number, z: number, tx: number, tz: number,
+  half: number, tolerance = 1e-8): [number, number] | undefined {
+  const start = localPoint(rect, x, z), next = localPoint(rect, x + tx, z + tz);
+  let lo = -half, hi = half;
+  for (const axis of ['x', 'z'] as const) {
+    const delta = next[axis] - start[axis];
+    const [min, max] = axis === 'x' ? rect.xRange : rect.zRange;
+    if (Math.abs(delta) < 1e-8) {
+      if (start[axis] < min - tolerance || start[axis] > max + tolerance) return;
+    } else {
+      const a = (min - start[axis]) / delta, b = (max - start[axis]) / delta;
+      lo = Math.max(lo, Math.min(a, b));
+      hi = Math.min(hi, Math.max(a, b));
+    }
+  }
+  if (hi > lo) return [lo, hi];
 }
 
 // Partition each oriented edge at every neighbor's footprint and height transitions.
@@ -800,20 +820,9 @@ function visitEdges(route: PreaimMapRoute, neighbors: ReturnType<typeof boundedS
         const neighbor = bounds.surface;
         for (const gap of [probe, -0.0001]) {
           const px = ex + nx * gap, pz = ez + nz * gap;
-          const start = localPoint(neighbor, px, pz), next = localPoint(neighbor, px + tx, pz + tz);
-          let lo = -half, hi = half;
-          for (const axis of ['x', 'z'] as const) {
-            const delta = next[axis] - start[axis];
-            const [min, max] = neighbor[axis === 'x' ? 'xRange' : 'zRange'];
-            if (Math.abs(delta) < 1e-8) {
-              if (start[axis] < min - 1e-8 || start[axis] > max + 1e-8) hi = -Infinity;
-            } else {
-              const a = (min - start[axis]) / delta, b = (max - start[axis]) / delta;
-              lo = Math.max(lo, Math.min(a, b));
-              hi = Math.min(hi, Math.max(a, b));
-            }
-          }
-          if (hi <= lo) continue;
+          const interval = clipFloorEdge(neighbor, px, pz, tx, tz, half);
+          if (!interval) continue;
+          const [lo, hi] = interval;
           cutAt(lo);
           cutAt(hi);
           if (gap !== probe) continue;
@@ -879,7 +888,7 @@ export function getPreaimVoidBarriers(route: PreaimMapRoute): readonly VoidBarri
   const cached = routeRims.get(route);
   if (cached) return cached;
   const rims: VoidBarrier[] = route.carvedFloorOnly ? [] : legacyVoidBarriers(route);
-  if (route.carvedFloorOnly) {
+  if (route.carvedFloorOnly && !route.hasOpenChasm) {
     const neighbors = boundedSurfaces(route);
     for (const { surface } of neighbors) {
       if (!walkable(surface)) continue;

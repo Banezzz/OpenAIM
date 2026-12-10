@@ -61,55 +61,27 @@ describe('preaimPack1 — Shard 1 Defender Tactical Greybox Routes (Ascent, Bind
     const expectedRoutes: Record<string, { mapId: string; callouts: string[] }> = {
       'ascent-a-retake': {
         mapId: 'ascent',
-        callouts: ['Hell', 'Rafters', 'Dice', 'Generator', 'A-Main Choke', 'Wine'],
+        callouts: ['A Site', 'A Site Flank', 'A Wine', 'A Site Corner', 'A Window', 'A Main'],
       },
       'ascent-b-retake': {
         mapId: 'ascent',
-        callouts: ['Switch', 'Logs', 'Boat House', 'Lane', 'Stairs', 'B-Main Arch'],
+        callouts: ['B Right', 'B Right Flank', 'B Right Corner', 'B Main', 'B High Ground', 'B Back'],
       },
       'bind-a-defense': {
         mapId: 'bind',
-        callouts: [
-          'Showers Cubby',
-          'Bench',
-          'Triple',
-          'Truck Head-Glitch',
-          'Short Corner',
-          'Lamps Exit',
-        ],
+        callouts: ['A Perimeter', 'A Site', 'A Tower', 'A Teleporter', 'A Short', 'A Lamps'],
       },
       'bind-b-defense': {
         mapId: 'bind',
-        callouts: [
-          'Cubby',
-          'Back Site',
-          'Elbow',
-          'Garden Arch',
-          'Pillar',
-          'Window/Hookah Drop',
-        ],
+        callouts: ['B Elbow', 'B Hall', 'B Site', 'B Site Flank', 'B Teleporter', 'B Site Corner'],
       },
       'haven-a-defense': {
         mapId: 'haven',
-        callouts: [
-          'Default Shrine',
-          'Hell',
-          'Short Sewer Exit',
-          'Ramp Top',
-          'Long Cubby',
-          'Sandbags',
-        ],
+        callouts: ['A Link', 'A Perimeter', 'A Site', 'A Low Ground', 'A Site Flank', 'A Lobby'],
       },
       'haven-c-defense': {
         mapId: 'haven',
-        callouts: [
-          'Garage Window',
-          'Back Plat',
-          'Logs',
-          'Center Plat',
-          'C-Long Choke',
-          'Cubby',
-        ],
+        callouts: ['C Site', 'C Site Flank', 'C Site Corner', 'Mid Doors', 'C Garage', 'C Window'],
       },
     };
 

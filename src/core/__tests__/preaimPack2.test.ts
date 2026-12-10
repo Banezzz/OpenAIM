@@ -434,15 +434,15 @@ describe('Pack 2 route geometry in the playable scene', () => {
 
   it('places Split Rafters and Towers above their respective site floors', () => {
     const a = SPLIT_A_ATTACK_ROUTE;
-    expect(anchor(a, 'A Rafters')).toEqual([-15.57, 5.39, 7.38]);
-    expect(getPreaimFloorSurface(a, -15.57, 7.38)).toMatchObject({ elevationY: 5.5 });
+    expect(anchor(a, 'A Rafters')).toEqual([-15.63, 5.5, 7.38]);
+    expect(getPreaimFloorSurface(a, -15.63, 7.38)).toMatchObject({ elevationY: 5.5 });
     expect(a.boxes.find(box => box.labelEn === 'A Tower')?.center).toEqual([-26.75, 7.5, 1.25]);
     expect(getPreaimFloorSurface(a, -26.75, 1.25)).toMatchObject({ elevationY: 6.5 });
     expect(getPreaimFloorSurface(a, 4, 0)).toMatchObject({ elevationY: 0, plantZone: true });
 
     const b = SPLIT_B_DEFENSE_ROUTE;
-    expect(anchor(b, 'B Rafters')).toEqual([15.42, 5.21, 2.7]);
-    expect(getPreaimFloorSurface(b, 15.42, 2.7)).toMatchObject({ elevationY: 5.25 });
+    expect(anchor(b, 'B Rafters')).toEqual([15.38, 5.25, 2.7]);
+    expect(getPreaimFloorSurface(b, 15.38, 2.7)).toMatchObject({ elevationY: 5.25 });
     expect(b.boxes.find(box => box.labelEn === 'B Tower')?.center).toEqual([25.75, 6, 10.5]);
     expect(getPreaimFloorSurface(b, 25, 10)).toMatchObject({ elevationY: 5 });
     expect(getPreaimFloorSurface(b, 8, 0)).toMatchObject({ elevationY: 0, plantZone: true });
@@ -450,16 +450,16 @@ describe('Pack 2 route geometry in the playable scene', () => {
 
   it('preserves Icebox Pipes, the elevated B Hall beside Kitchen and the Yellow yard', () => {
     const a = ICEBOX_A_ATTACK_ROUTE;
-    expect(anchor(a, 'A Pipes')).toEqual([-2.84, -1.01, 27.27]);
-    expect(getPreaimFloorSurface(a, -2.84, 27.27)).toMatchObject({ elevationY: -1 });
-    expect(anchor(a, 'A Rafters')).toEqual([0.16, 2.98, -10.73]);
-    expect(anchor(a, 'A Site')).toEqual([-0.34, -0.01, -0.23]);
+    expect(anchor(a, 'A Pipes')).toEqual([-2.82, -1, 27.27]);
+    expect(getPreaimFloorSurface(a, -2.82, 27.27)).toMatchObject({ elevationY: -1 });
+    expect(anchor(a, 'A Back')).toEqual([-0.13, 0, -11]);
+    expect(anchor(a, 'A Site')).toEqual([-0.34, 0, -0.23]);
     expect(getPreaimFloorSurface(a, -0.34, -0.23)).toMatchObject({ elevationY: 0 });
 
     const b = ICEBOX_B_DEFENSE_ROUTE;
-    expect(anchor(b, 'B Hall')).toEqual([14.33, 3.98, -4.47]);
-    expect(getPreaimFloorSurface(b, 14.33, -4.47)).toMatchObject({ elevationY: 3.75 });
-    expect(anchor(b, 'B Yellow')).toEqual([-3.17, -0.01, 26.28]);
+    expect(anchor(b, 'B Hall')).toEqual([14.33, 3.75, -4.32]);
+    expect(getPreaimFloorSurface(b, 14.33, -4.32)).toMatchObject({ elevationY: 3.75 });
+    expect(anchor(b, 'B Yellow')).toEqual([-2.88, 0, 26.28]);
     expect(b.boxes.find(box => box.labelEn === 'B Yellow')?.center).toEqual([-3.75, 2.25, 26.5]);
     expect(getPreaimFloorSurface(b, -2.75, 26.25)).toMatchObject({ elevationY: 0 });
     expect(getPreaimFloorSurface(b, 7.25, 1.25, 0)).toMatchObject({ layer: 0, elevationY: 0 });
@@ -470,11 +470,11 @@ describe('Pack 2 route geometry in the playable scene', () => {
 
   it('spans more than 40 metres between sampled courtyard floors on both Breeze sites', () => {
     const a = BREEZE_A_ATTACK_ROUTE;
-    expect(anchor(a, 'A Shop')).toEqual([27.82, -3.01, 21.11]);
-    expect(anchor(a, 'A Pyramids')).toEqual([-2.68, -3.01, 9.11]);
+    expect(anchor(a, 'A Shop')).toEqual([27.82, 1, 21.11]);
+    expect(anchor(a, 'A Pyramids')).toEqual([-2.68, 0, 9.18]);
     const b = BREEZE_B_DEFENSE_ROUTE;
-    expect(anchor(b, 'B Wall')).toEqual([22.19, -4.1, -13.63]);
-    expect(anchor(b, 'B Elbow')).toEqual([23.19, -4.1, 25.12]);
+    expect(anchor(b, 'B Wall')).toEqual([22.19, 0, -13.63]);
+    expect(anchor(b, 'B Elbow')).toEqual([23.19, -2.5, 25.18]);
     for (const [route, start, end] of [
       [a, [-21.25, 8.25], [26.75, 20.25]],
       [b, [21.25, -23.25], [7.25, 28.25]],

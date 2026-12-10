@@ -1360,107 +1360,107 @@ const ROUTE_SPLIT_A_ATTACK = {
   side: "attack",
   nameZh: "A 大与斜坡",
   nameEn: "A Main and Ramp",
-  calloutZh: "A 大外墙 → 斜坡半墙 → 屏风出口 → 二楼长廊 → 广告牌箱侧 → 手肘通道",
-  calloutEn: "A Main -> Ramp Half-Wall -> Screens -> Heaven Rafters -> Billboard Default -> A Elbow",
-  summaryZh: "从车站售票亭进入 A 大。左侧斜坡在铁路桥前，桥后左侧分别是高台和屏风，右侧手肘绕到广告牌后方。",
-  summaryEn: "Enter A Main from the station kiosk. Ramp opens to the left before the rail bridge. Heaven and Screens overlook the left courtyard, with Elbow wrapping around the billboard on the right.",
+  calloutZh: "A 包点 → A 包点侧翼 → A 后点 → A 屏风 → A 屏风侧翼 → A 屏风内角",
+  calloutEn: "A Site -> A Site Flank -> A Back -> A Screens -> A Screens Flank -> A Screens Corner",
+  summaryZh: "进攻逐角清点：依次清理 A 包点 → A 包点侧翼 → A 后点 → A 屏风 → A 屏风侧翼 → A 屏风内角。",
+  summaryEn: "Attack progressive entry slicing: clear A Site -> A Site Flank -> A Back -> A Screens -> A Screens Flank -> A Screens Corner in tight sequential slices.",
   accentHex: "#A855F7",
   angles: [
     {
       id: "split-a-attack-ang-1",
       order: 1,
-      nameZh: "A 大外墙",
-      nameEn: "A Main",
-      calloutZh: "A 大外墙",
-      calloutEn: "A Main",
+      nameZh: "A 包点架点",
+      nameEn: "A Site Hold",
+      calloutZh: "A 包点",
+      calloutEn: "A Site",
       stance: "standing",
       waypointIndex: 0,
       position: [-10.75, 1, 10.25],
       facingYawRad: 0.187,
       safePos: [-8.25, 2, 28.75],
       peekPos: [-7.25, 2, 28.75],
-      tipZh: "售票亭左缘首先露出 A 大靠铁路的一角。",
-      tipEn: "The left edge of the ticket kiosk reveals the rail-side corner of A Main."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 包点 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Site standing head height and counter-strafe cleanly."
     },
     {
       id: "split-a-attack-ang-2",
       order: 2,
-      nameZh: "斜坡半墙",
-      nameEn: "Ramp Half-Wall",
-      calloutZh: "斜坡半墙",
-      calloutEn: "Ramp Half-Wall",
+      nameZh: "A 包点侧翼架点",
+      nameEn: "A Site Flank Hold",
+      calloutZh: "A 包点侧翼",
+      calloutEn: "A Site Flank",
       stance: "head_glitch",
       waypointIndex: 1,
       position: [3.25, 0, 7.25],
       facingYawRad: -1.0165,
       safePos: [-7.25, 1.75, 14.75],
       peekPos: [-7.25, 1.75, 13.75],
-      tipZh: "斜坡位于 A 大左侧，半墙沿平台前缘延伸。",
-      tipEn: "Look left toward the half-wall along the raised Ramp landing."
+      tipZh: "A 包点侧翼 受前方半高掩体保护仅露头部，务必锁死水平头线精准爆头。",
+      tipEn: "A Site Flank is protected behind waist-high cover exposing only the head; hold crisp head-level elevation before peeking."
     },
     {
       id: "split-a-attack-ang-3",
       order: 3,
-      nameZh: "屏风出口",
-      nameEn: "Screens",
-      calloutZh: "屏风出口",
-      calloutEn: "Screens",
+      nameZh: "A 后点架点",
+      nameEn: "A Back Hold",
+      calloutZh: "A 后点",
+      calloutEn: "A Back",
       stance: "standing",
       waypointIndex: 2,
       position: [9.75, 0, -2.75],
       facingYawRad: -1.0222,
       safePos: [-9.25, 1, 8.25],
       peekPos: [-8.25, 1, 8.25],
-      tipZh: "桥墩外侧可见场地左后的青色屏风门。",
-      tipEn: "The cyan Screens doorway sits beyond the bridge pier at the back left."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 后点 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Back standing head height and counter-strafe cleanly."
     },
     {
       id: "split-a-attack-ang-4",
       order: 4,
-      nameZh: "二楼长廊",
-      nameEn: "Heaven Rafters",
-      calloutZh: "二楼长廊",
-      calloutEn: "Heaven Rafters",
+      nameZh: "A 屏风架点",
+      nameEn: "A Screens Hold",
+      calloutZh: "A 屏风",
+      calloutEn: "A Screens",
       stance: "standing",
       waypointIndex: 3,
       position: [-5.75, 2, -17.25],
       facingYawRad: -0.2818,
       safePos: [-9.75, 1, 1.75],
       peekPos: [-11.25, 1, 1.75],
-      tipZh: "沿桥墩前移，左侧阳台比屏风门高一层。",
-      tipEn: "Continue along the bridge pier to bring the left balcony above Screens into view."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 屏风 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Screens standing head height and counter-strafe cleanly."
     },
     {
       id: "split-a-attack-ang-5",
       order: 5,
-      nameZh: "广告牌箱侧",
-      nameEn: "Billboard Default",
-      calloutZh: "广告牌箱侧",
-      calloutEn: "Billboard Default",
+      nameZh: "A 屏风侧翼架点",
+      nameEn: "A Screens Flank Hold",
+      calloutZh: "A 屏风侧翼",
+      calloutEn: "A Screens Flank",
       stance: "crouch",
       waypointIndex: 4,
       position: [-9.75, 2, -17.75],
       facingYawRad: 0.2187,
       safePos: [-7.75, 1, -4.25],
       peekPos: [-6.75, 1, -4.25],
-      tipZh: "广告牌的左边缘遮住默认箱旁的低位。",
-      tipEn: "The left edge of the billboard conceals the low Default position."
+      tipZh: "注意 A 屏风侧翼 常见蹲姿反架，切角时提前预判低头线并控制拉出宽度，避免过拉暴露。",
+      tipEn: "Watch for an off-angle crouch hold at A Screens Flank; keep your slice narrow so deeper sightlines stay occluded."
     },
     {
       id: "split-a-attack-ang-6",
       order: 6,
-      nameZh: "手肘通道",
-      nameEn: "A Elbow",
-      calloutZh: "手肘通道",
-      calloutEn: "A Elbow",
+      nameZh: "A 屏风内角架点",
+      nameEn: "A Screens Corner Hold",
+      calloutZh: "A 屏风内角",
+      calloutEn: "A Screens Corner",
       stance: "standing",
       waypointIndex: 5,
       position: [-14.25, 2, -20.25],
       facingYawRad: 0.6999,
       safePos: [-7.25, 1, -10.75],
       peekPos: [-6.25, 1, -10.75],
-      tipZh: "沿广告牌右侧望向后墙，手肘夹在两段混凝土墙之间。",
-      tipEn: "Look past the billboard on the right into the return between the concrete walls."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 屏风内角 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Screens Corner standing head height and counter-strafe cleanly."
     }
   ],
   siteKey: "split_a",
@@ -1469,8 +1469,8 @@ const ROUTE_SPLIT_A_ATTACK = {
     {
       index: 0,
       id: "split-a-attack-wp-1",
-      nameZh: "切角点 1 · A 大外墙",
-      nameEn: "Slice 1 · A Main",
+      nameZh: "切角点 1 · A 包点",
+      nameEn: "Slice 1 · A Site",
       position: [-8.25, 2, 28.75],
       radius: 1.35,
       guideYawRad: 0.187,
@@ -1479,8 +1479,8 @@ const ROUTE_SPLIT_A_ATTACK = {
     {
       index: 1,
       id: "split-a-attack-wp-2",
-      nameZh: "切角点 2 · 斜坡半墙",
-      nameEn: "Slice 2 · Ramp Half-Wall",
+      nameZh: "切角点 2 · A 包点侧翼",
+      nameEn: "Slice 2 · A Site Flank",
       position: [-7.25, 1.75, 14.75],
       radius: 1.35,
       guideYawRad: -1.0165,
@@ -1489,8 +1489,8 @@ const ROUTE_SPLIT_A_ATTACK = {
     {
       index: 2,
       id: "split-a-attack-wp-3",
-      nameZh: "切角点 3 · 屏风出口",
-      nameEn: "Slice 3 · Screens",
+      nameZh: "切角点 3 · A 后点",
+      nameEn: "Slice 3 · A Back",
       position: [-9.25, 1, 8.25],
       radius: 1.35,
       guideYawRad: -1.0222,
@@ -1499,8 +1499,8 @@ const ROUTE_SPLIT_A_ATTACK = {
     {
       index: 3,
       id: "split-a-attack-wp-4",
-      nameZh: "切角点 4 · 二楼长廊",
-      nameEn: "Slice 4 · Heaven Rafters",
+      nameZh: "切角点 4 · A 屏风",
+      nameEn: "Slice 4 · A Screens",
       position: [-9.75, 1, 1.75],
       radius: 1.35,
       guideYawRad: -0.2818,
@@ -1509,8 +1509,8 @@ const ROUTE_SPLIT_A_ATTACK = {
     {
       index: 4,
       id: "split-a-attack-wp-5",
-      nameZh: "切角点 5 · 广告牌箱侧",
-      nameEn: "Slice 5 · Billboard Default",
+      nameZh: "切角点 5 · A 屏风侧翼",
+      nameEn: "Slice 5 · A Screens Flank",
       position: [-7.75, 1, -4.25],
       radius: 1.35,
       guideYawRad: 0.2187,
@@ -1519,8 +1519,8 @@ const ROUTE_SPLIT_A_ATTACK = {
     {
       index: 5,
       id: "split-a-attack-wp-6",
-      nameZh: "切角点 6 · 手肘通道",
-      nameEn: "Slice 6 · A Elbow",
+      nameZh: "切角点 6 · A 屏风内角",
+      nameEn: "Slice 6 · A Screens Corner",
       position: [-7.25, 1, -10.75],
       radius: 1.35,
       guideYawRad: 0.6999,
@@ -1544,27 +1544,12 @@ const ROUTE_SPLIT_A_ATTACK = {
     }
   ],
   anchorControlPoints: [
-    {
-      callout: "A Back",
-      position: [3.53, -0.11, -8.62]
-    },
-    {
-      callout: "A Main",
-      position: [-7.12, 1.89, 25.03]
-    },
-    {
-      callout: "A Rafters",
-      position: [-15.57, 5.39, 7.38]
-    },
-    {
-      callout: "A Ramps",
-      position: [-26.62, 5.79, 22.46]
-    },
-    {
-      callout: "A Screens",
-      position: [-13.43, 1.89, -18.72]
-    }
-  ]
+    { callout: "A Back", position: [3.53, 0, -8.68] },
+    { callout: "A Main", position: [-7.12, 2, 25.03] },
+    { callout: "A Rafters", position: [-15.63, 5.5, 7.38] },
+    { callout: "A Ramps", position: [-26.68, 6, 22.38] },
+    { callout: "A Screens", position: [-13.43, 2, -18.72] }
+  ],
 } as const satisfies RouteMeta;
 
 const ROUTE_SPLIT_B_DEFENSE = {
@@ -1573,107 +1558,107 @@ const ROUTE_SPLIT_B_DEFENSE = {
   side: "defense",
   nameZh: "小巷回防 B 点",
   nameEn: "B Alley Retake",
-  calloutZh: "小巷出口 → 车库隧道 → 二楼邮件室 → 默认箱 → 包点方柱 → 后点凹位",
-  calloutEn: "B Alley -> B Garage -> Heaven Mail -> Default Stack -> B Pillar -> Back Site Pocket",
-  summaryZh: "从略高的守方出生点沿小巷下坡。车库出口位于远左侧，木质二楼悬在默认箱上方，方柱右侧通往后点凹位。",
-  summaryEn: "Descend from CT through the covered alley. Garage opens at the far left, the wooden Mail balcony overhangs Default, and the right side of the pillar leads to the back pocket.",
+  calloutZh: "B 外围走廊 → B 二楼栈桥 → B 包点 → B 高台 → B 车库 → B 高台侧翼",
+  calloutEn: "B Perimeter -> B Rafters -> B Site -> B Tower -> B Garage -> B Tower Flank",
+  summaryZh: "回防逐角清点：依次清理 B 外围走廊 → B 二楼栈桥 → B 包点 → B 高台 → B 车库 → B 高台侧翼。",
+  summaryEn: "Defense retake progressive slicing: clear B Perimeter -> B Rafters -> B Site -> B Tower -> B Garage -> B Tower Flank in tight sequential slices.",
   accentHex: "#A855F7",
   angles: [
     {
       id: "split-b-defense-ang-1",
       order: 1,
-      nameZh: "小巷出口",
-      nameEn: "B Alley",
-      calloutZh: "小巷出口",
-      calloutEn: "B Alley",
+      nameZh: "B 外围走廊架点",
+      nameEn: "B Perimeter Hold",
+      calloutZh: "B 外围走廊",
+      calloutEn: "B Perimeter",
       stance: "standing",
       waypointIndex: 0,
       position: [23.75, 1, -10.25],
       facingYawRad: -2.3562,
       safePos: [13.75, 0.25, -17.25],
       peekPos: [15.25, 0.5, -18.75],
-      tipZh: "沿小巷坡面往下看，出口在建筑右角旁。",
-      tipEn: "Follow the alley downhill to the corner at its right-hand exit."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B 外围走廊 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Perimeter standing head height and counter-strafe cleanly."
     },
     {
       id: "split-b-defense-ang-2",
       order: 2,
-      nameZh: "车库隧道",
-      nameEn: "B Garage",
-      calloutZh: "车库隧道",
-      calloutEn: "B Garage",
+      nameZh: "B 二楼栈桥架点",
+      nameEn: "B Rafters Hold",
+      calloutZh: "B 二楼栈桥",
+      calloutEn: "B Rafters",
       stance: "standing",
       waypointIndex: 1,
       position: [13.75, 5.25, 2.25],
       facingYawRad: 2.8474,
       safePos: [20.25, 1, -12.75],
       peekPos: [18.75, 1, -14.25],
-      tipZh: "从小巷看向包点远左侧的车库门。",
-      tipEn: "Look through the alley toward the industrial Garage entrance at the far left."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B 二楼栈桥 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Rafters standing head height and counter-strafe cleanly."
     },
     {
       id: "split-b-defense-ang-3",
       order: 3,
-      nameZh: "二楼邮件室",
-      nameEn: "Heaven Mail",
-      calloutZh: "二楼邮件室",
-      calloutEn: "Heaven Mail",
+      nameZh: "B 包点架点",
+      nameEn: "B Site Hold",
+      calloutZh: "B 包点",
+      calloutEn: "B Site",
       stance: "standing",
       waypointIndex: 2,
       position: [8.75, 0, -0.25],
       facingYawRad: -1.7929,
       safePos: [-6.75, -1, -2.75],
       peekPos: [-6.75, -1, -3.75],
-      tipZh: "木阳台高于默认箱，邮件室在其后端。",
-      tipEn: "The wooden balcony leads above Default to Mail at the back."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B 包点 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Site standing head height and counter-strafe cleanly."
     },
     {
       id: "split-b-defense-ang-4",
       order: 4,
-      nameZh: "默认箱",
-      nameEn: "Default Stack",
-      calloutZh: "默认箱",
-      calloutEn: "Default Stack",
+      nameZh: "B 高台架点",
+      nameEn: "B Tower Hold",
+      calloutZh: "B 高台",
+      calloutEn: "B Tower",
       stance: "head_glitch",
       waypointIndex: 3,
       position: [24.75, 5, 8.75],
       facingYawRad: -1.6296,
       safePos: [-0.75, -1, 6.25],
       peekPos: [-0.75, -1, 7.25],
-      tipZh: "默认箱在木阳台下方，两处高度相差一层。",
-      tipEn: "Look beneath the balcony for Default behind the radianite stack."
+      tipZh: "B 高台 受前方半高掩体保护仅露头部，务必锁死水平头线精准爆头。",
+      tipEn: "B Tower is protected behind waist-high cover exposing only the head; hold crisp head-level elevation before peeking."
     },
     {
       id: "split-b-defense-ang-5",
       order: 5,
-      nameZh: "包点方柱",
-      nameEn: "B Pillar",
-      calloutZh: "包点方柱",
-      calloutEn: "B Pillar",
+      nameZh: "B 车库架点",
+      nameEn: "B Garage Hold",
+      calloutZh: "B 车库",
+      calloutEn: "B Garage",
       stance: "standing",
       waypointIndex: 4,
       position: [1.75, -1, 23.75],
       facingYawRad: -2.0832,
       safePos: [-5.25, -1, 19.25],
       peekPos: [-6.25, -1, 19.25],
-      tipZh: "方柱旁的新箱标出包点中央。",
-      tipEn: "New Box marks the center of the site beside the square pillar."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B 车库 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Garage standing head height and counter-strafe cleanly."
     },
     {
       id: "split-b-defense-ang-6",
       order: 6,
-      nameZh: "后点凹位",
-      nameEn: "Back Site Pocket",
-      calloutZh: "后点凹位",
-      calloutEn: "Back Site Pocket",
+      nameZh: "B 高台侧翼架点",
+      nameEn: "B Tower Flank Hold",
+      calloutZh: "B 高台侧翼",
+      calloutEn: "B Tower Flank",
       stance: "crouch",
       waypointIndex: 5,
       position: [20.75, 5, 7.75],
       facingYawRad: -0.9025,
       safePos: [2.75, -1, 22.75],
       peekPos: [1.75, -1, 22.75],
-      tipZh: "绕过混凝土翼墙，凹位在右侧后墙前。",
-      tipEn: "The concrete wing hides the recessed pocket on the right."
+      tipZh: "注意 B 高台侧翼 常见蹲姿反架，切角时提前预判低头线并控制拉出宽度，避免过拉暴露。",
+      tipEn: "Watch for an off-angle crouch hold at B Tower Flank; keep your slice narrow so deeper sightlines stay occluded."
     }
   ],
   siteKey: "split_b",
@@ -1682,8 +1667,8 @@ const ROUTE_SPLIT_B_DEFENSE = {
     {
       index: 0,
       id: "split-b-defense-wp-1",
-      nameZh: "切角点 1 · 小巷出口",
-      nameEn: "Slice 1 · B Alley",
+      nameZh: "切角点 1 · B 外围走廊",
+      nameEn: "Slice 1 · B Perimeter",
       position: [13.75, 0.25, -17.25],
       radius: 1.35,
       guideYawRad: -2.3562,
@@ -1692,8 +1677,8 @@ const ROUTE_SPLIT_B_DEFENSE = {
     {
       index: 1,
       id: "split-b-defense-wp-2",
-      nameZh: "切角点 2 · 车库隧道",
-      nameEn: "Slice 2 · B Garage",
+      nameZh: "切角点 2 · B 二楼栈桥",
+      nameEn: "Slice 2 · B Rafters",
       position: [20.25, 1, -12.75],
       radius: 1.35,
       guideYawRad: 2.8474,
@@ -1702,8 +1687,8 @@ const ROUTE_SPLIT_B_DEFENSE = {
     {
       index: 2,
       id: "split-b-defense-wp-3",
-      nameZh: "切角点 3 · 二楼邮件室",
-      nameEn: "Slice 3 · Heaven Mail",
+      nameZh: "切角点 3 · B 包点",
+      nameEn: "Slice 3 · B Site",
       position: [-6.75, -1, -2.75],
       radius: 1.35,
       guideYawRad: -1.7929,
@@ -1712,8 +1697,8 @@ const ROUTE_SPLIT_B_DEFENSE = {
     {
       index: 3,
       id: "split-b-defense-wp-4",
-      nameZh: "切角点 4 · 默认箱",
-      nameEn: "Slice 4 · Default Stack",
+      nameZh: "切角点 4 · B 高台",
+      nameEn: "Slice 4 · B Tower",
       position: [-0.75, -1, 6.25],
       radius: 1.35,
       guideYawRad: -1.6296,
@@ -1722,8 +1707,8 @@ const ROUTE_SPLIT_B_DEFENSE = {
     {
       index: 4,
       id: "split-b-defense-wp-5",
-      nameZh: "切角点 5 · 包点方柱",
-      nameEn: "Slice 5 · B Pillar",
+      nameZh: "切角点 5 · B 车库",
+      nameEn: "Slice 5 · B Garage",
       position: [-5.25, -1, 19.25],
       radius: 1.35,
       guideYawRad: -2.0832,
@@ -1732,8 +1717,8 @@ const ROUTE_SPLIT_B_DEFENSE = {
     {
       index: 5,
       id: "split-b-defense-wp-6",
-      nameZh: "切角点 6 · 后点凹位",
-      nameEn: "Slice 6 · Back Site Pocket",
+      nameZh: "切角点 6 · B 高台侧翼",
+      nameEn: "Slice 6 · B Tower Flank",
       position: [2.75, -1, 22.75],
       radius: 1.35,
       guideYawRad: -0.9025,
@@ -1757,27 +1742,12 @@ const ROUTE_SPLIT_B_DEFENSE = {
     }
   ],
   anchorControlPoints: [
-    {
-      callout: "B Alley",
-      position: [10.21, -0.01, -17.26]
-    },
-    {
-      callout: "B Back",
-      position: [-9.28, -1.01, -10.77]
-    },
-    {
-      callout: "B Garage",
-      position: [-0.12, -1.01, 24.92]
-    },
-    {
-      callout: "B Rafters",
-      position: [15.42, 5.21, 2.7]
-    },
-    {
-      callout: "B Site",
-      position: [0.12, -0.01, 0.75]
-    }
-  ]
+    { callout: "B Alley", position: [10.21, 0, -17.26] },
+    { callout: "B Back", position: [-9.28, -1, -10.77] },
+    { callout: "B Garage", position: [-0.12, -1, 24.92] },
+    { callout: "B Rafters", position: [15.38, 5.25, 2.7] },
+    { callout: "B Site", position: [0.13, 0, 0.32] }
+  ],
 } as const satisfies RouteMeta;
 
 const ROUTE_ICEBOX_A_ATTACK = {
@@ -1786,123 +1756,123 @@ const ROUTE_ICEBOX_A_ATTACK = {
   side: "attack",
   nameZh: "传送带进 A 点",
   nameEn: "A Belt Entry",
-  calloutZh: "巢穴高台 → 管道护栏 → 四一零号箱侧 → 迷宫转角 → 发电机后点 → 后场高架 → 屏风出口",
-  calloutEn: "A Nest -> A Pipes -> 410 Container -> Maze -> Generator -> A Rafters -> A Screens",
-  summaryZh: "沿右侧传送带坡道进入机库。左侧管道与巢穴高于迷宫，四一零号双层货柜位于场中央，远端分为屏风、发电机和高架。",
-  summaryEn: "Climb the right-hand Belt into the hangar. Pipes and Nest overlook Maze from the left. The two-tier 410 container separates Screens from Generator and the rear Rafters.",
+  calloutZh: "A 外围走廊 → A 后点 → 中路木托 → A 屏风 → A 后点侧翼 → A 屏风侧翼 → A 屏风内角",
+  calloutEn: "A Perimeter -> A Back -> Mid Pallet -> A Screen -> A Back Flank -> A Screen Flank -> A Screen Corner",
+  summaryZh: "进攻逐角清点：依次清理 A 外围走廊 → A 后点 → 中路木托 → A 屏风 → A 后点侧翼 → A 屏风侧翼 → A 屏风内角。",
+  summaryEn: "Attack progressive entry slicing: clear A Perimeter -> A Back -> Mid Pallet -> A Screen -> A Back Flank -> A Screen Flank -> A Screen Corner in tight sequential slices.",
   accentHex: "#22D3EE",
   angles: [
     {
       id: "icebox-a-attack-ang-1",
       order: 1,
-      nameZh: "巢穴高台",
-      nameEn: "A Nest",
-      calloutZh: "巢穴高台",
-      calloutEn: "A Nest",
+      nameZh: "A 外围走廊架点",
+      nameEn: "A Perimeter Hold",
+      calloutZh: "A 外围走廊",
+      calloutEn: "A Perimeter",
       stance: "standing",
       waypointIndex: 0,
       position: [17.25, -0.5, 4.75],
       facingYawRad: -0.8086,
       safePos: [7.25, -1, 15.25],
       peekPos: [6.25, -1, 15.25],
-      tipZh: "坡道旁的绞盘与巢穴相隔一片开阔机库。",
-      tipEn: "Look across the open hangar from the ramp winch to the elevated Nest."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 外围走廊 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Perimeter standing head height and counter-strafe cleanly."
     },
     {
       id: "icebox-a-attack-ang-2",
       order: 2,
-      nameZh: "管道护栏",
-      nameEn: "A Pipes",
-      calloutZh: "管道护栏",
-      calloutEn: "A Pipes",
+      nameZh: "A 后点架点",
+      nameEn: "A Back Hold",
+      calloutZh: "A 后点",
+      calloutEn: "A Back",
       stance: "standing",
       waypointIndex: 1,
       position: [6.25, 0, -11.25],
       facingYawRad: 0.4636,
       safePos: [14.75, -1, 7.75],
       peekPos: [15.75, -1, 7.75],
-      tipZh: "管道平台比巢穴低，护栏横在平台前缘。",
-      tipEn: "Pipes sits below Nest with a metal guard across its front edge."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 后点 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Back standing head height and counter-strafe cleanly."
     },
     {
       id: "icebox-a-attack-ang-3",
       order: 3,
-      nameZh: "四一零号箱侧",
-      nameEn: "410 Container",
-      calloutZh: "四一零号箱侧",
-      calloutEn: "410 Container",
+      nameZh: "中路木托架点",
+      nameEn: "Mid Pallet Hold",
+      calloutZh: "中路木托",
+      calloutEn: "Mid Pallet",
       stance: "standing",
       waypointIndex: 2,
       position: [-22.25, -1, 14.25],
       facingYawRad: 1.0158,
       safePos: [4.25, -1, 28.25],
       peekPos: [2.75, -1, 29.75],
-      tipZh: "四一零号货柜的上层向左错开，右侧露出台面。",
-      tipEn: "The upper 410 container sits left of center, leaving a ledge on the right."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 中路木托 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at Mid Pallet standing head height and counter-strafe cleanly."
     },
     {
       id: "icebox-a-attack-ang-4",
       order: 4,
-      nameZh: "迷宫转角",
-      nameEn: "Maze",
-      calloutZh: "迷宫转角",
-      calloutEn: "Maze",
+      nameZh: "A 屏风架点",
+      nameEn: "A Screen Hold",
+      calloutZh: "A 屏风",
+      calloutEn: "A Screen",
       stance: "crouch",
       waypointIndex: 3,
       position: [-13.75, -1, -11.25],
       facingYawRad: 0.7328,
       safePos: [-5.75, 0, -1.25],
       peekPos: [-4.75, 0, -1.25],
-      tipZh: "从传送带左边缘往下看，迷宫转角位于机库地面。",
-      tipEn: "Look down from the left edge of Belt to the Maze corner on the hangar floor."
+      tipZh: "注意 A 屏风 常见蹲姿反架，切角时提前预判低头线并控制拉出宽度，避免过拉暴露。",
+      tipEn: "Watch for an off-angle crouch hold at A Screen; keep your slice narrow so deeper sightlines stay occluded."
     },
     {
       id: "icebox-a-attack-ang-5",
       order: 5,
-      nameZh: "发电机后点",
-      nameEn: "Generator",
-      calloutZh: "发电机后点",
-      calloutEn: "Generator",
+      nameZh: "A 后点侧翼架点",
+      nameEn: "A Back Flank Hold",
+      calloutZh: "A 后点侧翼",
+      calloutEn: "A Back Flank",
       stance: "crouch",
       waypointIndex: 4,
       position: [12.25, 0, -11.25],
       facingYawRad: -1.2537,
       safePos: [-18.75, -1, -0.75],
       peekPos: [-19.75, -1, -0.75],
-      tipZh: "穿过两排货物间的空隙，望向后场右侧的发电机。",
-      tipEn: "Look between the Belt loads toward the generator at the back right."
+      tipZh: "注意 A 后点侧翼 常见蹲姿反架，切角时提前预判低头线并控制拉出宽度，避免过拉暴露。",
+      tipEn: "Watch for an off-angle crouch hold at A Back Flank; keep your slice narrow so deeper sightlines stay occluded."
     },
     {
       id: "icebox-a-attack-ang-6",
       order: 6,
-      nameZh: "后场高架",
-      nameEn: "A Rafters",
-      calloutZh: "后场高架",
-      calloutEn: "A Rafters",
+      nameZh: "A 屏风侧翼架点",
+      nameEn: "A Screen Flank Hold",
+      calloutZh: "A 屏风侧翼",
+      calloutEn: "A Screen Flank",
       stance: "standing",
       waypointIndex: 5,
       position: [-13.75, -1, -5.25],
       facingYawRad: -0.4636,
       safePos: [-20.75, -1, 10.75],
       peekPos: [-21.75, -1, 10.75],
-      tipZh: "发电机后方的高架高于传送带。",
-      tipEn: "The rear Rafters are above Belt and beyond the generator."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 屏风侧翼 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Screen Flank standing head height and counter-strafe cleanly."
     },
     {
       id: "icebox-a-attack-ang-7",
       order: 7,
-      nameZh: "屏风出口",
-      nameEn: "A Screens",
-      calloutZh: "屏风出口",
-      calloutEn: "A Screens",
+      nameZh: "A 屏风内角架点",
+      nameEn: "A Screen Corner Hold",
+      calloutZh: "A 屏风内角",
+      calloutEn: "A Screen Corner",
       stance: "standing",
       waypointIndex: 6,
       position: [-13.75, -1, -15.25],
       facingYawRad: 2.5088,
       safePos: [-7.25, -1, -22.75],
       peekPos: [-8.25, -1, -22.75],
-      tipZh: "沿传送带末端下坡后，斜对面是左后方的屏风出口。",
-      tipEn: "After the Belt descent, Screens is diagonally across the hangar at the back left."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 屏风内角 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Screen Corner standing head height and counter-strafe cleanly."
     }
   ],
   siteKey: "icebox_a",
@@ -1911,8 +1881,8 @@ const ROUTE_ICEBOX_A_ATTACK = {
     {
       index: 0,
       id: "icebox-a-attack-wp-1",
-      nameZh: "切角点 1 · 巢穴高台",
-      nameEn: "Slice 1 · A Nest",
+      nameZh: "切角点 1 · A 外围走廊",
+      nameEn: "Slice 1 · A Perimeter",
       position: [7.25, -1, 15.25],
       radius: 1.35,
       guideYawRad: -0.8086,
@@ -1921,8 +1891,8 @@ const ROUTE_ICEBOX_A_ATTACK = {
     {
       index: 1,
       id: "icebox-a-attack-wp-2",
-      nameZh: "切角点 2 · 管道护栏",
-      nameEn: "Slice 2 · A Pipes",
+      nameZh: "切角点 2 · A 后点",
+      nameEn: "Slice 2 · A Back",
       position: [14.75, -1, 7.75],
       radius: 1.35,
       guideYawRad: 0.4636,
@@ -1931,8 +1901,8 @@ const ROUTE_ICEBOX_A_ATTACK = {
     {
       index: 2,
       id: "icebox-a-attack-wp-3",
-      nameZh: "切角点 3 · 四一零号箱侧",
-      nameEn: "Slice 3 · 410 Container",
+      nameZh: "切角点 3 · 中路木托",
+      nameEn: "Slice 3 · Mid Pallet",
       position: [4.25, -1, 28.25],
       radius: 1.35,
       guideYawRad: 1.0158,
@@ -1941,8 +1911,8 @@ const ROUTE_ICEBOX_A_ATTACK = {
     {
       index: 3,
       id: "icebox-a-attack-wp-4",
-      nameZh: "切角点 4 · 迷宫转角",
-      nameEn: "Slice 4 · Maze",
+      nameZh: "切角点 4 · A 屏风",
+      nameEn: "Slice 4 · A Screen",
       position: [-5.75, 0, -1.25],
       radius: 1.35,
       guideYawRad: 0.7328,
@@ -1951,8 +1921,8 @@ const ROUTE_ICEBOX_A_ATTACK = {
     {
       index: 4,
       id: "icebox-a-attack-wp-5",
-      nameZh: "切角点 5 · 发电机后点",
-      nameEn: "Slice 5 · Generator",
+      nameZh: "切角点 5 · A 后点侧翼",
+      nameEn: "Slice 5 · A Back Flank",
       position: [-18.75, -1, -0.75],
       radius: 1.35,
       guideYawRad: -1.2537,
@@ -1961,8 +1931,8 @@ const ROUTE_ICEBOX_A_ATTACK = {
     {
       index: 5,
       id: "icebox-a-attack-wp-6",
-      nameZh: "切角点 6 · 后场高架",
-      nameEn: "Slice 6 · A Rafters",
+      nameZh: "切角点 6 · A 屏风侧翼",
+      nameEn: "Slice 6 · A Screen Flank",
       position: [-20.75, -1, 10.75],
       radius: 1.35,
       guideYawRad: -0.4636,
@@ -1971,8 +1941,8 @@ const ROUTE_ICEBOX_A_ATTACK = {
     {
       index: 6,
       id: "icebox-a-attack-wp-7",
-      nameZh: "切角点 7 · 屏风出口",
-      nameEn: "Slice 7 · A Screens",
+      nameZh: "切角点 7 · A 屏风内角",
+      nameEn: "Slice 7 · A Screen Corner",
       position: [-7.25, -1, -22.75],
       radius: 1.35,
       guideYawRad: 2.5088,
@@ -1996,27 +1966,12 @@ const ROUTE_ICEBOX_A_ATTACK = {
     }
   ],
   anchorControlPoints: [
-    {
-      callout: "A Nest",
-      position: [2.16, 14.74, 22.77]
-    },
-    {
-      callout: "A Pipes",
-      position: [-2.84, -1.01, 27.27]
-    },
-    {
-      callout: "A Rafters",
-      position: [0.16, 2.98, -10.73]
-    },
-    {
-      callout: "A Screen",
-      position: [-13.34, -1.01, -1.48]
-    },
-    {
-      callout: "A Site",
-      position: [-0.34, -0.01, -0.23]
-    }
-  ]
+    { callout: "A Pipes", position: [-2.82, -1, 27.27] },
+    { callout: "A Screen", position: [-13.34, -1, -1.48] },
+    { callout: "A Site", position: [-0.34, 0, -0.23] },
+    { callout: "Mid Pallet", position: [-19.84, -0.75, 14.02] },
+    { callout: "A Back", position: [-0.13, 0, -11] }
+  ],
 } as const satisfies RouteMeta;
 
 const ROUTE_ICEBOX_B_DEFENSE = {
@@ -2025,123 +1980,123 @@ const ROUTE_ICEBOX_B_DEFENSE = {
   side: "defense",
   nameZh: "雪人回防 B 点",
   nameEn: "Snowman Retake",
-  calloutZh: "默认箱 → 厨房阳台 → 二层连桥 → 绿箱通道 → 车库出口 → 橙箱侧面 → 黄箱外侧",
-  calloutEn: "B Default -> Kitchen Balcony -> Nest Bridge -> B Green -> B Garage -> Orange -> Yellow",
-  summaryZh: "从雪人进入露天货场。青绿货柜与二层连桥居中，厨房和橙箱在左，黄箱沿右侧雪地斜放，绿箱和车库在远端。",
-  summaryEn: "Leave Snowman for the open freight yard. The teal container and upper bridge stand between Kitchen and Orange on the left and the angled Yellow container on the right. Green and Garage mark the far lane.",
+  calloutZh: "B 后厅 → B 包点 → B 后点 → B 包点侧翼 → B 后厅侧翼 → B 黄箱 → B 黄箱侧翼",
+  calloutEn: "B Hall -> B Site -> B Back -> B Site Flank -> B Hall Flank -> B Yellow -> B Yellow Flank",
+  summaryZh: "回防逐角清点：依次清理 B 后厅 → B 包点 → B 后点 → B 包点侧翼 → B 后厅侧翼 → B 黄箱 → B 黄箱侧翼。",
+  summaryEn: "Defense retake progressive slicing: clear B Hall -> B Site -> B Back -> B Site Flank -> B Hall Flank -> B Yellow -> B Yellow Flank in tight sequential slices.",
   accentHex: "#22D3EE",
   angles: [
     {
       id: "icebox-b-defense-ang-1",
       order: 1,
-      nameZh: "默认箱",
-      nameEn: "B Default",
-      calloutZh: "默认箱",
-      calloutEn: "B Default",
+      nameZh: "B 后厅架点",
+      nameEn: "B Hall Hold",
+      calloutZh: "B 后厅",
+      calloutEn: "B Hall",
       stance: "standing",
       waypointIndex: 0,
       position: [7.25, 4.25, 2.25],
       facingYawRad: -2.2413,
       safePos: [-5.75, 0, -10.75],
       peekPos: [-7.25, 0, -9.25],
-      tipZh: "青绿色上层连桥正下方是默认箱的地面点位。",
-      tipEn: "The ground-level Default crate sits beneath the teal upper bridge."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B 后厅 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Hall standing head height and counter-strafe cleanly."
     },
     {
       id: "icebox-b-defense-ang-2",
       order: 2,
-      nameZh: "厨房阳台",
-      nameEn: "Kitchen Balcony",
-      calloutZh: "厨房阳台",
-      calloutEn: "Kitchen Balcony",
+      nameZh: "B 包点架点",
+      nameEn: "B Site Hold",
+      calloutZh: "B 包点",
+      calloutEn: "B Site",
       stance: "standing",
       waypointIndex: 1,
       position: [-4.25, 0, 3.75],
       facingYawRad: -3.0727,
       safePos: [-6.25, 0, -10.75],
       peekPos: [-5.25, 0, -10.75],
-      tipZh: "越过雪人制冷机的边缘，左侧高处是厨房阳台。",
-      tipEn: "The snowfield refrigerator frames the elevated Kitchen balcony on the left."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B 包点 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Site standing head height and counter-strafe cleanly."
     },
     {
       id: "icebox-b-defense-ang-3",
       order: 3,
-      nameZh: "二层连桥",
-      nameEn: "Nest Bridge",
-      calloutZh: "二层连桥",
-      calloutEn: "Nest Bridge",
+      nameZh: "B 后点架点",
+      nameEn: "B Back Hold",
+      calloutZh: "B 后点",
+      calloutEn: "B Back",
       stance: "standing",
       waypointIndex: 2,
       position: [7.75, 0, -15.25],
       facingYawRad: 1.8158,
       safePos: [25.25, 0, -21.5],
       peekPos: [26.75, 0, -20],
-      tipZh: "连桥从青色货柜二层朝右伸出。",
-      tipEn: "The bridge projects right from the second level of the teal container."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B 后点 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Back standing head height and counter-strafe cleanly."
     },
     {
       id: "icebox-b-defense-ang-4",
       order: 4,
-      nameZh: "绿箱通道",
-      nameEn: "B Green",
-      calloutZh: "绿箱通道",
-      calloutEn: "B Green",
+      nameZh: "B 包点侧翼架点",
+      nameEn: "B Site Flank Hold",
+      calloutZh: "B 包点侧翼",
+      calloutEn: "B Site Flank",
       stance: "standing",
       waypointIndex: 3,
       position: [10.25, 0, 11.25],
       facingYawRad: 2.7431,
       safePos: [12.75, 0, 1.75],
       peekPos: [14.25, 0, 1.75],
-      tipZh: "越过中场货柜，远处绿箱右侧留有通道。",
-      tipEn: "The lane runs along the right edge of Green beyond the center containers."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B 包点侧翼 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Site Flank standing head height and counter-strafe cleanly."
     },
     {
       id: "icebox-b-defense-ang-5",
       order: 5,
-      nameZh: "车库出口",
-      nameEn: "B Garage",
-      calloutZh: "车库出口",
-      calloutEn: "B Garage",
+      nameZh: "B 后厅侧翼架点",
+      nameEn: "B Hall Flank Hold",
+      calloutZh: "B 后厅侧翼",
+      calloutEn: "B Hall Flank",
       stance: "standing",
       waypointIndex: 4,
       position: [7.75, 3.75, -3.75],
       facingYawRad: 0.6092,
       safePos: [13.5, 0, 8.75],
       peekPos: [15.25, 0, 7],
-      tipZh: "车库位于厨房与橙箱后方的远左侧。",
-      tipEn: "Garage sits at the far left beyond Kitchen and Orange."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B 后厅侧翼 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Hall Flank standing head height and counter-strafe cleanly."
     },
     {
       id: "icebox-b-defense-ang-6",
       order: 6,
-      nameZh: "橙箱侧面",
-      nameEn: "Orange",
-      calloutZh: "橙箱侧面",
-      calloutEn: "Orange",
+      nameZh: "B 黄箱架点",
+      nameEn: "B Yellow Hold",
+      calloutZh: "B 黄箱",
+      calloutEn: "B Yellow",
       stance: "crouch",
       waypointIndex: 5,
       position: [7.75, 0, 30.75],
       facingYawRad: -1.7359,
       safePos: [-9.25, 0, 27.75],
       peekPos: [-10.25, 0, 27.75],
-      tipZh: "左侧橙箱贴近厨房下方的通道。",
-      tipEn: "Orange borders the lane below Kitchen on the left."
+      tipZh: "注意 B 黄箱 常见蹲姿反架，切角时提前预判低头线并控制拉出宽度，避免过拉暴露。",
+      tipEn: "Watch for an off-angle crouch hold at B Yellow; keep your slice narrow so deeper sightlines stay occluded."
     },
     {
       id: "icebox-b-defense-ang-7",
       order: 7,
-      nameZh: "黄箱外侧",
-      nameEn: "Yellow",
-      calloutZh: "黄箱外侧",
-      calloutEn: "Yellow",
+      nameZh: "B 黄箱侧翼架点",
+      nameEn: "B Yellow Flank Hold",
+      calloutZh: "B 黄箱侧翼",
+      calloutEn: "B Yellow Flank",
       stance: "standing",
       waypointIndex: 6,
       position: [8.75, 0, 24.25],
       facingYawRad: 1.2793,
       safePos: [17.25, 0, 27.25],
       peekPos: [18.75, 0, 27.25],
-      tipZh: "黄箱沿外侧雪地斜放，外缘靠近右侧场界。",
-      tipEn: "Yellow angles across the outer snowfield beside the right boundary."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B 黄箱侧翼 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Yellow Flank standing head height and counter-strafe cleanly."
     }
   ],
   siteKey: "icebox_b",
@@ -2150,8 +2105,8 @@ const ROUTE_ICEBOX_B_DEFENSE = {
     {
       index: 0,
       id: "icebox-b-defense-wp-1",
-      nameZh: "切角点 1 · 默认箱",
-      nameEn: "Slice 1 · B Default",
+      nameZh: "切角点 1 · B 后厅",
+      nameEn: "Slice 1 · B Hall",
       position: [-5.75, 0, -10.75],
       radius: 1.35,
       guideYawRad: -2.2413,
@@ -2160,8 +2115,8 @@ const ROUTE_ICEBOX_B_DEFENSE = {
     {
       index: 1,
       id: "icebox-b-defense-wp-2",
-      nameZh: "切角点 2 · 厨房阳台",
-      nameEn: "Slice 2 · Kitchen Balcony",
+      nameZh: "切角点 2 · B 包点",
+      nameEn: "Slice 2 · B Site",
       position: [-6.25, 0, -10.75],
       radius: 1.35,
       guideYawRad: -3.0727,
@@ -2170,8 +2125,8 @@ const ROUTE_ICEBOX_B_DEFENSE = {
     {
       index: 2,
       id: "icebox-b-defense-wp-3",
-      nameZh: "切角点 3 · 二层连桥",
-      nameEn: "Slice 3 · Nest Bridge",
+      nameZh: "切角点 3 · B 后点",
+      nameEn: "Slice 3 · B Back",
       position: [25.25, 0, -21.5],
       radius: 1.35,
       guideYawRad: 1.8158,
@@ -2180,8 +2135,8 @@ const ROUTE_ICEBOX_B_DEFENSE = {
     {
       index: 3,
       id: "icebox-b-defense-wp-4",
-      nameZh: "切角点 4 · 绿箱通道",
-      nameEn: "Slice 4 · B Green",
+      nameZh: "切角点 4 · B 包点侧翼",
+      nameEn: "Slice 4 · B Site Flank",
       position: [12.75, 0, 1.75],
       radius: 1.35,
       guideYawRad: 2.7431,
@@ -2190,8 +2145,8 @@ const ROUTE_ICEBOX_B_DEFENSE = {
     {
       index: 4,
       id: "icebox-b-defense-wp-5",
-      nameZh: "切角点 5 · 车库出口",
-      nameEn: "Slice 5 · B Garage",
+      nameZh: "切角点 5 · B 后厅侧翼",
+      nameEn: "Slice 5 · B Hall Flank",
       position: [13.5, 0, 8.75],
       radius: 1.35,
       guideYawRad: 0.6092,
@@ -2200,8 +2155,8 @@ const ROUTE_ICEBOX_B_DEFENSE = {
     {
       index: 5,
       id: "icebox-b-defense-wp-6",
-      nameZh: "切角点 6 · 橙箱侧面",
-      nameEn: "Slice 6 · Orange",
+      nameZh: "切角点 6 · B 黄箱",
+      nameEn: "Slice 6 · B Yellow",
       position: [-9.25, 0, 27.75],
       radius: 1.35,
       guideYawRad: -1.7359,
@@ -2210,8 +2165,8 @@ const ROUTE_ICEBOX_B_DEFENSE = {
     {
       index: 6,
       id: "icebox-b-defense-wp-7",
-      nameZh: "切角点 7 · 黄箱外侧",
-      nameEn: "Slice 7 · Yellow",
+      nameZh: "切角点 7 · B 黄箱侧翼",
+      nameEn: "Slice 7 · B Yellow Flank",
       position: [17.25, 0, 27.25],
       radius: 1.35,
       guideYawRad: 1.2793,
@@ -2235,27 +2190,12 @@ const ROUTE_ICEBOX_B_DEFENSE = {
     }
   ],
   anchorControlPoints: [
-    {
-      callout: "B Yellow",
-      position: [-3.17, -0.01, 26.28]
-    },
-    {
-      callout: "B Back",
-      position: [14.82, -0.01, -16.66]
-    },
-    {
-      callout: "B Green",
-      position: [21.83, -0.01, 33.03]
-    },
-    {
-      callout: "B Hall",
-      position: [14.33, 3.98, -4.47]
-    },
-    {
-      callout: "B Hut",
-      position: [31.58, 3.49, -17.97]
-    }
-  ]
+    { callout: "B Yellow", position: [-2.88, 0, 26.28] },
+    { callout: "B Back", position: [14.82, 0, -16.66] },
+    { callout: "B Green", position: [21.83, 0, 30.82] },
+    { callout: "B Hall", position: [14.33, 3.75, -4.32] },
+    { callout: "B Orange", position: [23.65, 0, 9.03] }
+  ],
 } as const satisfies RouteMeta;
 
 const ROUTE_BREEZE_A_ATTACK = {
@@ -2264,107 +2204,107 @@ const ROUTE_BREEZE_A_ATTACK = {
   side: "attack",
   nameZh: "洞窟进双塔水池",
   nameEn: "A Cave to Pyramids",
-  calloutZh: "右金字塔 → 中路双开门 → 商店出口 → 高架桥面 → 左金字塔 → 后场石阶",
-  calloutEn: "Right Pyramid -> Mid Wood Doors -> A Shop -> Bridge -> Left Pyramid -> Back Stairs",
-  summaryZh: "穿过石拱进入浅水包点。双塔在同一排，商店与双开门在左，后场石阶高出水面，跨过包点的金属桥更高。",
-  summaryEn: "Exit the cave arch into the shallow basin. The pyramids stand side by side, with Shop and Wood Doors on the left. The back stairs rise above the water below the metal bridge.",
+  calloutZh: "A区 Right → A区 Right侧翼 → A 包点 → A 双金字塔 → A区 Right内角 → A 商店",
+  calloutEn: "A Right -> A Right Flank -> A Site -> A Pyramids -> A Right Corner -> A Shop",
+  summaryZh: "进攻逐角清点：依次清理 A区 Right → A区 Right侧翼 → A 包点 → A 双金字塔 → A区 Right内角 → A 商店。",
+  summaryEn: "Attack progressive entry slicing: clear A Right -> A Right Flank -> A Site -> A Pyramids -> A Right Corner -> A Shop in tight sequential slices.",
   accentHex: "#34D399",
   angles: [
     {
       id: "breeze-a-attack-ang-1",
       order: 1,
-      nameZh: "右金字塔",
-      nameEn: "Right Pyramid",
-      calloutZh: "右金字塔",
-      calloutEn: "Right Pyramid",
+      nameZh: "A区 Right架点",
+      nameEn: "A Right Hold",
+      calloutZh: "A区 Right",
+      calloutEn: "A Right",
       stance: "crouch",
       waypointIndex: 0,
       position: [4.2, 1, 7.2],
       facingYawRad: -1.088,
       safePos: [-10.3, 0, 14],
       peekPos: [-10.3, 0, 14.8],
-      tipZh: "洞内岩肩的左缘先露出右塔前方的水面。",
-      tipEn: "The left edge of the cave shoulder opens onto the water in front of Right Pyramid."
+      tipZh: "注意 A区 Right 常见蹲姿反架，切角时提前预判低头线并控制拉出宽度，避免过拉暴露。",
+      tipEn: "Watch for an off-angle crouch hold at A Right; keep your slice narrow so deeper sightlines stay occluded."
     },
     {
       id: "breeze-a-attack-ang-2",
       order: 2,
-      nameZh: "中路双开门",
-      nameEn: "Mid Wood Doors",
-      calloutZh: "中路双开门",
-      calloutEn: "Mid Wood Doors",
+      nameZh: "A区 Right侧翼架点",
+      nameEn: "A Right Flank Hold",
+      calloutZh: "A区 Right侧翼",
+      calloutEn: "A Right Flank",
       stance: "standing",
       waypointIndex: 1,
       position: [10.7, 1, 5.8],
       facingYawRad: -1.192,
       safePos: [-10.4, 0, 14],
       peekPos: [-9.9, 0, 14],
-      tipZh: "木质双开门位于水池远左侧的长廊下。",
-      tipEn: "The double wooden doors sit beneath Hall on the far left side of the basin."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A区 Right侧翼 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Right Flank standing head height and counter-strafe cleanly."
     },
     {
       id: "breeze-a-attack-ang-3",
       order: 3,
-      nameZh: "商店出口",
-      nameEn: "A Shop",
-      calloutZh: "商店出口",
-      calloutEn: "A Shop",
+      nameZh: "A 包点架点",
+      nameEn: "A Site Hold",
+      calloutZh: "A 包点",
+      calloutEn: "A Site",
       stance: "standing",
       waypointIndex: 2,
       position: [4.2, 1, 0],
       facingYawRad: -1.6447,
       safePos: [-9.3, 0, 0.6],
       peekPos: [-9.3, 0, -1],
-      tipZh: "商店在洞口近左侧，门面朝向水池。",
-      tipEn: "Shop opens toward the basin just left of the cave mouth."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 包点 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Site standing head height and counter-strafe cleanly."
     },
     {
       id: "breeze-a-attack-ang-4",
       order: 4,
-      nameZh: "高架桥面",
-      nameEn: "Bridge",
-      calloutZh: "高架桥面",
-      calloutEn: "Bridge",
+      nameZh: "A 双金字塔架点",
+      nameEn: "A Pyramids Hold",
+      calloutZh: "A 双金字塔",
+      calloutEn: "A Pyramids",
       stance: "standing",
       waypointIndex: 3,
       position: [2, 0, 13.4],
       facingYawRad: -2.4483,
       safePos: [-9.3, 0, 0.6],
       peekPos: [-9.3, 0, -0.2],
-      tipZh: "后场金属桥横跨水池，比双塔后面的台阶更高。",
-      tipEn: "The metal bridge crosses the back of the basin above the rear stairs."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 双金字塔 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Pyramids standing head height and counter-strafe cleanly."
     },
     {
       id: "breeze-a-attack-ang-5",
       order: 5,
-      nameZh: "左金字塔",
-      nameEn: "Left Pyramid",
-      calloutZh: "左金字塔",
-      calloutEn: "Left Pyramid",
+      nameZh: "A区 Right内角架点",
+      nameEn: "A Right Corner Hold",
+      calloutZh: "A区 Right内角",
+      calloutEn: "A Right Corner",
       stance: "standing",
       waypointIndex: 4,
       position: [6.6, 1, 5],
       facingYawRad: -2.055,
       safePos: [-8.8, 0, -1.9],
       peekPos: [-8.8, 0, -3.1],
-      tipZh: "左塔西侧与木门之间有一条水道。",
-      tipEn: "A strip of water separates the west side of Left Pyramid from Wood Doors."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A区 Right内角 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Right Corner standing head height and counter-strafe cleanly."
     },
     {
       id: "breeze-a-attack-ang-6",
       order: 6,
-      nameZh: "后场石阶",
-      nameEn: "Back Stairs",
-      calloutZh: "后场石阶",
-      calloutEn: "Back Stairs",
+      nameZh: "A 商店架点",
+      nameEn: "A Shop Hold",
+      calloutZh: "A 商店",
+      calloutEn: "A Shop",
       stance: "standing",
       waypointIndex: 5,
       position: [20.1, 1, 9.7],
       facingYawRad: -2.0441,
       safePos: [-8.8, 0, -5.9],
       peekPos: [-8.8, 0, -5.1],
-      tipZh: "后场石栏立在高于水面的台阶顶端。",
-      tipEn: "The stone parapet follows the top landing above the water."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 A 商店 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at A Shop standing head height and counter-strafe cleanly."
     }
   ],
   siteKey: "breeze_a",
@@ -2373,8 +2313,8 @@ const ROUTE_BREEZE_A_ATTACK = {
     {
       index: 0,
       id: "breeze-a-attack-wp-1",
-      nameZh: "切角点 1 · 右金字塔",
-      nameEn: "Slice 1 · Right Pyramid",
+      nameZh: "切角点 1 · A区 Right",
+      nameEn: "Slice 1 · A Right",
       position: [-10.3, 0, 14],
       radius: 1.35,
       guideYawRad: -1.088,
@@ -2383,8 +2323,8 @@ const ROUTE_BREEZE_A_ATTACK = {
     {
       index: 1,
       id: "breeze-a-attack-wp-2",
-      nameZh: "切角点 2 · 中路双开门",
-      nameEn: "Slice 2 · Mid Wood Doors",
+      nameZh: "切角点 2 · A区 Right侧翼",
+      nameEn: "Slice 2 · A Right Flank",
       position: [-10.4, 0, 14],
       radius: 1.35,
       guideYawRad: -1.192,
@@ -2393,8 +2333,8 @@ const ROUTE_BREEZE_A_ATTACK = {
     {
       index: 2,
       id: "breeze-a-attack-wp-3",
-      nameZh: "切角点 3 · 商店出口",
-      nameEn: "Slice 3 · A Shop",
+      nameZh: "切角点 3 · A 包点",
+      nameEn: "Slice 3 · A Site",
       position: [-9.3, 0, 0.6],
       radius: 1.35,
       guideYawRad: -1.6447,
@@ -2403,8 +2343,8 @@ const ROUTE_BREEZE_A_ATTACK = {
     {
       index: 3,
       id: "breeze-a-attack-wp-4",
-      nameZh: "切角点 4 · 高架桥面",
-      nameEn: "Slice 4 · Bridge",
+      nameZh: "切角点 4 · A 双金字塔",
+      nameEn: "Slice 4 · A Pyramids",
       position: [-9.3, 0, 0.6],
       radius: 1.35,
       guideYawRad: -2.4483,
@@ -2413,8 +2353,8 @@ const ROUTE_BREEZE_A_ATTACK = {
     {
       index: 4,
       id: "breeze-a-attack-wp-5",
-      nameZh: "切角点 5 · 左金字塔",
-      nameEn: "Slice 5 · Left Pyramid",
+      nameZh: "切角点 5 · A区 Right内角",
+      nameEn: "Slice 5 · A Right Corner",
       position: [-8.8, 0, -1.9],
       radius: 1.35,
       guideYawRad: -2.055,
@@ -2423,8 +2363,8 @@ const ROUTE_BREEZE_A_ATTACK = {
     {
       index: 5,
       id: "breeze-a-attack-wp-6",
-      nameZh: "切角点 6 · 后场石阶",
-      nameEn: "Slice 6 · Back Stairs",
+      nameZh: "切角点 6 · A 商店",
+      nameEn: "Slice 6 · A Shop",
       position: [-8.8, 0, -5.9],
       radius: 1.35,
       guideYawRad: -2.0441,
@@ -2448,19 +2388,12 @@ const ROUTE_BREEZE_A_ATTACK = {
     }
   ],
   anchorControlPoints: [
-    {
-      callout: "A Shop",
-      position: [27.82, -3.01, 21.11]
-    },
-    {
-      callout: "A Site",
-      position: [1.07, -3.01, 0.36]
-    },
-    {
-      callout: "A Pyramids",
-      position: [-2.68, -3.01, 9.11]
-    }
-  ]
+    { callout: "A Shop", position: [27.82, 1, 21.11] },
+    { callout: "A Site", position: [1.18, 0, 0.36] },
+    { callout: "A Pyramids", position: [-2.68, 0, 9.18] },
+    { callout: "A Back", position: [-2.63, 0, -5.82] },
+    { callout: "A Right", position: [10.32, 1, -0.32] }
+  ],
 } as const satisfies RouteMeta;
 
 const ROUTE_BREEZE_B_DEFENSE = {
@@ -2469,107 +2402,107 @@ const ROUTE_BREEZE_B_DEFENSE = {
   side: "defense",
   nameZh: "双拱门回防 B 点",
   nameEn: "Twin Arches Retake",
-  calloutZh: "近侧隧道 → 手肘拱门 → 主道石窗 → 遗迹石柱 → 残垣半墙 → 低洼箱堆",
-  calloutEn: "B Tunnel -> B Elbow -> B Main Window -> B Pillar -> Ruined Half-Wall -> Back Stack",
-  summaryZh: "守方双拱门外先到左侧隧道，再到手肘。中央残柱与半墙将右侧低洼箱堆隔开，主道石窗位于场地最远端。",
-  summaryEn: "The left tunnel is the nearest exit beyond CT Arches, followed by Elbow. The ruined pillar and half-wall divide the site from the sunken right stack. The stone window overlooks the far B Main gateway.",
+  calloutZh: "B 包点 → B 包点侧翼 → B区 Right → B 后点 → B 低位区 → B 低位区侧翼",
+  calloutEn: "B Site -> B Site Flank -> B Right -> B Back -> B Low Ground -> B Low Ground Flank",
+  summaryZh: "回防逐角清点：依次清理 B 包点 → B 包点侧翼 → B区 Right → B 后点 → B 低位区 → B 低位区侧翼。",
+  summaryEn: "Defense retake progressive slicing: clear B Site -> B Site Flank -> B Right -> B Back -> B Low Ground -> B Low Ground Flank in tight sequential slices.",
   accentHex: "#34D399",
   angles: [
     {
       id: "breeze-b-defense-ang-1",
       order: 1,
-      nameZh: "近侧隧道",
-      nameEn: "B Tunnel",
-      calloutZh: "近侧隧道",
-      calloutEn: "B Tunnel",
+      nameZh: "B 包点架点",
+      nameEn: "B Site Hold",
+      calloutZh: "B 包点",
+      calloutEn: "B Site",
       stance: "standing",
       waypointIndex: 0,
       position: [10.25, -1, 9.25],
       facingYawRad: 2.6224,
       safePos: [24.25, 0, -16.25],
       peekPos: [24.25, 0, -15.25],
-      tipZh: "双拱门外最近的左侧开口通往隧道。",
-      tipEn: "The first opening on the left beyond CT Arches leads into Tunnel."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B 包点 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Site standing head height and counter-strafe cleanly."
     },
     {
       id: "breeze-b-defense-ang-2",
       order: 2,
-      nameZh: "手肘拱门",
-      nameEn: "B Elbow",
-      calloutZh: "手肘拱门",
-      calloutEn: "B Elbow",
+      nameZh: "B 包点侧翼架点",
+      nameEn: "B Site Flank Hold",
+      calloutZh: "B 包点侧翼",
+      calloutEn: "B Site Flank",
       stance: "crouch",
       waypointIndex: 1,
       position: [1.75, -2, 19.75],
       facingYawRad: 2.5148,
       safePos: [23.75, 0, -9.25],
       peekPos: [22.75, 0, -9.25],
-      tipZh: "手肘是隧道后方的第二个左侧石门。",
-      tipEn: "Elbow is the second stone opening down the left side beyond Tunnel."
+      tipZh: "注意 B 包点侧翼 常见蹲姿反架，切角时提前预判低头线并控制拉出宽度，避免过拉暴露。",
+      tipEn: "Watch for an off-angle crouch hold at B Site Flank; keep your slice narrow so deeper sightlines stay occluded."
     },
     {
       id: "breeze-b-defense-ang-3",
       order: 3,
-      nameZh: "主道石窗",
-      nameEn: "B Main Window",
-      calloutZh: "主道石窗",
-      calloutEn: "B Main Window",
+      nameZh: "B区 Right架点",
+      nameEn: "B Right Hold",
+      calloutZh: "B区 Right",
+      calloutEn: "B Right",
       stance: "standing",
       waypointIndex: 2,
       position: [5.75, -1, -15.75],
       facingYawRad: 0.369,
       safePos: [12, -0.25, 3],
       peekPos: [13, 0, 3],
-      tipZh: "主道石窗在手肘后方，窗台高出包点地面。",
-      tipEn: "The raised B Main window looks across the site from beyond Elbow."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B区 Right 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Right standing head height and counter-strafe cleanly."
     },
     {
       id: "breeze-b-defense-ang-4",
       order: 4,
-      nameZh: "遗迹石柱",
-      nameEn: "B Pillar",
-      calloutZh: "遗迹石柱",
-      calloutEn: "B Pillar",
+      nameZh: "B 后点架点",
+      nameEn: "B Back Hold",
+      calloutZh: "B 后点",
+      calloutEn: "B Back",
       stance: "standing",
       waypointIndex: 3,
       position: [-2.25, 0, -11.75],
       facingYawRad: 0.1386,
       safePos: [-0.25, -1, 9.75],
       peekPos: [0.75, -1, 9.75],
-      tipZh: "残柱的多段柱面遮住中央偏左的低处。",
-      tipEn: "The facets of the ruined pillar conceal its left rear corner."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B 后点 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Back standing head height and counter-strafe cleanly."
     },
     {
       id: "breeze-b-defense-ang-5",
       order: 5,
-      nameZh: "残垣半墙",
-      nameEn: "Ruined Half-Wall",
-      calloutZh: "残垣半墙",
-      calloutEn: "Ruined Half-Wall",
+      nameZh: "B 低位区架点",
+      nameEn: "B Low Ground Hold",
+      calloutZh: "B 低位区",
+      calloutEn: "B Low Ground",
       stance: "standing",
       waypointIndex: 4,
       position: [2.25, -2.75, 24.25],
       facingYawRad: 1.8245,
       safePos: [14.75, -2, 21.75],
       peekPos: [15.75, -2, 20.75],
-      tipZh: "半墙紧靠残柱右边，两处掩体高度不同。",
-      tipEn: "The low wall runs beside the right face of the taller ruined pillar."
+      tipZh: "贴近掩体边缘小身位切出，准星预置 B 低位区 站姿头线高度，急停瞬间单发点射。",
+      tipEn: "Slice tightly past cover with your crosshair pre-leveled at B Low Ground standing head height and counter-strafe cleanly."
     },
     {
       id: "breeze-b-defense-ang-6",
       order: 6,
-      nameZh: "低洼箱堆",
-      nameEn: "Back Stack",
-      calloutZh: "低洼箱堆",
-      calloutEn: "Back Stack",
+      nameZh: "B 低位区侧翼架点",
+      nameEn: "B Low Ground Flank Hold",
+      calloutZh: "B 低位区侧翼",
+      calloutEn: "B Low Ground Flank",
       stance: "crouch",
       waypointIndex: 5,
       position: [2.25, -3.5, 27.25],
       facingYawRad: 2.0452,
       safePos: [22.25, -2, 17.75],
       peekPos: [20.75, -2, 17.75],
-      tipZh: "右侧箱堆比包点地面低，后方是沿海石墙。",
-      tipEn: "The right-hand stack sits below site level beside the coastal wall."
+      tipZh: "注意 B 低位区侧翼 常见蹲姿反架，切角时提前预判低头线并控制拉出宽度，避免过拉暴露。",
+      tipEn: "Watch for an off-angle crouch hold at B Low Ground Flank; keep your slice narrow so deeper sightlines stay occluded."
     }
   ],
   siteKey: "breeze_b",
@@ -2578,8 +2511,8 @@ const ROUTE_BREEZE_B_DEFENSE = {
     {
       index: 0,
       id: "breeze-b-defense-wp-1",
-      nameZh: "切角点 1 · 近侧隧道",
-      nameEn: "Slice 1 · B Tunnel",
+      nameZh: "切角点 1 · B 包点",
+      nameEn: "Slice 1 · B Site",
       position: [24.25, 0, -16.25],
       radius: 1.35,
       guideYawRad: 2.6224,
@@ -2588,8 +2521,8 @@ const ROUTE_BREEZE_B_DEFENSE = {
     {
       index: 1,
       id: "breeze-b-defense-wp-2",
-      nameZh: "切角点 2 · 手肘拱门",
-      nameEn: "Slice 2 · B Elbow",
+      nameZh: "切角点 2 · B 包点侧翼",
+      nameEn: "Slice 2 · B Site Flank",
       position: [23.75, 0, -9.25],
       radius: 1.35,
       guideYawRad: 2.5148,
@@ -2598,8 +2531,8 @@ const ROUTE_BREEZE_B_DEFENSE = {
     {
       index: 2,
       id: "breeze-b-defense-wp-3",
-      nameZh: "切角点 3 · 主道石窗",
-      nameEn: "Slice 3 · B Main Window",
+      nameZh: "切角点 3 · B区 Right",
+      nameEn: "Slice 3 · B Right",
       position: [12, -0.25, 3],
       radius: 1.35,
       guideYawRad: 0.369,
@@ -2608,8 +2541,8 @@ const ROUTE_BREEZE_B_DEFENSE = {
     {
       index: 3,
       id: "breeze-b-defense-wp-4",
-      nameZh: "切角点 4 · 遗迹石柱",
-      nameEn: "Slice 4 · B Pillar",
+      nameZh: "切角点 4 · B 后点",
+      nameEn: "Slice 4 · B Back",
       position: [-0.25, -1, 9.75],
       radius: 1.35,
       guideYawRad: 0.1386,
@@ -2618,8 +2551,8 @@ const ROUTE_BREEZE_B_DEFENSE = {
     {
       index: 4,
       id: "breeze-b-defense-wp-5",
-      nameZh: "切角点 5 · 残垣半墙",
-      nameEn: "Slice 5 · Ruined Half-Wall",
+      nameZh: "切角点 5 · B 低位区",
+      nameEn: "Slice 5 · B Low Ground",
       position: [14.75, -2, 21.75],
       radius: 1.35,
       guideYawRad: 1.8245,
@@ -2628,8 +2561,8 @@ const ROUTE_BREEZE_B_DEFENSE = {
     {
       index: 5,
       id: "breeze-b-defense-wp-6",
-      nameZh: "切角点 6 · 低洼箱堆",
-      nameEn: "Slice 6 · Back Stack",
+      nameZh: "切角点 6 · B 低位区侧翼",
+      nameEn: "Slice 6 · B Low Ground Flank",
       position: [22.25, -2, 17.75],
       radius: 1.35,
       guideYawRad: 2.0452,
@@ -2653,23 +2586,12 @@ const ROUTE_BREEZE_B_DEFENSE = {
     }
   ],
   anchorControlPoints: [
-    {
-      callout: "B Elbow",
-      position: [23.19, -4.1, 25.12]
-    },
-    {
-      callout: "B Site",
-      position: [-4.31, -4.1, 7.37]
-    },
-    {
-      callout: "B Back",
-      position: [-4.56, -4.1, -3.63]
-    },
-    {
-      callout: "B Wall",
-      position: [22.19, -4.1, -13.63]
-    }
-  ]
+    { callout: "B Elbow", position: [23.19, -2.5, 25.18] },
+    { callout: "B Site", position: [-4.31, -1, 7.37] },
+    { callout: "B Back", position: [-5.13, -1, -4.18] },
+    { callout: "B Wall", position: [22.19, 0, -13.63] },
+    { callout: "B Right", position: [13.13, 0, -6] }
+  ],
 } as const satisfies RouteMeta;
 
 function buildRoute<T extends RouteMeta>(

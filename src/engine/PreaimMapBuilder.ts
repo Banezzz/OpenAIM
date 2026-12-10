@@ -6,6 +6,8 @@ import {
   getDefenderHeadPosition,
   getFloorElevationAt,
   floorSlabBottom,
+  clipFloorEdge,
+  floorRectContains,
   computeFloorStepWallBoxes,
   minWalkableFloorY,
   PREAIM_STANDARD_GREYBOX as studio,
@@ -169,9 +171,11 @@ export function buildPreaimMapScene(
     x: number,
     y: number,
     z: number,
+    yaw = 0,
   ): THREE.Mesh => {
     const mesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, h, d)), mat);
-    setBoxMetricUvs(mesh.geometry, w, h, d);
+    setBoxMetricUvs(mesh.geometry, x, y, z, yaw);
+    mesh.rotation.y = yaw;
     mesh.position.set(x, y, z);
     parent.add(mesh);
     return mesh;
@@ -213,8 +217,42 @@ export function buildPreaimMapScene(
   // ==========================================================================
   // 2. Sunken Pit & Raised Walkable Floor Zones
   // ==========================================================================
+  const plantZones = route.floorZones.filter(zone => zone.plantZone && zone.walkable !== false);
+  const plantBorder = trackMat(new THREE.MeshBasicMaterial({ color: '#D5ECE8', transparent: true, depthWrite: false }));
   for (const zone of route.floorZones) {
     buildFloorZoneGeometry(zone);
+  }
+
+  function isInsideOtherPlantZone(self: PreaimFloorZoneSpec, wx: number, wz: number, y: number) {
+    return plantZones.some(other => other !== self && Math.abs(other.elevationY - y) <= 0.08 &&
+      floorRectContains(other, wx, wz, 1e-5));
+  }
+
+  function drawPlantBorder(zone: PreaimFloorZoneSpec, cx: number, cz: number, hx: number, hz: number) {
+    const y = zone.elevationY, yaw = zone.yawRad ?? 0;
+    const cos = Math.cos(yaw), sin = Math.sin(yaw);
+    for (const alongX of [true, false]) {
+      const half = alongX ? hx : hz, offset = alongX ? hz : hx;
+      const tx = alongX ? cos : sin, tz = alongX ? -sin : cos;
+      for (const sign of [-1, 1]) {
+        const nx = sign * (alongX ? sin : cos), nz = sign * (alongX ? cos : -sin);
+        const edgeX = cx + nx * offset, edgeZ = cz + nz * offset;
+        const probeX = edgeX + nx * 0.04, probeZ = edgeZ + nz * 0.04;
+        const cuts = new Set([-half, half]);
+        for (const other of plantZones) {
+          if (other === zone || Math.abs(other.elevationY - y) > 0.08) continue;
+          const clipped = clipFloorEdge(other, probeX, probeZ, tx, tz, half, 1e-5);
+          if (clipped) { cuts.add(clipped[0]); cuts.add(clipped[1]); }
+        }
+        const sorted = [...cuts].sort((a, b) => a - b);
+        for (let i = 1; i < sorted.length; i++) {
+          const length = sorted[i] - sorted[i - 1], t = (sorted[i] + sorted[i - 1]) / 2;
+          if (length <= 1e-4 || isInsideOtherPlantZone(zone, probeX + tx * t, probeZ + tz * t, y)) continue;
+          addBoxMesh(archGroup, alongX ? length : 0.05, 0.001, alongX ? 0.05 : length,
+            plantBorder, edgeX + tx * t - nx * 0.025, y + 0.006, edgeZ + tz * t - nz * 0.025, yaw);
+        }
+      }
+    }
   }
 
   function buildFloorZoneGeometry(zone: PreaimFloorZoneSpec): void {
@@ -232,8 +270,7 @@ export function buildPreaimMapScene(
     let mesh: THREE.Mesh;
     if (bottom !== undefined) {
       mesh = addBoxMesh(archGroup, zw, y - bottom, zd,
-        [pillarMat, pillarMat, mat, pillarMat, pillarMat, pillarMat], cx, (bottom + y) / 2, cz);
-      mesh.rotation.y = yaw;
+        [pillarMat, pillarMat, mat, pillarMat, pillarMat, pillarMat], cx, (bottom + y) / 2, cz, yaw);
     } else {
       mesh = addHorizontalFloorQuad(...zone.xRange, ...zone.zRange,
         !route.carvedFloorOnly && y === route.baseFloorY ? y + 0.002 : y, mat);
@@ -241,17 +278,7 @@ export function buildPreaimMapScene(
       mesh.rotation.y = yaw;
     }
     mesh.name = zone.id;
-    if (zone.plantZone) {
-      const border = trackMat(new THREE.MeshBasicMaterial({ color: '#D5ECE8', transparent: true, depthWrite: false }));
-      const perimeter = new THREE.Group();
-      perimeter.position.set(cx, y + 0.006, cz);
-      perimeter.rotation.y = yaw;
-      archGroup.add(perimeter);
-      for (const sign of [-1, 1]) {
-        addBoxMesh(perimeter, zw, 0.001, 0.05, border, 0, 0, sign * (zd - 0.05) / 2);
-        addBoxMesh(perimeter, 0.05, 0.001, zd, border, sign * (zw - 0.05) / 2, 0, 0);
-      }
-    }
+    if (zone.plantZone && zone.walkable !== false) drawPlantBorder(zone, cx, cz, zw / 2, zd / 2);
 
     if (zone.labelZh && zone.labelEn) {
       addFloatingPlacard(
@@ -270,10 +297,9 @@ export function buildPreaimMapScene(
   // ==========================================================================
   for (const wall of computeFloorStepWallBoxes(route)) {
     const { min, max, halfSize } = wall;
-    const mesh = addBoxMesh(archGroup, halfSize ? halfSize.x * 2 : max.x - min.x, max.y - min.y,
+    addBoxMesh(archGroup, halfSize ? halfSize.x * 2 : max.x - min.x, max.y - min.y,
       halfSize ? halfSize.z * 2 : max.z - min.z, pillarMat, (max.x + min.x) / 2,
-      (max.y + min.y) / 2, (max.z + min.z) / 2);
-    mesh.rotation.y = wall.yawRad ?? 0;
+      (max.y + min.y) / 2, (max.z + min.z) / 2, wall.yawRad);
   }
 
   for (const ramp of route.ramps) buildRampGeometry(ramp);
@@ -340,9 +366,8 @@ export function buildPreaimMapScene(
     const [x0, x1] = roof.xRange, [z0, z1] = roof.zRange;
     const t = roof.thickness ?? 0.24;
     const mesh = addBoxMesh(archGroup, x1 - x0, t, z1 - z0, pillarMat,
-      (x0 + x1) / 2, roof.bottomY + t / 2, (z0 + z1) / 2);
+      (x0 + x1) / 2, roof.bottomY + t / 2, (z0 + z1) / 2, roof.yawRad);
     mesh.name = roof.id;
-    mesh.rotation.y = roof.yawRad ?? 0;
     mesh.userData.decorative = roof.solidCover === false;
   }
 
@@ -426,19 +451,14 @@ export function buildPreaimMapScene(
       outline.closePath();
       const geometry = trackGeo(new THREE.ExtrudeGeometry(outline, { depth: h, bevelEnabled: false }));
       geometry.rotateX(-Math.PI / 2).translate(0, -h / 2, 0);
-      const uv = geometry.attributes.uv, pos = geometry.attributes.position, normals = geometry.attributes.normal;
-      for (let i = 0; i < pos.count; i++) {
-        const x = pos.getX(i), z = pos.getZ(i);
-        if (Math.abs(normals.getY(i)) > 0.5) uv.setXY(i, x, z);
-        else uv.setXY(i, x * normals.getZ(i) - z * normals.getX(i), pos.getY(i));
-      }
+      setBoxMetricUvs(geometry, cx, cy, cz, spec.yawRad);
       body = new THREE.Mesh(geometry, mat);
+      body.rotation.y = spec.yawRad ?? 0;
       body.position.set(cx, cy, cz);
       archGroup.add(body);
     } else {
-      body = addBoxMesh(archGroup, w, h, d, mat, cx, cy, cz);
+      body = addBoxMesh(archGroup, w, h, d, mat, cx, cy, cz, spec.yawRad);
     }
-    body.rotation.y = spec.yawRad ?? 0;
     body.updateMatrix();
     body.name = spec.id;
 
@@ -1074,12 +1094,24 @@ function getSurfaceTexture(): THREE.CanvasTexture | null {
   return studioTexture;
 }
 
-function setBoxMetricUvs(geometry: THREE.BoxGeometry, w: number, h: number, d: number) {
-  const uv = geometry.attributes.uv;
+function setBoxMetricUvs(geometry: THREE.BufferGeometry, cx: number, cy: number, cz: number, yaw = 0) {
+  const { uv, position, normal } = geometry.attributes;
+  const c = Math.cos(yaw), s = Math.sin(yaw);
   for (let i = 0; i < uv.count; i++) {
-    const face = Math.floor(i / 8);
-    uv.setXY(i, uv.getX(i) * (face === 0 ? d : w), uv.getY(i) * (face === 1 ? d : h));
+    const lx = position.getX(i), lz = position.getZ(i);
+    const wx = cx + lx * c + lz * s, wz = cz - lx * s + lz * c;
+    const nx = normal.getX(i), nz = normal.getZ(i);
+    const wy = cy + position.getY(i);
+    if (Math.abs(normal.getY(i)) > 0.5) {
+      uv.setXY(i, wx, -wz);
+    } else if (Math.abs(yaw) <= 1e-6 && (Math.abs(nx) > 0.999999 || Math.abs(nz) > 0.999999)) {
+      uv.setXY(i, Math.abs(nx) > 0.5 ? wz : wx, wy);
+    } else {
+      const wnx = nx * c + nz * s, wnz = -nx * s + nz * c;
+      uv.setXY(i, wx * wnz - wz * wnx, wy);
+    }
   }
+  uv.needsUpdate = true;
 }
 
 function scalePlaneUv(geo: THREE.PlaneGeometry, scaleX: number, scaleY: number, offsetX = 0, offsetY = 0): void {

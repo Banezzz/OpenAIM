@@ -167,12 +167,12 @@ describe('Shard 3 surveyed architecture', () => {
   const [fractureA, fractureB, pearlB, pearlA, lotusA, lotusC] = ROUTES_PACK_3;
 
   it.each([
-    { route: fractureA, siteId: 'fracture_a', callout: 'A Hall', position: [30.42, 0.53, 15.13] },
-    { route: fractureB, siteId: 'fracture_b', callout: 'B Tower', position: [9.62, 2.51, 3.64] },
-    { route: pearlB, siteId: 'pearl_b', callout: 'B Hall', position: [-17.03, -0.02, -13.83] },
-    { route: pearlA, siteId: 'pearl_a', callout: 'A Dugout', position: [3.04, 0.07, -7.08] },
-    { route: lotusA, siteId: 'lotus_a', callout: 'A Hut', position: [-1.97, -0.69, -4.35] },
-    { route: lotusC, siteId: 'lotus_c', callout: 'C Waterfall', position: [22.98, -2.3, -0.08] },
+    { route: fractureA, siteId: 'fracture_a', callout: 'A Hall', position: [30.38, 0.5, 15.13] },
+    { route: fractureB, siteId: 'fracture_b', callout: 'B Tower', position: [9.63, 2.5, 3.64] },
+    { route: pearlB, siteId: 'pearl_b', callout: 'B Hall', position: [-16.38, 0, -14.68] },
+    { route: pearlA, siteId: 'pearl_a', callout: 'A Dugout', position: [2.38, -1, -7.08] },
+    { route: lotusA, siteId: 'lotus_a', callout: 'A Hut', position: [-1.88, 0, -5.63] },
+    { route: lotusC, siteId: 'lotus_c', callout: 'C Waterfall', position: [22.98, -2, -0.13] },
   ])('$route.id retains its site and callout anchors', ({ route, siteId, callout, position }) => {
     expect(route.siteId).toBe(siteId);
     expect(route.anchorControlPoints).toHaveLength(5);

@@ -9,7 +9,7 @@ import { ViewportHud } from '../../components/shell/ViewportHud';
 import { verifySegmentHitsCover } from './preaimInvariants';
 import {
   computeRouteCoverBoxes, coverFootprintDistance, createOctagonalPillarBoxes, getFloorElevationAt,
-  hasLineOfSight, hasWalkableFloorAt, minWalkableFloorY, type PreaimMapRoute,
+  hasLineOfSight, hasWalkableFloorAt, getPreaimVoidBarriers, minWalkableFloorY, type PreaimMapRoute,
 } from '../preaimMaps';
 import { AimEngine } from '../../engine/AimEngine';
 import { buildPreaimMapScene } from '../../engine/PreaimMapBuilder';
@@ -354,8 +354,7 @@ describe('Pre-Aim route movement, shooting and visible geometry', () => {
   });
 
   it.each([
-    ['abyss-a-attack', 'abyss-a-f0-118', -0.25],
-    ['abyss-b-defense', 'abyss-b-f0-1', -13.25],
+    ['lotus-c-defense', 'lotus-c-f0-2', -24.25],
   ] as const)('%s slides along the rim during a jump', (id, zoneId, z) => {
     withRunningRoute(id, (dom, engine) => {
       const state = engine as unknown as { playerPos: THREE.Vector3; yawRad: number };
@@ -384,6 +383,30 @@ describe('Pre-Aim route movement, shooting and visible geometry', () => {
       dom.tickFrames(15);
       expect(state.playerPos.y).toBeCloseTo(floor);
       state.playerPos.y = minWalkableFloorY(route) - 2.6;
+      dom.tickFrames(1);
+      expect(state.playerPos.toArray()).toEqual([...route.waypoints[0].position]);
+    });
+  });
+
+  it.each([
+    ['abyss-a-attack', 14.3, -1.37, 15, 1],
+    ['abyss-b-defense', -12.8, 3.25, -13.5, -1],
+  ] as const)('%s lets the player walk off the cliff, fall and respawn', (id, x, z, edge, sign) => {
+    withRunningRoute(id, (dom, engine) => {
+      const route = getPreaimRouteById(id);
+      const state = engine as unknown as { playerPos: THREE.Vector3; yawRad: number };
+      expect(getPreaimVoidBarriers(route)).toEqual([]);
+      expect(hasWalkableFloorAt(route, edge - sign * 0.05, z)).toBe(true);
+      expect(hasWalkableFloorAt(route, edge + sign * 0.05, z)).toBe(false);
+      state.playerPos.set(x, getFloorElevationAt(route, x, z), z);
+      state.yawRad = 0;
+      const code = sign === 1 ? 'KeyD' : 'KeyA';
+      dom.dispatchWindow('keydown', { code });
+      const threshold = minWalkableFloorY(route) - 2.5;
+      for (let i = 0; i < 180 && state.playerPos.y >= threshold; i++) dom.tickFrames(1);
+      expect((state.playerPos.x - edge) * sign).toBeGreaterThan(0);
+      expect(state.playerPos.y).toBeLessThan(threshold);
+      dom.dispatchWindow('keyup', { code });
       dom.tickFrames(1);
       expect(state.playerPos.toArray()).toEqual([...route.waypoints[0].position]);
     });
@@ -1435,12 +1458,20 @@ describe('OpenAim v5.0 Cross-Module Integration Suite', () => {
         },
       });
       const exam = renderPreaimHud(examSettings);
+      if (phase === 'paused') {
+        const marker = 'aria-label="Practice mode"';
+        expect(exam.split(marker)).toHaveLength(2);
+        const overlay = exam.indexOf('pointer-events-auto absolute inset-0 z-40');
+        expect(overlay).toBeGreaterThan(-1);
+        expect(exam.indexOf(marker)).toBeGreaterThan(overlay);
+        expect(exam.indexOf(marker)).toBeLessThan(exam.indexOf('PAUSED'));
+      }
       expect(exam).toContain('Exam Blind · Clear Remaining Angles');
       expect(exam).toContain('0 / 7');
       expect(exam).toContain('OVER-PEEK');
       expect(exam).toContain('H: +1.0°');
       expect(exam).toContain('V: +0.0°');
-      expect(exam).not.toContain(firstAngle.calloutEn);
+      expect(exam).not.toContain('>' + firstAngle.calloutEn + '<');
       expect(exam).not.toContain('Standing');
       expect(exam).not.toContain(firstAngle.tipEn);
     }

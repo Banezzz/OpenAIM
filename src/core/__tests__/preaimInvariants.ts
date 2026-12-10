@@ -3,7 +3,7 @@ import { buildPreaimMapScene } from '../../engine/PreaimMapBuilder';
 import { DEFAULT_SETTINGS } from '../defaults';
 import {
   coverFootprintDistance, computeRouteCoverBoxes, evaluateOverPeekExposure, getDefenderHeadPosition,
-  getFloorElevationAt, getPlayerEyeAt, hasLineOfSight, PREAIM_TORSO_PROBE_OFFSET,
+  getFloorElevationAt, getPlayerEyeAt, hasWalkableFloorAt, hasLineOfSight, PREAIM_TORSO_PROBE_OFFSET,
   PREAIM_BOT_STANDING_HEAD_OFFSET, type PreaimMapRoute, type AabbLike, type Vec3Like, toVec3Obj,
 } from '../preaimMaps';
 
@@ -85,6 +85,20 @@ export function assertAuthenticRouteInvariants(route: PreaimMapRoute, minClearan
       expect(coverFootprintDistance(box, x, z) + 1e-8, route.id + ' clearance at ' + [x, y, z]).toBeGreaterThanOrEqual(minClearance);
     }
   };
+  for (const anchor of route.anchorControlPoints ?? []) {
+    const [x, y, z] = anchor.position;
+    const label = route.id + ' anchor ' + anchor.callout;
+    expect(hasWalkableFloorAt(route, x, z), label + ' walkable').toBe(true);
+    expect(Math.abs(getFloorElevationAt(route, x, z, y) - y), label + ' elevation').toBeLessThanOrEqual(0.25);
+    const name = anchor.callout.toLowerCase();
+    for (const angle of route.angles) {
+      const callout = angle.calloutEn.toLowerCase();
+      if (callout !== name && !callout.startsWith(name + ' ')) continue;
+      const [ax, ay, az] = angle.position;
+      expect(Math.hypot(ax - x, az - z), angle.id + ' distance to ' + name).toBeLessThanOrEqual(16);
+      expect(Math.abs(ay - y), angle.id + ' elevation above ' + name).toBeLessThanOrEqual(1.9);
+    }
+  }
   checkFloor(route.playerSpawn);
   for (const wp of route.waypoints) {
     bilingual(wp.nameZh, wp.nameEn);
