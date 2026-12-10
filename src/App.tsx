@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BENCHMARK_DRILLS,
   BUILTIN_PLAYLISTS,
   BUILTIN_SCENARIOS,
   DEFAULT_SETTINGS,
@@ -1425,6 +1426,8 @@ export default function App(): React.ReactElement {
   }, []);
   const togglePreaimSpawnMode = useCallback(
     (spawnMode: 'full' | 'random') => {
+      preaimCheckpointRef.current = null;
+      setPreaimCheckpointIndex(null);
       setSettings((prev) => ({
         ...prev,
         training: { ...prev.training, preaimSpawnMode: spawnMode },
@@ -1756,6 +1759,14 @@ export default function App(): React.ReactElement {
     syncEngineScenarioNow,
   ]);
 
+  const activeCustomPreaimAngles = useMemo(
+    () =>
+      activePlaylist && !activePlaylist.completed
+        ? null
+        : (customPreaimOverlays[settings.training.preaimRouteId]?.angles ?? null),
+    [activePlaylist, customPreaimOverlays, settings.training.preaimRouteId],
+  );
+
   return (
     <div className="ms-shell-bg flex h-screen w-screen flex-col overflow-hidden select-none">
       <TopBar
@@ -1837,6 +1848,7 @@ export default function App(): React.ReactElement {
               onTogglePreaimTeaching={togglePreaimTeaching}
               onTogglePreaimSpawnMode={togglePreaimSpawnMode}
               threatLevel={settings.training.preaimThreatLevel ?? 'off'}
+              customPreaimAngles={activeCustomPreaimAngles}
               onChangePreaimThreatLevel={changePreaimThreatLevel}
               onSelectPreaimCheckpoint={handleSelectPreaimCheckpoint}
               onClearPreaimFocus={handleClearPreaimFocus}
@@ -1890,6 +1902,7 @@ export default function App(): React.ReactElement {
           onChangePreaimThreatLevel={changePreaimThreatLevel}
           preaimCheckpointIndex={preaimCheckpointIndex}
           preaimFocusAngleIds={preaimFocusAngleIds}
+          customPreaimAngles={activeCustomPreaimAngles}
           onSelectPreaimCheckpoint={handleSelectPreaimCheckpoint}
           onClearPreaimFocus={handleClearPreaimFocus}
         />
@@ -2112,6 +2125,7 @@ export default function App(): React.ReactElement {
         {activeModal === 'playlist_result' && (
           <PlaylistResultModal
             open
+            lang={settings.display.language}
             playlist={activePlaylist?.playlist ?? null}
             runs={activePlaylist?.runs ?? []}
             onClose={() => {
@@ -2179,16 +2193,20 @@ export default function App(): React.ReactElement {
             onStartBenchmarkScenario={(id) => {
               const scen = allScenarios.find((s) => s.id === id);
               if (!scen) return;
-              selectScenario(id);
+              const bench = BENCHMARK_DRILLS.find((b) => b.scenarioId === id);
+              const benchDuration = bench?.durationSec ?? scen.defaultDurationSec;
+              selectScenario(id, benchDuration);
               setActiveModal(null);
-              const remembered = scenarioTweaksRef.current[scen.id];
-              const tw: QuickTweak = remembered ?? {
+              const tw: QuickTweak = {
                 sizeMultiplier: 1,
                 speedMultiplier: 1,
-                durationSec: scen.defaultDurationSec,
+                durationSec: benchDuration,
+                forceCounterStrafe: false,
+                adaptiveSize: false,
               };
+              setQuickTweak(tw);
               syncEngineScenarioNow(scen, tw);
-              applyStandardOverrides(scen.id, false, null);
+              applyStandardOverrides(scen.id, true, null);
               engineRef.current?.start();
             }}
             onPlayScenario={(id) => {

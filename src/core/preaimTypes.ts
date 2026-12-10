@@ -57,6 +57,57 @@ export type PreaimRouteId =
   | 'corrode-a-attack'
   | 'corrode-b-defense';
 
+export const ALL_PREAIM_ROUTE_IDS: readonly PreaimRouteId[] = [
+  'ascent-a-main',
+  'ascent-b-main',
+  'ascent-mid-attack',
+  'bind-a-short',
+  'bind-b-long',
+  'haven-a-long',
+  'haven-b-attack',
+  'haven-c-long',
+  'ascent-a-retake',
+  'ascent-b-retake',
+  'ascent-mid-defense',
+  'bind-a-defense',
+  'bind-b-defense',
+  'haven-a-defense',
+  'haven-b-defense',
+  'haven-c-defense',
+  'split-a-attack',
+  'split-b-defense',
+  'split-mid-attack',
+  'split-mid-defense',
+  'icebox-a-attack',
+  'icebox-b-defense',
+  'breeze-a-attack',
+  'breeze-b-defense',
+  'breeze-mid-attack',
+  'breeze-mid-defense',
+  'fracture-a-attack',
+  'fracture-b-defense',
+  'pearl-b-attack',
+  'pearl-a-defense',
+  'lotus-a-attack',
+  'lotus-b-attack',
+  'lotus-b-defense',
+  'lotus-c-defense',
+  'sunset-b-attack',
+  'sunset-a-defense',
+  'sunset-mid-attack',
+  'sunset-mid-defense',
+  'abyss-a-attack',
+  'abyss-b-defense',
+  'corrode-a-attack',
+  'corrode-b-defense',
+];
+
+const VALID_PREAIM_ROUTE_ID_SET = new Set<string>(ALL_PREAIM_ROUTE_IDS);
+
+export function isValidPreaimRouteId(value: unknown): value is PreaimRouteId {
+  return typeof value === 'string' && VALID_PREAIM_ROUTE_ID_SET.has(value);
+}
+
 export type PreaimSide = 'attack' | 'defense';
 
 export type PreaimStance = 'standing' | 'crouch' | 'head_glitch';
@@ -151,6 +202,9 @@ export function decodeCustomPreaimOverlay(raw: string): {
     };
     if (!parsed || typeof parsed.r !== 'string' || !Array.isArray(parsed.a) || parsed.a.length === 0) {
       return { overlay: null, error: '分享码内容为空或格式缺失' };
+    }
+    if (!isValidPreaimRouteId(parsed.r)) {
+      return { overlay: null, error: '分享码中的预瞄路线 ID 无效或不受支持' };
     }
     const isVec3 = (v: unknown): v is [number, number, number] =>
       Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === 'number' && Number.isFinite(n));

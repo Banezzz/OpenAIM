@@ -32,11 +32,12 @@ import {
   normalizeSeedCode,
 } from '../../core/prng';
 import {
-  getPreaimRouteById,
+  resolveEffectivePreaimRoute,
   type PreaimRouteId,
   type PreaimSpawnMode,
   type PreaimThreatLevel,
 } from '../../core/preaimMaps';
+import type { CustomPreaimAngleInput } from '../../core/preaimTypes';
 import {
   normalizePrimaryScopeMode,
   type PrimaryScopeInputMode,
@@ -99,6 +100,7 @@ export interface ViewportHudProps {
   onTogglePreaimTeaching?: (teachingMode: boolean) => void;
   onTogglePreaimSpawnMode?: (spawnMode: PreaimSpawnMode) => void;
   threatLevel?: PreaimThreatLevel;
+  customPreaimAngles?: readonly CustomPreaimAngleInput[] | null;
   onChangePreaimThreatLevel?: (level: PreaimThreatLevel) => void;
   onSelectPreaimCheckpoint?: (idx: number | null) => void;
   onClearPreaimFocus?: () => void;
@@ -139,6 +141,7 @@ export function ViewportHud({
   onTogglePreaimTeaching,
   onTogglePreaimSpawnMode,
   threatLevel,
+  customPreaimAngles = null,
   onChangePreaimThreatLevel,
   onSelectPreaimCheckpoint,
   onClearPreaimFocus,
@@ -415,7 +418,7 @@ export function ViewportHud({
 
   const preaimState = hud.preaimState;
   const activePreaimRouteId = preaimState?.routeId ?? settings.training.preaimRouteId;
-  const activePreaimRoute = getPreaimRouteById(activePreaimRouteId);
+  const activePreaimRoute = resolveEffectivePreaimRoute(activePreaimRouteId, customPreaimAngles);
   const activePreaimTeaching =
     preaimState?.teachingMode ?? Boolean(settings.training.preaimTeachingMode);
   const activePreaimSpawnMode: PreaimSpawnMode =
@@ -446,7 +449,10 @@ export function ViewportHud({
   }, [hud.phase, preaimState?.counterFireCount, preaimState?.counterFireSeq]);
 
   const minimapPreaimState = preaimState
-    ? hud.phase === 'idle' && !isRecorderActive
+    ? hud.phase === 'idle' &&
+      !isRecorderActive &&
+      preaimState.checkpointIndex == null &&
+      !(preaimState.focusAngleIds && preaimState.focusAngleIds.length > 0)
       ? {
           ...preaimState,
           playerX: activePreaimRoute.playerSpawn[0],
@@ -783,7 +789,7 @@ export function ViewportHud({
     isPreaimCorridor &&
     (preaimTerrainPreview || isRecorderActive)
   ) {
-    const previewRoute = getPreaimRouteById(activePreaimRouteId);
+    const previewRoute = activePreaimRoute;
     const handleExportOa6p = () => {
       const code = onExportCustomPreaimCode?.();
       if (!code) {
@@ -1464,6 +1470,7 @@ export function ViewportHud({
                 checkpointIndex={preaimState?.checkpointIndex ?? null}
                 focusAngleIds={preaimState?.focusAngleIds ?? null}
                 customAngleCount={customAngleCount}
+                customPreaimAngles={customPreaimAngles}
                 onSelectPreaimCheckpoint={onSelectPreaimCheckpoint}
                 onClearPreaimFocus={onClearPreaimFocus}
                 activeAngleIds={preaimState?.activeAngleIds}
@@ -2083,6 +2090,7 @@ export function ViewportHud({
                     checkpointIndex={preaimState?.checkpointIndex ?? null}
                     focusAngleIds={preaimState?.focusAngleIds ?? null}
                     customAngleCount={customAngleCount}
+                    customPreaimAngles={customPreaimAngles}
                     onSelectPreaimCheckpoint={onSelectPreaimCheckpoint}
                     onClearPreaimFocus={onClearPreaimFocus}
                     activeAngleIds={preaimState?.activeAngleIds}
@@ -2183,6 +2191,7 @@ export function ViewportHud({
                     checkpointIndex={preaimState?.checkpointIndex ?? null}
                     focusAngleIds={preaimState?.focusAngleIds ?? null}
                     customAngleCount={customAngleCount}
+                    customPreaimAngles={customPreaimAngles}
                     onSelectPreaimCheckpoint={onSelectPreaimCheckpoint}
                     onClearPreaimFocus={onClearPreaimFocus}
                     activeAngleIds={preaimState?.activeAngleIds}
@@ -2292,6 +2301,7 @@ export function ViewportHud({
                     checkpointIndex={preaimState?.checkpointIndex ?? null}
                     focusAngleIds={preaimState?.focusAngleIds ?? null}
                     customAngleCount={customAngleCount}
+                    customPreaimAngles={customPreaimAngles}
                     onSelectPreaimCheckpoint={onSelectPreaimCheckpoint}
                     onClearPreaimFocus={onClearPreaimFocus}
                     activeAngleIds={preaimState?.activeAngleIds}
@@ -2419,6 +2429,7 @@ export function ViewportHud({
                 checkpointIndex={preaimState?.checkpointIndex ?? null}
                 focusAngleIds={preaimState?.focusAngleIds ?? null}
                 customAngleCount={customAngleCount}
+                customPreaimAngles={customPreaimAngles}
                 onSelectPreaimCheckpoint={onSelectPreaimCheckpoint}
                 onClearPreaimFocus={onClearPreaimFocus}
                 activeAngleIds={preaimState?.activeAngleIds}

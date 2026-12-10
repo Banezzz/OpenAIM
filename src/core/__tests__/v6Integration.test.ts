@@ -2,6 +2,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { PreaimRouteBar } from '../../components/common/PreaimRouteBar';
+import { PlaylistResultModal } from '../../components/modals/PlaylistResultModal';
 import { PlaylistsModal } from '../../components/modals/PlaylistsModal';
 import { RankCardModal } from '../../components/modals/RankCardModal';
 import { RunResultModal } from '../../components/modals/RunResultModal';
@@ -24,9 +25,11 @@ import {
   encodeCustomPreaimOverlay,
   evaluateBenchmarkLadder,
   getDefenderHeadPosition,
+  getPreaimRandomSlotCount,
   getPreaimRouteById,
   localizePlaylist,
   localizeScenario,
+  resolveEffectivePreaimRoute,
   type AppSettings,
   type CustomPreaimAngleInput,
   type LiveHudSnapshot,
@@ -296,6 +299,31 @@ describe('OpenAim v6.0 End-to-End Cross-Pillar Integration Suite', () => {
     expect(decoded.overlay?.angles[0].position).toEqual([2.4, 1.35, -6.2]);
 
     expect(decodeCustomPreaimOverlay('INVALID-CODE').overlay).toBeNull();
+
+    // Forged routeId must be rejected by decodeCustomPreaimOverlay
+    const forgedCode = encodeCustomPreaimOverlay({
+      routeId: 'nonexistent-forged-route' as never,
+      name: 'Forged',
+      updatedAt: 1733800000000,
+      angles: [
+        {
+          calloutZh: '点',
+          calloutEn: 'Hold',
+          stance: 'standing',
+          position: [1, 0, -3],
+          safePos: [0, 0, 0],
+          peekPos: [1, 0, 0],
+        },
+      ],
+    });
+    expect(decodeCustomPreaimOverlay(forgedCode).overlay).toBeNull();
+
+    // resolveEffectivePreaimRoute overlays custom angles for Minimap/RouteBar/RightSidebar
+    const eff = resolveEffectivePreaimRoute('ascent-mid-attack', decoded.overlay!.angles);
+    expect(eff.angles).toHaveLength(1);
+    expect(eff.angles[0].id).toBe('ascent-mid-attack-custom-ang-1');
+    expect(eff.angles[0].calloutEn).toBe('Mid High Crate Hold');
+    expect(eff.playerSpawn.slice(0, 3)).toEqual([0.5, 0, -1.2]);
   });
 
   it('drives Pre-Aim custom recorder, checkpoint jump, weak-angle focus, radiant counter-fire, and goalReps auto-finish', () => {
@@ -341,10 +369,20 @@ describe('OpenAim v6.0 End-to-End Cross-Pillar Integration Suite', () => {
         engine.setCustomPreaimAngles(null);
         expect(hudBox.current?.preaimState?.customAngleCount ?? 0).toBe(0);
 
-        // 2. Checkpoint jump
+        // 2. Checkpoint jump & random-mode checkpoint clamping
         engine.setPreaimCheckpoint(4);
         expect(hudBox.current?.preaimState?.checkpointIndex).toBe(4);
         expect(hudBox.current?.preaimState?.currentAngleIndex).toBe(4);
+
+        const randomSettings = structuredClone(settings);
+        randomSettings.training.preaimSpawnMode = 'random';
+        engine.updateSettings(randomSettings);
+        expect(hudBox.current?.preaimState?.checkpointIndex).toBeNull();
+        engine.setPreaimCheckpoint(10);
+        const expectedMaxIdx = getPreaimRandomSlotCount(12) - 1;
+        expect(hudBox.current?.preaimState?.checkpointIndex).toBe(expectedMaxIdx);
+        expect(hudBox.current?.preaimState?.currentAngleIndex).toBe(expectedMaxIdx);
+        engine.updateSettings(settings);
 
         // 3. Weak-angle focus subset + Radiant threat counter-fire + goalReps: 1 auto-completion
         const route = getPreaimRouteById('ascent-mid-attack');
@@ -500,6 +538,8 @@ describe('OpenAim v6.0 End-to-End Cross-Pillar Integration Suite', () => {
     ]) {
       const pl = BUILTIN_PLAYLISTS.find((p) => p.id === plId);
       expect(pl, `Missing playlist ${plId}`).toBeDefined();
+      const zhPl = localizePlaylist(pl!, 'zh-CN');
+      expect(CJK_REGEX.test(zhPl.name)).toBe(true);
       const enPl = localizePlaylist(pl!, 'en-US');
       expect(CJK_REGEX.test(`${enPl.name} ${enPl.subtitle} ${enPl.description}`)).toBe(false);
       const run = createPlaylistRun(enPl, BUILTIN_SCENARIOS);
@@ -746,6 +786,42 @@ describe('OpenAim v6.0 End-to-End Cross-Pillar Integration Suite', () => {
         }),
       ],
       [
+        'PlaylistResultModal',
+        React.createElement(PlaylistResultModal, {
+          open: true,
+          lang: 'en-US',
+          playlist: enPlaylists.find((p) => p.id === 'pl-valorant-combat-transfer')!,
+          runs: [syntheticRun],
+          onClose: () => {},
+          onRestart: () => {},
+          onInspectRun: () => {},
+        }),
+      ],
+      [
+        'PreaimRouteBar-custom',
+        React.createElement(PreaimRouteBar, {
+          lang: 'en-US',
+          routeId: 'ascent-mid-attack',
+          teachingMode: true,
+          spawnMode: 'full',
+          threatLevel: 'hard',
+          customAngleCount: 1,
+          customPreaimAngles: [
+            {
+              calloutZh: '自定义架点 #1',
+              calloutEn: 'Custom Hold #1',
+              stance: 'standing',
+              position: [1, 0, -5],
+              safePos: [0, 0, 0],
+              peekPos: [1, 0, 0],
+            },
+          ],
+          activeAngleIds: ['ascent-mid-attack-custom-ang-1'],
+          onSelectRoute: () => {},
+          onToggleTeachingMode: () => {},
+        }),
+      ],
+      [
         'PreaimRouteBar',
         React.createElement(PreaimRouteBar, {
           lang: 'en-US',
@@ -825,6 +901,41 @@ describe('OpenAim v6.0 End-to-End Cross-Pillar Integration Suite', () => {
       const html = renderToStaticMarkup(el);
       const match = html.match(CJK_REGEX);
       expect(match, `Unexpected CJK "${match?.[0]}" in en-US surface ${label}`).toBeNull();
+      if (label === 'PreaimRouteBar-custom') {
+        expect(html).toContain('Custom Hold #1');
+        expect(html).toContain('1 / 1');
+      }
     }
+
+    const randomSidebarSettings: AppSettings = structuredClone(enSettings);
+    randomSidebarSettings.training.preaimSpawnMode = 'random';
+    const randomSidebarHtml = renderToStaticMarkup(
+      React.createElement(RightSidebar, {
+        activeScenario: preaimEn,
+        history: [syntheticRun],
+        settings: randomSidebarSettings,
+        quickTweak: makeBaseTweak(45),
+        threatLevel: 'hard',
+        preaimCheckpointIndex: 10,
+        onUpdateSens: () => {},
+        onUpdateQuickTweak: () => {},
+        onResetQuickTweak: () => {},
+        onUpdatePeripherals: () => {},
+        onOpenTrend: () => {},
+        onInspectRun: () => {},
+        onOpenEditorForActive: () => {},
+        onOpenNewScenario: () => {},
+        onExportBackup: () => {},
+        onExportCsv: () => {},
+        onImportBackup: () => {},
+        onSelectPreaimRoute: () => {},
+        onTogglePreaimTeaching: () => {},
+        onTogglePreaimSpawnMode: () => {},
+        onChangePreaimThreatLevel: () => {},
+        onSelectPreaimCheckpoint: () => {},
+      }),
+    );
+    expect(randomSidebarHtml).toContain('Checkpoint #7');
+    expect(randomSidebarHtml).not.toContain('Checkpoint #11');
   });
 });

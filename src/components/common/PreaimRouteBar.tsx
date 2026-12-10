@@ -16,10 +16,10 @@ import {
   formatPreaimSideLabel,
   formatPreaimStanceLabel,
   getPreaimMapById,
-  getPreaimRouteById,
   getPreaimRoutesForMap,
   PREAIM_MAPS,
   PREAIM_THREAT_REACTION_MS,
+  resolveEffectivePreaimRoute,
   type PreaimErrorDecomposition,
   type PreaimMapId,
   type PreaimErrorDecomposition as PreaimSplitError,
@@ -28,6 +28,7 @@ import {
   type PreaimSpawnMode,
   type PreaimThreatLevel,
 } from '../../core/preaimMaps';
+import type { CustomPreaimAngleInput } from '../../core/preaimTypes';
 import type { AppLanguage } from '../../core/types';
 
 export interface PreaimRouteBarProps {
@@ -48,6 +49,8 @@ export interface PreaimRouteBarProps {
   focusAngleIds?: readonly string[] | null;
   /** Optional active custom recorded angle overlay count. */
   customAngleCount?: number;
+  /** Optional active custom recorded angles overlaying the base route. */
+  customPreaimAngles?: readonly CustomPreaimAngleInput[] | null;
   onSelectPreaimCheckpoint?: (idx: number | null) => void;
   onClearPreaimFocus?: () => void;
   /** Active ordered subset of angle IDs when `spawnMode === 'random'`. */
@@ -159,6 +162,7 @@ export function PreaimRouteBar({
   checkpointIndex = null,
   focusAngleIds = null,
   customAngleCount = 0,
+  customPreaimAngles = null,
   onSelectPreaimCheckpoint,
   onClearPreaimFocus,
   activeAngleIds,
@@ -173,7 +177,7 @@ export function PreaimRouteBar({
   className = '',
 }: PreaimRouteBarProps): React.ReactElement {
   const isEn = lang === 'en-US';
-  const route = getPreaimRouteById(routeId);
+  const route = resolveEffectivePreaimRoute(routeId, customPreaimAngles);
   const activeMap = getPreaimMapById(route.mapId);
   const activeSide: PreaimSide = route.side;
   const sideRoutes = getPreaimRoutesForMap(route.mapId, activeSide);

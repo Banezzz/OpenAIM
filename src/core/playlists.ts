@@ -487,11 +487,11 @@ export const BUILTIN_PLAYLISTS: TrainingPlaylist[] = [
   // === v6.0 Parameterized Tactical & Combat-Transfer Playlists ===
   {
     id: 'pl-preaim-world-tour',
-    name: V6_PLAYLIST_BILINGUAL_COPY['pl-preaim-world-tour'].en.name,
-    subtitle: V6_PLAYLIST_BILINGUAL_COPY['pl-preaim-world-tour'].en.subtitle,
-    description: V6_PLAYLIST_BILINGUAL_COPY['pl-preaim-world-tour'].en.description,
+    name: V6_PLAYLIST_BILINGUAL_COPY['pl-preaim-world-tour'].zh.name,
+    subtitle: V6_PLAYLIST_BILINGUAL_COPY['pl-preaim-world-tour'].zh.subtitle,
+    description: V6_PLAYLIST_BILINGUAL_COPY['pl-preaim-world-tour'].zh.description,
     tier: 'intermediate',
-    rankHint: V6_PLAYLIST_BILINGUAL_COPY['pl-preaim-world-tour'].en.rankHint,
+    rankHint: V6_PLAYLIST_BILINGUAL_COPY['pl-preaim-world-tour'].zh.rankHint,
     illustration: 'strafe',
     builtIn: true,
     items: [
@@ -565,11 +565,11 @@ export const BUILTIN_PLAYLISTS: TrainingPlaylist[] = [
   },
   {
     id: 'pl-mid-control-mastery',
-    name: V6_PLAYLIST_BILINGUAL_COPY['pl-mid-control-mastery'].en.name,
-    subtitle: V6_PLAYLIST_BILINGUAL_COPY['pl-mid-control-mastery'].en.subtitle,
-    description: V6_PLAYLIST_BILINGUAL_COPY['pl-mid-control-mastery'].en.description,
+    name: V6_PLAYLIST_BILINGUAL_COPY['pl-mid-control-mastery'].zh.name,
+    subtitle: V6_PLAYLIST_BILINGUAL_COPY['pl-mid-control-mastery'].zh.subtitle,
+    description: V6_PLAYLIST_BILINGUAL_COPY['pl-mid-control-mastery'].zh.description,
     tier: 'advanced',
-    rankHint: V6_PLAYLIST_BILINGUAL_COPY['pl-mid-control-mastery'].en.rankHint,
+    rankHint: V6_PLAYLIST_BILINGUAL_COPY['pl-mid-control-mastery'].zh.rankHint,
     illustration: 'headshot',
     builtIn: true,
     items: [
@@ -637,11 +637,11 @@ export const BUILTIN_PLAYLISTS: TrainingPlaylist[] = [
   },
   {
     id: 'pl-valorant-combat-transfer',
-    name: V6_PLAYLIST_BILINGUAL_COPY['pl-valorant-combat-transfer'].en.name,
-    subtitle: V6_PLAYLIST_BILINGUAL_COPY['pl-valorant-combat-transfer'].en.subtitle,
-    description: V6_PLAYLIST_BILINGUAL_COPY['pl-valorant-combat-transfer'].en.description,
+    name: V6_PLAYLIST_BILINGUAL_COPY['pl-valorant-combat-transfer'].zh.name,
+    subtitle: V6_PLAYLIST_BILINGUAL_COPY['pl-valorant-combat-transfer'].zh.subtitle,
+    description: V6_PLAYLIST_BILINGUAL_COPY['pl-valorant-combat-transfer'].zh.description,
     tier: 'advanced',
-    rankHint: V6_PLAYLIST_BILINGUAL_COPY['pl-valorant-combat-transfer'].en.rankHint,
+    rankHint: V6_PLAYLIST_BILINGUAL_COPY['pl-valorant-combat-transfer'].zh.rankHint,
     illustration: 'iso',
     builtIn: true,
     items: [
@@ -684,11 +684,11 @@ export const BUILTIN_PLAYLISTS: TrainingPlaylist[] = [
   },
   {
     id: 'pl-eco-to-gunround',
-    name: V6_PLAYLIST_BILINGUAL_COPY['pl-eco-to-gunround'].en.name,
-    subtitle: V6_PLAYLIST_BILINGUAL_COPY['pl-eco-to-gunround'].en.subtitle,
-    description: V6_PLAYLIST_BILINGUAL_COPY['pl-eco-to-gunround'].en.description,
+    name: V6_PLAYLIST_BILINGUAL_COPY['pl-eco-to-gunround'].zh.name,
+    subtitle: V6_PLAYLIST_BILINGUAL_COPY['pl-eco-to-gunround'].zh.subtitle,
+    description: V6_PLAYLIST_BILINGUAL_COPY['pl-eco-to-gunround'].zh.description,
     tier: 'specialty',
-    rankHint: V6_PLAYLIST_BILINGUAL_COPY['pl-eco-to-gunround'].en.rankHint,
+    rankHint: V6_PLAYLIST_BILINGUAL_COPY['pl-eco-to-gunround'].zh.rankHint,
     illustration: 'sniper',
     builtIn: true,
     items: [

@@ -23,6 +23,8 @@ import type {
   PreaimDefenderAngle,
   PreaimMapMeta,
   PreaimMapRoute,
+  PreaimWaypoint,
+  Vec3Tuple,
   OverPeekEvaluation,
   PreaimErrorDecomposition,
 } from './preaimTypes';
@@ -264,4 +266,84 @@ export function getPreaimRoutesForMap(
   side?: PreaimSide,
 ): PreaimMapRoute[] {
   return PREAIM_ROUTES.filter((r) => r.mapId === mapId && (!side || r.side === side));
+}
+
+export function getPreaimRandomSlotCount(totalAngles: number): number {
+  if (totalAngles <= 6) return totalAngles;
+  return Math.max(6, Math.min(totalAngles - 1, Math.round(totalAngles * 0.6)));
+}
+
+/**
+ * Single source of truth used by AimEngine, ViewportHud, PreaimMinimap, PreaimRouteBar,
+ * and RightSidebar to overlay recorded/imported custom Pre-Aim angles onto any base route.
+ */
+export function resolveEffectivePreaimRoute(
+  routeId: PreaimRouteId,
+  customAngles?: readonly import('./preaimTypes').CustomPreaimAngleInput[] | null,
+): PreaimMapRoute {
+  const baseRoute = getPreaimRouteById(routeId);
+  if (!customAngles || customAngles.length === 0) {
+    return baseRoute;
+  }
+
+  const waypoints: PreaimWaypoint[] = [];
+  const angles: PreaimDefenderAngle[] = [];
+
+  for (let i = 0; i < customAngles.length; i++) {
+    const item = customAngles[i];
+    const dxPeek = item.peekPos[0] - item.safePos[0];
+    const dzPeek = item.peekPos[2] - item.safePos[2];
+    const peekLen = Math.hypot(dxPeek, dzPeek);
+    const peekVector: Vec3Tuple =
+      peekLen > 1e-4 ? [dxPeek / peekLen, 0, dzPeek / peekLen] : [1, 0, 0];
+
+    const toBotX = item.position[0] - item.peekPos[0];
+    const toBotZ = item.position[2] - item.peekPos[2];
+    const guideYawRad =
+      Math.hypot(toBotX, toBotZ) > 1e-4 ? Math.atan2(-toBotX, -toBotZ) : 0;
+    const facingYawRad =
+      Math.hypot(toBotX, toBotZ) > 1e-4
+        ? Math.atan2(item.peekPos[0] - item.position[0], item.peekPos[2] - item.position[2])
+        : 0;
+
+    const labelZh = item.calloutZh?.trim() || `自定义架点 #${i + 1}`;
+    const labelEn = item.calloutEn?.trim() || `Custom Hold #${i + 1}`;
+
+    waypoints.push({
+      index: i,
+      id: `${baseRoute.id}-custom-wp-${i + 1}`,
+      nameZh: labelZh,
+      nameEn: labelEn,
+      position: [item.safePos[0], item.safePos[1], item.safePos[2]],
+      radius: 1.45,
+      guideYawRad,
+      peekVector,
+    });
+
+    angles.push({
+      id: `${baseRoute.id}-custom-ang-${i + 1}`,
+      order: i + 1,
+      nameZh: labelZh,
+      nameEn: labelEn,
+      calloutZh: labelZh,
+      calloutEn: labelEn,
+      stance: item.stance,
+      waypointIndex: i,
+      position: [item.position[0], item.position[1], item.position[2]],
+      facingYawRad,
+      safePos: [item.safePos[0], item.safePos[1], item.safePos[2]],
+      peekPos: [item.peekPos[0], item.peekPos[1], item.peekPos[2]],
+      tipZh: '自定义点位：从安全掩体点小身位拉出预瞄头部',
+      tipEn: 'Custom recorded angle: slice cleanly from safe cover to head height',
+    });
+  }
+
+  const first = angles[0];
+  const firstWp = waypoints[0];
+  return {
+    ...baseRoute,
+    playerSpawn: [first.safePos[0], first.safePos[1], first.safePos[2], firstWp.guideYawRad],
+    waypoints,
+    angles,
+  };
 }

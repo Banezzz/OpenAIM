@@ -25,16 +25,18 @@ import { tr } from '../../core/i18n';
 import {
   formatPreaimSideLabel,
   getPreaimMapById,
-  getPreaimRouteById,
+  getPreaimRandomSlotCount,
   getPreaimRoutesForMap,
   PREAIM_MAPS,
   PREAIM_THREAT_REACTION_MS,
+  resolveEffectivePreaimRoute,
   type PreaimMapId,
   type PreaimRouteId,
   type PreaimSide,
   type PreaimSpawnMode,
   type PreaimThreatLevel,
 } from '../../core/preaimMaps';
+import type { CustomPreaimAngleInput } from '../../core/preaimTypes';
 import {
   buildSeedChallengeUrl,
   generateRandomSeedCode,
@@ -80,6 +82,7 @@ export interface RightSidebarProps {
   onChangePreaimThreatLevel?: (level: PreaimThreatLevel) => void;
   preaimCheckpointIndex?: number | null;
   preaimFocusAngleIds?: readonly string[] | null;
+  customPreaimAngles?: readonly CustomPreaimAngleInput[] | null;
   onSelectPreaimCheckpoint?: (idx: number | null) => void;
   onClearPreaimFocus?: () => void;
 }
@@ -121,6 +124,7 @@ export const RightSidebar = React.memo(function RightSidebar({
   onChangePreaimThreatLevel,
   preaimCheckpointIndex = null,
   preaimFocusAngleIds = null,
+  customPreaimAngles = null,
   onSelectPreaimCheckpoint,
   onClearPreaimFocus,
 }: RightSidebarProps): React.ReactElement {
@@ -177,7 +181,10 @@ export const RightSidebar = React.memo(function RightSidebar({
   };
 
   const isPreaimCorridor = activeScenario.arena === 'preaim_corridor';
-  const preaimRoute = getPreaimRouteById(settings.training.preaimRouteId);
+  const preaimRoute = resolveEffectivePreaimRoute(
+    settings.training.preaimRouteId,
+    customPreaimAngles,
+  );
   const preaimMap = getPreaimMapById(preaimRoute.mapId);
   const preaimSideRoutes = getPreaimRoutesForMap(preaimMap.id, preaimRoute.side);
   const preaimMapRoutes =
@@ -185,6 +192,34 @@ export const RightSidebar = React.memo(function RightSidebar({
   const preaimTeaching = Boolean(settings.training.preaimTeachingMode);
   const preaimSpawnMode: PreaimSpawnMode =
     settings.training.preaimSpawnMode === 'random' ? 'random' : 'full';
+  const checkpointOptionList = useMemo(() => {
+    if (preaimFocusAngleIds && preaimFocusAngleIds.length > 0) {
+      const focused = preaimRoute.angles.filter((a) => preaimFocusAngleIds.includes(a.id));
+      if (focused.length > 0) {
+        return focused.map((a, idx) => ({
+          idx,
+          label: `#${idx + 1} ${isEn ? a.calloutEn : a.calloutZh}`,
+        }));
+      }
+    }
+    if (preaimSpawnMode === 'random' && preaimRoute.angles.length > 6) {
+      const slotCount = getPreaimRandomSlotCount(preaimRoute.angles.length);
+      return Array.from({ length: slotCount }, (_, idx) => ({
+        idx,
+        label: isEn ? `Active Slot #${idx + 1} (Random)` : `随机布防第 #${idx + 1} 点`,
+      }));
+    }
+    return preaimRoute.angles.map((a, idx) => ({
+      idx,
+      label: `#${idx + 1} ${isEn ? a.calloutEn : a.calloutZh}`,
+    }));
+  }, [isEn, preaimFocusAngleIds, preaimRoute.angles, preaimSpawnMode]);
+  const effectiveCheckpointIdx =
+    typeof preaimCheckpointIndex === 'number' &&
+    preaimCheckpointIndex >= 0 &&
+    checkpointOptionList.length > 0
+      ? Math.min(preaimCheckpointIndex, checkpointOptionList.length - 1)
+      : null;
   const activeThreatLevel: PreaimThreatLevel =
     threatLevel ?? settings.training.preaimThreatLevel ?? 'off';
 
@@ -661,10 +696,10 @@ export const RightSidebar = React.memo(function RightSidebar({
           {(onSelectPreaimCheckpoint ||
             onClearPreaimFocus ||
             (preaimFocusAngleIds && preaimFocusAngleIds.length > 0) ||
-            (typeof preaimCheckpointIndex === 'number' && preaimCheckpointIndex >= 0)) && (
+            effectiveCheckpointIdx !== null) && (
             <div className="flex flex-col gap-1.5 pt-0.5">
               {((preaimFocusAngleIds && preaimFocusAngleIds.length > 0) ||
-                (typeof preaimCheckpointIndex === 'number' && preaimCheckpointIndex >= 0)) && (
+                effectiveCheckpointIdx !== null) && (
                 <div
                   className="flex items-center justify-between gap-1.5 rounded-lg border px-2 py-1 text-[10.5px] font-bold"
                   style={{
@@ -681,8 +716,8 @@ export const RightSidebar = React.memo(function RightSidebar({
                           ? `Weak-Angle Focus (${preaimFocusAngleIds.length})`
                           : `弱项特训 (${preaimFocusAngleIds.length} 点)`
                         : isEn
-                          ? `Checkpoint #${(preaimCheckpointIndex ?? 0) + 1}`
-                          : `定点起练 #${(preaimCheckpointIndex ?? 0) + 1}`}
+                          ? `Checkpoint #${(effectiveCheckpointIdx ?? 0) + 1}`
+                          : `定点起练 #${(effectiveCheckpointIdx ?? 0) + 1}`}
                     </span>
                   </span>
                   {(onClearPreaimFocus || onSelectPreaimCheckpoint) && (
@@ -715,11 +750,7 @@ export const RightSidebar = React.memo(function RightSidebar({
                     {isEn ? 'Start Checkpoint' : '定点起练'}
                   </span>
                   <select
-                    value={
-                      typeof preaimCheckpointIndex === 'number' && preaimCheckpointIndex >= 0
-                        ? String(preaimCheckpointIndex)
-                        : ''
-                    }
+                    value={effectiveCheckpointIdx !== null ? String(effectiveCheckpointIdx) : ''}
                     onChange={(e) =>
                       onSelectPreaimCheckpoint(
                         e.target.value === '' ? null : Number(e.target.value),
@@ -733,9 +764,9 @@ export const RightSidebar = React.memo(function RightSidebar({
                     }}
                   >
                     <option value="">{isEn ? 'Full Pass (#1)' : '全程清点 (#1)'}</option>
-                    {preaimRoute.angles.map((a, idx) => (
-                      <option key={a.id} value={String(idx)}>
-                        #{idx + 1} {isEn ? a.calloutEn : a.calloutZh}
+                    {checkpointOptionList.map((opt) => (
+                      <option key={opt.idx} value={String(opt.idx)}>
+                        {opt.label}
                       </option>
                     ))}
                   </select>

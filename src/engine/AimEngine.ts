@@ -16,9 +16,11 @@ import {
   evaluateOverPeekExposure,
   getDefenderHeadPosition,
   getFloorElevationAt,
+  getPreaimRandomSlotCount,
   getPreaimSupportElevationAt,
   getPreaimRouteById,
   getPreaimFloorSurface,
+  resolveEffectivePreaimRoute,
   PREAIM_STEP_UP_HEIGHT,
   localCoverBounds,
   minWalkableFloorY,
@@ -38,8 +40,6 @@ import {
   type PreaimAngleTelemetry,
   type PreaimRouteId,
   type PreaimThreatLevel,
-  type PreaimWaypoint,
-  type Vec3Tuple,
 } from '../core/preaimTypes';
 import {
   ADAPTIVE_SCALE_DEFAULT,
@@ -743,6 +743,7 @@ export class AimEngine {
         this.refreshPreaimRouteAndTargets(this.phase === 'idle', false);
       } else if (nextSpawnMode !== prevPreaimSpawnMode) {
         const forIdle = this.phase === 'idle';
+        this.preaimCheckpointIndex = null;
         this.preaimActiveAngles = [];
         this.resetPlayerTransform(forIdle);
         this.spawnPreaimRouteTargets(forIdle);
@@ -1806,71 +1807,10 @@ export class AimEngine {
   }
 
   private buildEffectivePreaimRoute(): PreaimMapRoute {
-    const baseRoute = getPreaimRouteById(this.getEffectivePreaimRouteId());
-    if (!this.customPreaimAngles || this.customPreaimAngles.length === 0) {
-      return baseRoute;
-    }
-
-    const waypoints: PreaimWaypoint[] = [];
-    const angles: PreaimDefenderAngle[] = [];
-
-    for (let i = 0; i < this.customPreaimAngles.length; i++) {
-      const item = this.customPreaimAngles[i];
-      const dxPeek = item.peekPos[0] - item.safePos[0];
-      const dzPeek = item.peekPos[2] - item.safePos[2];
-      const peekLen = Math.hypot(dxPeek, dzPeek);
-      const peekVector: Vec3Tuple =
-        peekLen > 1e-4 ? [dxPeek / peekLen, 0, dzPeek / peekLen] : [1, 0, 0];
-
-      const toBotX = item.position[0] - item.peekPos[0];
-      const toBotZ = item.position[2] - item.peekPos[2];
-      const guideYawRad =
-        Math.hypot(toBotX, toBotZ) > 1e-4 ? Math.atan2(-toBotX, -toBotZ) : 0;
-      const facingYawRad =
-        Math.hypot(toBotX, toBotZ) > 1e-4
-          ? Math.atan2(item.peekPos[0] - item.position[0], item.peekPos[2] - item.position[2])
-          : 0;
-
-      const labelZh = item.calloutZh?.trim() || `自定义架点 #${i + 1}`;
-      const labelEn = item.calloutEn?.trim() || `Custom Hold #${i + 1}`;
-
-      waypoints.push({
-        index: i,
-        id: `${baseRoute.id}-custom-wp-${i + 1}`,
-        nameZh: labelZh,
-        nameEn: labelEn,
-        position: [item.safePos[0], item.safePos[1], item.safePos[2]],
-        radius: 1.45,
-        guideYawRad,
-        peekVector,
-      });
-
-      angles.push({
-        id: `${baseRoute.id}-custom-ang-${i + 1}`,
-        order: i + 1,
-        nameZh: labelZh,
-        nameEn: labelEn,
-        calloutZh: labelZh,
-        calloutEn: labelEn,
-        stance: item.stance,
-        waypointIndex: i,
-        position: [item.position[0], item.position[1], item.position[2]],
-        facingYawRad,
-        safePos: [item.safePos[0], item.safePos[1], item.safePos[2]],
-        peekPos: [item.peekPos[0], item.peekPos[1], item.peekPos[2]],
-        tipZh: '自定义点位：从安全掩体点小身位拉出预瞄头部',
-        tipEn: 'Custom recorded angle: slice cleanly from safe cover to head height',
-      });
-    }
-
-    const first = angles[0];
-    const firstWp = waypoints[0];
-    return {
-      ...baseRoute,
-      playerSpawn: [first.safePos[0], first.safePos[1], first.safePos[2], firstWp.guideYawRad],
-      waypoints,
-      angles,
-    };
+    return resolveEffectivePreaimRoute(
+      this.getEffectivePreaimRouteId(),
+      this.customPreaimAngles,
+    );
   }
 
   private refreshPreaimRouteAndTargets(forIdle: boolean, preservePlayer: boolean): void {
@@ -5278,10 +5218,7 @@ export class AimEngine {
         selectedAngles = focused;
       }
     } else if (this.getEffectivePreaimSpawnMode() === 'random' && orderedAngles.length > 6) {
-      const targetCount = Math.max(
-        6,
-        Math.min(orderedAngles.length - 1, Math.round(orderedAngles.length * 0.6)),
-      );
+      const targetCount = getPreaimRandomSlotCount(orderedAngles.length);
       const pool = [...orderedAngles];
       for (let i = pool.length - 1; i > 0; i--) {
         const j = Math.floor(this.targetRandom(forIdlePreview) * (i + 1));
@@ -5309,6 +5246,7 @@ export class AimEngine {
     let startIndex = 0;
     if (this.preaimCheckpointIndex !== null && selectedAngles.length > 0) {
       startIndex = clamp(this.preaimCheckpointIndex, 0, selectedAngles.length - 1);
+      this.preaimCheckpointIndex = startIndex;
       for (let k = 0; k < startIndex; k++) {
         this.preaimClearedAngleIds.add(selectedAngles[k].id);
       }
