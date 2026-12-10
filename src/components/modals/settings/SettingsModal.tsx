@@ -303,12 +303,14 @@ function SettingsModalInner({
           )}
           {activeTab === 'scene' && (
             <SceneTab
+              lang={lang}
               scene={draft.scene}
               onChange={(scene) => setDraft((prev) => ({ ...prev, scene }))}
             />
           )}
           {activeTab === 'crosshair' && (
             <CrosshairTab
+              lang={lang}
               crosshair={draft.crosshair}
               onChange={(crosshair) => setDraft((prev) => ({ ...prev, crosshair }))}
             />

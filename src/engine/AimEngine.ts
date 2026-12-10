@@ -96,6 +96,10 @@ import { WeaponViewmodel, type WeaponSlot } from './WeaponViewmodel';
 export interface AimEngineCallbacks {
   onHudUpdate: (snapshot: LiveHudSnapshot) => void;
   onRunComplete: (telemetry: RunTelemetry) => void;
+  onCustomPreaimAnglesChange?: (
+    routeId: PreaimRouteId,
+    angles: CustomPreaimAngleInput[],
+  ) => void;
 }
 
 type RunPhase = LiveHudSnapshot['phase'];
@@ -1149,6 +1153,10 @@ export class AimEngine {
 
     this.refreshPreaimRouteAndTargets(this.phase === 'idle', true);
     this.audio.playRecorderStep('peek');
+    this.callbacks.onCustomPreaimAnglesChange?.(
+      this.getEffectivePreaimRouteId(),
+      [...this.customPreaimAngles],
+    );
     this.emitHud(true);
     return created;
   }

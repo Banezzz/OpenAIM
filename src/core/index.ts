@@ -19,5 +19,17 @@ export * from './prng';
 export * from './sniperScope';
 export * from './spawnSpacing';
 export * from './preaimMaps';
+export * from './prescription';
+export {
+  PREAIM_THREAT_REACTION_MS,
+  decodeCustomPreaimOverlay,
+  encodeCustomPreaimOverlay,
+} from './preaimTypes';
+export type {
+  CustomPreaimAngleInput,
+  CustomPreaimRouteOverlay,
+  PreaimAngleTelemetry,
+  PreaimThreatLevel,
+  Vec3Like as PreaimVec3Like,
+} from './preaimTypes';
 export type { Vec3Like } from './flashMath';
-export type { Vec3Like as PreaimVec3Like } from './preaimTypes';
