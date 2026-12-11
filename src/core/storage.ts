@@ -1,13 +1,17 @@
 import { DEFAULT_SETTINGS } from './defaults';
 import {
   DEFAULT_PREAIM_ROUTE_ID,
-  isPreaimRouteId,
+  isValidPreaimRouteId,
+  type CustomPreaimAngleInput,
   type CustomPreaimRouteOverlay,
   type PreaimRouteId,
-} from './preaimMaps';
+  type PreaimStance,
+} from './preaimTypes';
+import { isUiThemeId } from './themes';
 import type {
   AppSettings,
   CustomAudioMap,
+  PlaylistItem,
   QuickTweak,
   RunTelemetry,
   ScenarioConfig,
@@ -125,8 +129,54 @@ export function compactHistoryRuns(
   });
 }
 
+/** True when a persisted scene holds at least one usable value that differs from the defaults. */
+function hasCustomizedScene(rawScene: unknown): boolean {
+  if (!isPlainObject(rawScene)) return false;
+  return Object.entries(DEFAULT_SETTINGS.scene).some(([key, base]) => {
+    const value = rawScene[key];
+    // `deepMerge` discards values of another type, so they never reached the user's range.
+    if (typeof value !== typeof base) return false;
+    if (typeof value === 'string' && typeof base === 'string') {
+      return value.toLowerCase() !== base.toLowerCase();
+    }
+    return value !== base;
+  });
+}
+
+/**
+ * One-time v6 -> v7 theme migration. `raw` is the persisted JSON before defaults are merged in;
+ * afterwards a missing field can no longer be told apart from a saved one.
+ *
+ * v6 persisted `uiTheme: 'light'` for everybody on first mount, so it is not a deliberate choice.
+ * Once `themeSchemaVersion` is stamped, an explicit switch back to `'light'` is respected.
+ */
+function migrateThemeSettings(raw: unknown, merged: AppSettings): void {
+  if (!isPlainObject(raw)) return;
+  const rawDisplay = isPlainObject(raw.display) ? raw.display : {};
+  if (rawDisplay.themeSchemaVersion === DEFAULT_SETTINGS.display.themeSchemaVersion) return;
+
+  merged.display.syncSceneWithTheme = !hasCustomizedScene(raw.scene);
+  if (rawDisplay.uiTheme === 'light' || rawDisplay.uiTheme === undefined) {
+    merged.display.uiTheme = DEFAULT_SETTINGS.display.uiTheme;
+  }
+  merged.display.themeSchemaVersion = DEFAULT_SETTINGS.display.themeSchemaVersion;
+}
+
+/** Turns untrusted persisted or imported settings JSON into complete, valid v7 settings. */
+function hydrateSettings(raw: unknown): AppSettings {
+  const merged = deepMerge(
+    DEFAULT_SETTINGS as unknown as Record<string, unknown>,
+    raw,
+  ) as unknown as AppSettings;
+  migrateThemeSettings(raw, merged);
+  return sanitizeMergedSettings(merged);
+}
+
 function sanitizeMergedSettings(settings: AppSettings): AppSettings {
-  if (!isPreaimRouteId(settings.training.preaimRouteId)) {
+  if (!isUiThemeId(settings.display.uiTheme)) {
+    settings.display.uiTheme = DEFAULT_SETTINGS.display.uiTheme;
+  }
+  if (!isValidPreaimRouteId(settings.training.preaimRouteId)) {
     settings.training.preaimRouteId = DEFAULT_PREAIM_ROUTE_ID;
   }
   if (settings.training.preaimSpawnMode !== 'full' && settings.training.preaimSpawnMode !== 'random') {
@@ -144,12 +194,7 @@ function sanitizeMergedSettings(settings: AppSettings): AppSettings {
 }
 
 export function loadSettings(): AppSettings {
-  const saved = readJson<unknown>(KEYS.settings, null);
-  const merged = deepMerge(
-    DEFAULT_SETTINGS as unknown as Record<string, unknown>,
-    saved,
-  ) as unknown as AppSettings;
-  return sanitizeMergedSettings(merged);
+  return hydrateSettings(readJson<unknown>(KEYS.settings, null));
 }
 
 export function saveSettings(settings: AppSettings): StorageWriteResult {
@@ -221,9 +266,31 @@ export function saveCustomScenarios(scenarios: ScenarioConfig[]): StorageWriteRe
   return writeJson(KEYS.customScenarios, scenarios);
 }
 
-export function loadCustomPlaylists(): TrainingPlaylist[] {
-  const list = readJson<unknown>(KEYS.customPlaylists, []);
-  if (!Array.isArray(list)) return [];
+function clampFinite(value: unknown, min: number, max: number, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.max(min, Math.min(max, value));
+}
+
+function sanitizePlaylistItems(rawItems: readonly unknown[]): PlaylistItem[] {
+  const items: PlaylistItem[] = [];
+  for (const raw of rawItems) {
+    if (!isPlainObject(raw)) continue;
+    if (typeof raw.scenarioId !== 'string' || raw.scenarioId.trim() === '') continue;
+    const item: PlaylistItem = {
+      ...raw,
+      scenarioId: raw.scenarioId,
+      durationSec: clampFinite(raw.durationSec, 5, 600, 45),
+      reps: Math.round(clampFinite(raw.reps, 1, 20, 1)),
+    };
+    // An unknown route has no map pack to load; the step then uses the player's current route.
+    if (!isValidPreaimRouteId(raw.preaimRouteId)) delete item.preaimRouteId;
+    items.push(item);
+  }
+  return items;
+}
+
+/** Drops malformed items, and playlists left without any playable item. */
+function sanitizeCustomPlaylists(list: readonly unknown[]): TrainingPlaylist[] {
   return list
     .filter(
       (p): p is TrainingPlaylist =>
@@ -232,7 +299,13 @@ export function loadCustomPlaylists(): TrainingPlaylist[] {
         typeof p.name === 'string' &&
         Array.isArray(p.items),
     )
-    .map((p) => ({ ...p, builtIn: false }));
+    .map((p) => ({ ...p, builtIn: false, items: sanitizePlaylistItems(p.items) }))
+    .filter((p) => p.items.length > 0);
+}
+
+export function loadCustomPlaylists(): TrainingPlaylist[] {
+  const list = readJson<unknown>(KEYS.customPlaylists, []);
+  return Array.isArray(list) ? sanitizeCustomPlaylists(list) : [];
 }
 
 export function saveCustomPlaylists(playlists: TrainingPlaylist[]): StorageWriteResult {
@@ -407,34 +480,19 @@ export function validateAndParseFullBackup(raw: string): BackupParseResult {
     : [];
 
   const safePlaylists = Array.isArray(parsed.customPlaylists)
-    ? parsed.customPlaylists
-        .filter(
-          (p): p is TrainingPlaylist =>
-            isPlainObject(p) &&
-            typeof p.id === 'string' &&
-            typeof p.name === 'string' &&
-            Array.isArray(p.items),
-        )
-        .map((p) => ({ ...p, builtIn: false }))
+    ? sanitizeCustomPlaylists(parsed.customPlaylists)
     : [];
 
   const safeFavorites = Array.isArray(parsed.favorites)
     ? parsed.favorites.filter((x): x is string => typeof x === 'string')
     : [];
 
-  const mergedSettings = sanitizeMergedSettings(
-    deepMerge(
-      DEFAULT_SETTINGS as unknown as Record<string, unknown>,
-      parsed.settings,
-    ) as unknown as AppSettings,
-  );
-
   return {
     bundle: {
       version: 1,
       exportedAt:
         typeof parsed.exportedAt === 'string' ? parsed.exportedAt : new Date().toISOString(),
-      settings: mergedSettings,
+      settings: hydrateSettings(parsed.settings),
       history: safeHistory,
       customScenarios: safeScenarios,
       customPlaylists: safePlaylists,
@@ -447,14 +505,58 @@ export function parseFullBackup(raw: string): FullBackupBundle | null {
   return validateAndParseFullBackup(raw).bundle;
 }
 
+function toFiniteVec3(value: unknown): [number, number, number] | null {
+  if (!Array.isArray(value) || value.length !== 3) return null;
+  const [x, y, z] = value as unknown[];
+  return Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)
+    ? [x as number, y as number, z as number]
+    : null;
+}
+
+function isPreaimStance(value: unknown): value is PreaimStance {
+  return value === 'standing' || value === 'crouch' || value === 'head_glitch';
+}
+
+function nonEmptyText(value: unknown, fallback: string): string {
+  return (typeof value === 'string' && value.trim()) || fallback;
+}
+
+/** Keeps only angles that can be turned into route geometry without throwing. */
+function sanitizeCustomPreaimAngles(rawAngles: readonly unknown[]): CustomPreaimAngleInput[] {
+  const angles: CustomPreaimAngleInput[] = [];
+  for (const raw of rawAngles) {
+    if (!isPlainObject(raw) || !isPreaimStance(raw.stance)) continue;
+    const position = toFiniteVec3(raw.position);
+    const safePos = toFiniteVec3(raw.safePos);
+    const peekPos = toFiniteVec3(raw.peekPos);
+    if (!position || !safePos || !peekPos) continue;
+    const order = angles.length + 1;
+    angles.push({
+      calloutZh: nonEmptyText(raw.calloutZh, `自定义架点 ${order}`),
+      calloutEn: nonEmptyText(raw.calloutEn, `Custom Hold ${order}`),
+      stance: raw.stance,
+      position,
+      safePos,
+      peekPos,
+    });
+  }
+  return angles;
+}
+
 export function loadCustomPreaimOverlays(): Partial<Record<PreaimRouteId, CustomPreaimRouteOverlay>> {
   const raw = readJson<unknown>(KEYS.customPreaim, {});
   if (!isPlainObject(raw)) return {};
   const out: Partial<Record<PreaimRouteId, CustomPreaimRouteOverlay>> = {};
   for (const [k, v] of Object.entries(raw)) {
-    if (!isPreaimRouteId(k) || !isPlainObject(v) || !Array.isArray(v.angles)) continue;
-    if (v.angles.length === 0) continue;
-    out[k] = v as unknown as CustomPreaimRouteOverlay;
+    if (!isValidPreaimRouteId(k) || !isPlainObject(v) || !Array.isArray(v.angles)) continue;
+    const angles = sanitizeCustomPreaimAngles(v.angles);
+    if (angles.length === 0) continue;
+    out[k] = {
+      routeId: k,
+      name: nonEmptyText(v.name, `${k} Custom`),
+      angles,
+      updatedAt: clampFinite(v.updatedAt, 0, Number.MAX_SAFE_INTEGER, 0),
+    };
   }
   return out;
 }

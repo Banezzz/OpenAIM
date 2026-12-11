@@ -282,14 +282,68 @@ export function exportValorantCrosshairCode(p: CrosshairProfile): string {
   return parts.join(';');
 }
 
-export const PRO_CROSSHAIR_PRESETS: Array<{ name: string; code: string }> = [
-  { name: 'MsLab 青色十字', code: '0;P;c;8;u;6FFFE9FF;h;1;t;1;o;0.65;0t;2;0l;5;0o;3;0a;1;0f;0;1b;0' },
-  { name: 'TenZ 经典青', code: '0;P;c;5;h;0;0l;4;0o;2;0a;1;0f;0;1b;0' },
-  { name: 'ZmjjKK 康康点十字', code: '0;P;c;1;h;0;0l;3;0o;1;0a;1;0f;0;1b;0' },
-  { name: 'Demon1 极简白点', code: '0;P;c;0;h;1;t;1;o;1;d;1;z;2;a;1;0b;0;1b;0' },
-  { name: 'Aspas 细十字', code: '0;P;c;5;h;0;0t;1;0l;4;0o;1;0a;1;0f;0;1b;0' },
-  { name: 'f0rsakeN 动态框', code: '0;P;c;4;h;1;t;1;o;0.7;0l;3;0o;2;0a;1;0m;0;0f;0;1b;1;1l;2;1o;6;1a;0.45;1m;1;1f;1' },
-];
+export interface ProValorantCrosshairPreset {
+  id: string;
+  labelZh: string;
+  labelEn: string;
+  swatchHex: string;
+  code: string;
+}
+
+export const V6_PRO_VALORANT_CROSSHAIRS: readonly ProValorantCrosshairPreset[] = [
+  {
+    id: 'tenz',
+    labelZh: 'TenZ · 青色经典十字',
+    labelEn: 'TenZ · Classic Cyan Cross',
+    swatchHex: '#00FFFF',
+    code: '0;P;c;5;h;0;0l;4;0o;2;0a;1;0f;0;1b;0',
+  },
+  {
+    id: 'demon1',
+    labelZh: 'Demon1 · 极简白点/微十字',
+    labelEn: 'Demon1 · Minimal White Micro',
+    swatchHex: '#FFFFFF',
+    code: '0;P;c;0;h;1;t;1;o;1;d;0;0t;1;0l;3;0o;2;0a;1;0f;0;1b;0',
+  },
+  {
+    id: 'aspas',
+    labelZh: 'Aspas · 翠绿紧凑十字',
+    labelEn: 'Aspas · Emerald Tight Cross',
+    swatchHex: '#00FF00',
+    code: '0;P;c;1;h;0;0t;1;0l;4;0o;1;0a;1;0f;0;1b;0',
+  },
+  {
+    id: 'zmjjkk',
+    labelZh: 'ZmjjKK · 纯白锐利短十字',
+    labelEn: 'ZmjjKK · Sharp White Cross',
+    swatchHex: '#FFFFFF',
+    code: '0;P;c;0;h;0;0t;1;0l;3;0o;2;0a;1;0f;0;1b;0',
+  },
+  {
+    id: 'primmie',
+    labelZh: 'Primmie · 无外框微点',
+    labelEn: 'Primmie · Outlineless Micro Dot',
+    swatchHex: '#00FFFF',
+    code: '0;P;c;5;h;0;d;1;z;2;a;1;0b;0;1b;0',
+  },
+  {
+    id: 'f0rsaken',
+    labelZh: 'f0rsakeN · 黄色动态外框',
+    labelEn: 'f0rsakeN · Yellow Dynamic Frame',
+    swatchHex: '#FFFF00',
+    code: '0;P;c;4;h;1;t;1;o;0.7;0l;3;0o;2;0a;1;0m;0;0f;0;1b;1;1l;2;1o;6;1a;0.45;1m;1;1f;1',
+  },
+  {
+    id: 'mslab',
+    labelZh: 'MsLab · 青色描边十字',
+    labelEn: 'MsLab · Outlined Teal Cross',
+    swatchHex: '#6FFFE9',
+    code: '0;P;c;8;u;6FFFE9FF;h;1;t;1;o;0.65;0t;2;0l;5;0o;3;0a;1;0f;0;1b;0',
+  },
+] as const;
+
+export const PRO_CROSSHAIR_PRESETS: Array<{ name: string; code: string }> =
+  V6_PRO_VALORANT_CROSSHAIRS.map((p) => ({ name: p.labelZh, code: p.code }));
 
 function clamp(v: number, min: number, max: number): number {
   if (!Number.isFinite(v)) return min;

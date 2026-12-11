@@ -1,6 +1,6 @@
 [package]
 name = "openaim"
-version = "6.0.0"
+version = "7.0.0"
 description = "OpenAim — Free, open-source 3D FPS aim trainer & sensitivity blind tuner"
 authors = ["OpenAim Contributors"]
 license = "MIT"

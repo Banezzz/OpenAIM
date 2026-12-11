@@ -102,6 +102,9 @@ export const ALL_PREAIM_ROUTE_IDS: readonly PreaimRouteId[] = [
   'corrode-b-defense',
 ];
 
+export const DEFAULT_PREAIM_MAP_ID: PreaimMapId = 'ascent';
+export const DEFAULT_PREAIM_ROUTE_ID: PreaimRouteId = 'ascent-a-main';
+
 const VALID_PREAIM_ROUTE_ID_SET = new Set<string>(ALL_PREAIM_ROUTE_IDS);
 
 export function isValidPreaimRouteId(value: unknown): value is PreaimRouteId {
@@ -1266,4 +1269,135 @@ export function computeRouteCoverBoxes(route: PreaimMapRoute): AabbBox[] {
   }
   routeCover.set(route, boxes);
   return boxes.slice();
+}
+
+const RAD_TO_DEG = 180 / Math.PI;
+
+// ============================================================================
+// Pure Coordinate & Geometry Helpers
+// ============================================================================
+
+function wrapAngleDeg(angleDeg: number): number {
+  let a = (((angleDeg + 180) % 360) + 360) % 360 - 180;
+  if (a === -180) a = 180;
+  return Object.is(a, -0) ? 0 : a;
+}
+
+function normalizeZero(v: number): number {
+  return Math.abs(v) < 1e-12 ? 0 : v;
+}
+
+/**
+ * Returns vertical head center offset above defender base feet elevation for a given stance.
+ * Matches `TargetFactory` standing bot head (1.56m) and crouched head (1.08m).
+ */
+export function getDefenderHeadOffsetY(stance: PreaimStance): number {
+  return stance === 'crouch' ? PREAIM_BOT_CROUCH_HEAD_OFFSET : PREAIM_BOT_STANDING_HEAD_OFFSET;
+}
+
+/**
+ * Computes exact 3D world-space head center `{ x, y, z }` for a defender angle.
+ */
+export function getDefenderHeadPosition(angle: PreaimDefenderAngle): {
+  x: number;
+  y: number;
+  z: number;
+} {
+  return {
+    x: angle.position[0],
+    y: angle.position[1] + getDefenderHeadOffsetY(angle.stance),
+    z: angle.position[2],
+  };
+}
+
+/**
+ * Counts how many uncleared defender head positions currently have unobstructed line-of-sight
+ * to `eyePos`. Exposing >= 2 uncleared angles simultaneously flags an Over-Peek (`isOverPeek = true`).
+ */
+export function evaluateOverPeekExposure(
+  eyePos: Vec3Like,
+  activeAngles: ReadonlyArray<PreaimDefenderAngle & { readonly cleared?: boolean }>,
+  coverBoxes: readonly AabbLike[],
+): OverPeekEvaluation {
+  const exposedAngleIds: string[] = [];
+  for (let i = 0; i < activeAngles.length; i++) {
+    const angle = activeAngles[i];
+    if (angle.cleared === true) continue;
+    const headPos = getDefenderHeadPosition(angle);
+    if (hasLineOfSight(eyePos, headPos, coverBoxes)) {
+      exposedAngleIds.push(angle.id);
+    }
+  }
+  return {
+    exposedAngleIds,
+    count: exposedAngleIds.length,
+    isOverPeek: exposedAngleIds.length >= 2,
+  };
+}
+
+/**
+ * Decomposes 3D pre-aim crosshair offset at the instant line-of-sight opens into:
+ * - `totalDeg`: true 3D angular separation between camera forward ray and target head center,
+ * - `horizDeg`: signed horizontal yaw offset (+ = crosshair aimed right of target, - = left),
+ * - `vertDeg`: signed vertical head-line offset (+ = crosshair aimed above head-line, - = below).
+ *
+ * Matches `AimEngine` Three.js `'YXZ'` camera convention (`yaw = 0, pitch = 0` faces `-Z`).
+ */
+export function decomposePreaimError(
+  eyePos: Vec3Like,
+  yawRad: number,
+  pitchRad: number,
+  targetHeadPos: Vec3Like,
+): PreaimErrorDecomposition {
+  const eye = toVec3Obj(eyePos);
+  const target = toVec3Obj(targetHeadPos);
+
+  const dx = target.x - eye.x;
+  const dy = target.y - eye.y;
+  const dz = target.z - eye.z;
+  const horizDist = Math.hypot(dx, dz);
+  const dist3d = Math.hypot(dx, dy, dz);
+
+  if (dist3d < 1e-6) {
+    return { totalDeg: 0, horizDeg: 0, vertDeg: 0 };
+  }
+
+  const targetYawDeg = Math.atan2(-dx, -dz) * RAD_TO_DEG;
+  const targetPitchDeg = Math.atan2(dy, Math.max(1e-6, horizDist)) * RAD_TO_DEG;
+
+  const cosP = Math.cos(pitchRad);
+  const sinP = Math.sin(pitchRad);
+  const fwdX = -Math.sin(yawRad) * cosP;
+  const fwdY = sinP;
+  const fwdZ = -Math.cos(yawRad) * cosP;
+
+  const dot = Math.max(-1, Math.min(1, (fwdX * dx + fwdY * dy + fwdZ * dz) / dist3d));
+  const totalDeg = normalizeZero(Math.acos(dot) * RAD_TO_DEG);
+  const horizDeg = normalizeZero(wrapAngleDeg(targetYawDeg - yawRad * RAD_TO_DEG));
+  const vertDeg = normalizeZero(pitchRad * RAD_TO_DEG - targetPitchDeg);
+
+  return {
+    totalDeg,
+    horizDeg,
+    vertDeg,
+  };
+}
+
+/**
+ * Computes ideal camera `(yawRad, pitchRad)` from `eyePos` directly onto `targetPos`.
+ */
+export function computeIdealAimAnglesRad(
+  eyePos: Vec3Like,
+  targetPos: Vec3Like,
+): { yawRad: number; pitchRad: number } {
+  const eye = toVec3Obj(eyePos);
+  const target = toVec3Obj(targetPos);
+  const dx = target.x - eye.x;
+  const dy = target.y - eye.y;
+  const dz = target.z - eye.z;
+  const horiz = Math.hypot(dx, dz);
+  return {
+    yawRad: Math.atan2(-dx, -dz),
+    pitchRad: Math.atan2(dy, Math.max(1e-6, horiz)),
+  };
 }
