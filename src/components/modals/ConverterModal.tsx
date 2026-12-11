@@ -11,6 +11,7 @@ import {
 } from '../../core/sensitivity';
 import type { AppSettings, GameId } from '../../core/types';
 import { ModalShell } from '../common/ModalShell';
+import { formatGameName } from './modalLocale';
 
 export interface ConverterModalProps {
   open: boolean;
@@ -131,6 +132,7 @@ export function ConverterModal({
   const isEn = settings.display.language === 'en-US';
   return (
     <ModalShell
+      lang={settings.display.language}
       open={open}
       onClose={onClose}
       darkHeader
@@ -190,7 +192,9 @@ export function ConverterModal({
                 >
                   {GAME_ORDER.map((id) => (
                     <option key={id} value={id}>
-                      {GAME_PRESETS[id].name}（{GAME_PRESETS[id].shortName}）
+                      {isEn
+                        ? formatGameName(id, true)
+                        : `${GAME_PRESETS[id].name}（${GAME_PRESETS[id].shortName}）`}
                     </option>
                   ))}
                 </select>
@@ -413,7 +417,7 @@ export function ConverterModal({
                       <td className="py-2.5 px-4">
                         <div className="flex items-center gap-2">
                           <span className="font-bold text-[var(--text-primary)]">
-                            {isEn ? preset.shortName : preset.name}
+                            {formatGameName(id, isEn)}
                           </span>
                           {isSource && (
                             <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-secondary)]">

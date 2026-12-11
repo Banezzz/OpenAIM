@@ -1,28 +1,37 @@
 const CACHE_NAME = 'openaim-shell-v7';
 const APP_SHELL = ['/manifest.webmanifest', '/icon.svg'];
 
-// `activate` deletes the previous release's cache, so this one must be able to start the app on its
-// own. `index.html` names the hashed entry bundles it needs; the lazy map packs are not among them.
-// Any failure rejects the install, which keeps the previous worker and its complete cache.
-async function precacheShell() {
-  const cache = await caches.open(CACHE_NAME);
-  const index = await fetch(new Request('/index.html', { cache: 'reload' }));
-  if (!index.ok || !isHtml(index)) throw new Error(`Cannot precache /index.html (${index.status})`);
-  const html = await index.clone().text();
+// Stores a document only after everything it needs to start, so a cached document always has its
+// bundles next to it. `index.html` names the hashed entry bundles; the lazy map packs are not among
+// them. Any failure rejects before the cached document changes, which keeps the previous release.
+async function cacheHtmlWithEntryAssets(cache, htmlResponse, extraPaths = []) {
+  const html = await htmlResponse.clone().text();
   const assets = html.match(/\/assets\/[^"'\s>]+/g) ?? [];
 
   await Promise.all(
-    [...new Set([...APP_SHELL, ...assets])].map(async (path) => {
-      // Hashed bundles are immutable, so the copy the page has just downloaded can be reused.
-      const cacheMode = path.startsWith('/assets/') ? 'default' : 'reload';
-      const res = await fetch(new Request(path, { cache: cacheMode }));
-      if (!res.ok || isHtml(res)) throw new Error(`Cannot precache ${path} (${res.status})`);
+    [...new Set([...extraPaths, ...assets])].map(async (path) => {
+      // Hashed bundles are immutable: a cached copy, or the one the page just downloaded, is current.
+      const isHashed = path.startsWith('/assets/');
+      if (isHashed) {
+        const existing = await cache.match(path);
+        if (existing && !isHtml(existing)) return;
+      }
+      const res = await fetch(new Request(path, { cache: isHashed ? 'default' : 'reload' }));
+      if (!res.ok || isHtml(res)) throw new Error(`Cannot cache ${path} (${res.status})`);
       await cache.put(path, res);
     }),
   );
-  // Written last: a cached document always has its bundles next to it.
-  await cache.put('/', index.clone());
-  await cache.put('/index.html', index);
+  await cache.put('/', htmlResponse.clone());
+  await cache.put('/index.html', htmlResponse);
+}
+
+// `activate` deletes the previous release's cache, so this one must be able to start the app on its
+// own. A failure rejects the install, which keeps the previous worker and its complete cache.
+async function precacheShell() {
+  const cache = await caches.open(CACHE_NAME);
+  const index = await fetch(new Request('/index.html', { cache: 'reload' }));
+  if (!index.ok || !isHtml(index)) throw new Error(`Cannot cache /index.html (${index.status})`);
+  await cacheHtmlWithEntryAssets(cache, index, APP_SHELL);
 }
 
 self.addEventListener('install', (event) => {
@@ -65,7 +74,12 @@ async function respondWithShell(event) {
     const res = await fetch(event.request);
     if (res.status === 200 && isHtml(res)) {
       const clone = res.clone();
-      event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', clone)));
+      event.waitUntil(
+        caches
+          .open(CACHE_NAME)
+          .then((cache) => cacheHtmlWithEntryAssets(cache, clone))
+          .catch(() => {}),
+      );
     }
     return res;
   } catch (err) {

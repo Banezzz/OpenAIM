@@ -15,12 +15,26 @@ if [ -d "/opt/homebrew/opt/node@22/bin" ]; then
   export PATH="/opt/homebrew/opt/node@22/bin:${PATH}"
 fi
 
+# Built outside the repository, so that concurrent runs and local builds never share an output directory.
+LOCAL_DIST="$(mktemp -d "${TMPDIR:-/tmp}/openaim-dist.XXXXXX")"
+trap 'rm -rf "${LOCAL_DIST}"' EXIT
+
 cd "${ROOT_DIR}"
-pnpm build
-[ -s "${ROOT_DIR}/dist/index.html" ] || { echo "Build produced no dist/index.html" >&2; exit 1; }
+./node_modules/.bin/tsc -b
+./node_modules/.bin/vite build --outDir "${LOCAL_DIST}" --emptyOutDir
+
+[ -s "${LOCAL_DIST}/index.html" ] || { echo "Build produced no index.html" >&2; exit 1; }
+# Map packs are loaded on demand, so index.html does not reference them.
+for pack_num in 1 2 3 4 5; do
+  pack_found=0
+  for file in "${LOCAL_DIST}/assets/preaim-pack-${pack_num}-"*.js; do
+    if [ -s "${file}" ]; then pack_found=1; fi
+  done
+  [ "${pack_found}" -eq 1 ] || { echo "Build produced no map pack ${pack_num}" >&2; exit 1; }
+done
 
 ssh "${HOST}" "mkdir -p '${REMOTE_DIR}' && mkdir '${STAGE_DIR}'"
-COPYFILE_DISABLE=1 tar -C "${ROOT_DIR}/dist" -cf - . \
+COPYFILE_DISABLE=1 tar -C "${LOCAL_DIST}" -cf - . \
   | ssh "${HOST}" "tar --warning=no-unknown-keyword -C '${STAGE_DIR}' -xf -"
 
 ssh "${HOST}" "mkdir '${STAGE_DIR}/.config'"
@@ -30,6 +44,8 @@ scp -q "${SCRIPT_DIR}/nginx.conf" "${SCRIPT_DIR}/docker-compose.yml" "${HOST}:${
 # for 14 days so tabs opened on an earlier release can still lazy-load them. The 14 days start when a
 # chunk leaves the live release, not when it was built: release-assets.txt lists the live release's
 # own chunks, and only those are re-stamped.
+# The previous release stays on disk until the new one has passed its checks, and any earlier failure
+# puts it back.
 ssh "${HOST}" "sh -s -- '${REMOTE_DIR}' '${RUN_ID}' '${LOCAL_PORT}'" <<'REMOTE'
 set -eu
 REMOTE_DIR="$1"
@@ -39,13 +55,58 @@ cd "${REMOTE_DIR}"
 # Relative from here on, so that DEPLOY_DIR may be relative to the SSH home directory
 STAGE_DIR=".dist.stage.${RUN_ID}"
 OLD_DIR="dist.old.${RUN_ID}"
+FAILED_DIR="dist.failed.${RUN_ID}"
+BACKUP_CFG=".config.old.${RUN_ID}"
 LOCK_DIR=""
+CONFIG_SAVED=0
+SWAPPED=0
+DEPLOY_OK=0
+
+# Puts back exactly the configuration files that existed before this run.
+restore_config() {
+  for name in nginx.conf docker-compose.yml release-assets.txt; do
+    if [ -f "${BACKUP_CFG}/${name}" ]; then
+      mv -f "${BACKUP_CFG}/${name}" "${name}"
+    else
+      rm -f "${name}"
+    fi
+  done
+}
+
+# A container that was not recreated still has the previous directory mounted, whatever its name is.
+# That directory must therefore be renamed back, never copied or emptied.
+roll_back() {
+  if [ -d "${OLD_DIR}" ]; then
+    echo "Deploy failed, restoring the previous release" >&2
+    if [ -d dist ]; then mv dist "${FAILED_DIR}"; fi
+    if [ -e dist ] || ! mv "${OLD_DIR}" dist; then
+      echo "Could not restore dist. See ${OLD_DIR} and ${BACKUP_CFG} in ${REMOTE_DIR}" >&2
+      return 1
+    fi
+  elif [ "${SWAPPED}" -eq 1 ]; then
+    # First deploy: there is no previous release to return to.
+    return 0
+  fi
+  if [ "${CONFIG_SAVED}" -eq 1 ]; then restore_config; fi
+  if [ "${SWAPPED}" -eq 1 ]; then
+    # The container may already have been recreated on top of the failed release.
+    docker compose up -d --force-recreate </dev/null 9>&- >/dev/null 2>&1 \
+      || echo "Could not recreate the container for the previous release" >&2
+  fi
+  rm -rf "${FAILED_DIR}"
+}
 
 cleanup() {
-  # Interrupted between the two renames: put the previous release back.
-  if [ ! -d dist ] && [ -d "${OLD_DIR}" ]; then mv "${OLD_DIR}" dist; fi
-  rm -rf "${STAGE_DIR}" "${OLD_DIR}"
-  if [ -n "${LOCK_DIR}" ]; then rmdir "${LOCK_DIR}" 2>/dev/null || true; fi
+  # A rollback must run to its end, even if a step fails or the connection drops.
+  set +e
+  trap '' HUP INT TERM PIPE
+  rm -rf "${STAGE_DIR}"
+  if [ "${DEPLOY_OK}" -eq 1 ]; then
+    rm -rf "${OLD_DIR}" "${BACKUP_CFG}"
+  elif roll_back; then
+    rm -rf "${BACKUP_CFG}"
+  fi
+  if [ -n "${LOCK_DIR}" ]; then rmdir "${LOCK_DIR}" 2>/dev/null; fi
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
@@ -72,9 +133,20 @@ verify_stage() {
     echo "Staged release has no index.html" >&2
     exit 1
   fi
-  for asset in $(grep -o '/assets/[^"]*' "${STAGE_DIR}/index.html"); do
+  for asset in $(grep -o '/assets/[^"'\''[:space:]>]*' "${STAGE_DIR}/index.html"); do
     if [ ! -s "${STAGE_DIR}${asset}" ]; then
       echo "Staged release is missing ${asset}" >&2
+      exit 1
+    fi
+  done
+  # Map packs are loaded on demand, so index.html does not reference them.
+  for pack_num in 1 2 3 4 5; do
+    pack_found=0
+    for file in "${STAGE_DIR}/assets/preaim-pack-${pack_num}-"*.js; do
+      if [ -s "${file}" ]; then pack_found=1; fi
+    done
+    if [ "${pack_found}" -eq 0 ]; then
+      echo "Staged release is missing map pack ${pack_num}" >&2
       exit 1
     fi
   done
@@ -97,17 +169,24 @@ if [ -d dist/assets ]; then
 fi
 verify_stage
 
+mkdir "${BACKUP_CFG}"
+for name in nginx.conf docker-compose.yml release-assets.txt; do
+  if [ -f "${name}" ]; then cp -p "${name}" "${BACKUP_CFG}/${name}"; fi
+done
+CONFIG_SAVED=1
+
 mv "${STAGE_DIR}/.config/nginx.conf" nginx.conf
 mv "${STAGE_DIR}/.config/docker-compose.yml" docker-compose.yml
 rmdir "${STAGE_DIR}/.config"
 if [ -d dist ]; then mv dist "${OLD_DIR}"; fi
 mv "${STAGE_DIR}" dist
+SWAPPED=1
 mv dist/.release-assets.txt release-assets.txt
 # Uploads abandoned by runs that died before they reached this script
 find . -maxdepth 1 -type d -name '.dist.stage.*' -mtime +1 -exec rm -rf {} +
 
-# The running container keeps serving the old directory until it is recreated, so that directory is
-# only removed afterwards, by `cleanup`.
+# The running container keeps serving the old directory until it is recreated, so `cleanup` removes
+# that directory only once the new release has passed the checks below.
 # stdin carries this script and fd 9 the lock, so the child must inherit neither.
 docker compose up -d --force-recreate </dev/null 9>&-
 
@@ -122,6 +201,7 @@ until curl -fsS "${base}/healthz" >/dev/null && curl -fsS "${base}/" | grep -q '
   fi
   sleep 1
 done
+DEPLOY_OK=1
 REMOTE
 
 echo "Deployed to ${HOST}:${REMOTE_DIR} (loopback 127.0.0.1:${LOCAL_PORT})"

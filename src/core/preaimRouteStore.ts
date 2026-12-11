@@ -35,6 +35,12 @@ export function registerPreaimRoutes(routes: readonly PreaimMapRoute[]): void {
   }
 }
 
+/** Forgets every registered route, so that a test does not depend on the tests that ran before it. */
+export function __resetPreaimRouteStoreForTests(): void {
+  loadedRoutes.clear();
+  effectiveRoutes = new WeakMap();
+}
+
 export function isPreaimRouteLoaded(routeId: PreaimRouteId): boolean {
   return loadedRoutes.has(routeId);
 }

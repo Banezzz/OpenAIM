@@ -541,8 +541,9 @@ export function ViewportHud({
         )
       : 0;
 
-  const restartKey = formatKeyCode(settings.controls.keybinds.restart);
-  const moveKeys = `${formatKeyCode(settings.controls.keybinds.forward)}${formatKeyCode(settings.controls.keybinds.left)}${formatKeyCode(settings.controls.keybinds.backward)}${formatKeyCode(settings.controls.keybinds.right)}`;
+  const restartKey = formatKeyCode(settings.controls.keybinds.restart, lang);
+  const { forward, left, backward, right } = settings.controls.keybinds;
+  const moveKeys = [forward, left, backward, right].map((code) => formatKeyCode(code, lang)).join('');
 
   const speedPct = clamp((hud.playerSpeed / 6.2) * 100, 0, 100);
   const warningDir = hud.flashState.warningDir;

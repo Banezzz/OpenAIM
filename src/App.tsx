@@ -869,15 +869,21 @@ export default function App(): React.ReactElement {
     }
   }, [activeScenario, applyStandardOverrides, isInTimedSession]);
 
-  // Load the map pack of the selected route. Must run after the settings and scenario syncs above.
-  const activePlaylistStep =
+  // What the player actually gets: the overrides of the active playlist step, then the settings.
+  const currentPlaylistStep =
     activePlaylist && !activePlaylist.completed
       ? activePlaylist.expandedQueue[activePlaylist.currentIndex]
       : undefined;
-  const effectivePreaimRouteId: PreaimRouteId =
-    (activePlaylistStep?.scenarioId === activeScenario.id
-      ? activePlaylistStep.preaimRouteId
-      : undefined) ?? settings.training.preaimRouteId;
+  const activePlaylistStep =
+    currentPlaylistStep?.scenarioId === activeScenario.id ? currentPlaylistStep : undefined;
+  const effectivePreaimRouteId =
+    activePlaylistStep?.preaimRouteId ?? settings.training.preaimRouteId;
+  const effectivePreaimSpawnMode =
+    activePlaylistStep?.preaimSpawnMode ?? settings.training.preaimSpawnMode;
+  const effectivePreaimThreatLevel =
+    activePlaylistStep?.preaimThreatLevel ?? settings.training.preaimThreatLevel ?? 'off';
+
+  // Load the map pack of the selected route. Must run after the settings and scenario syncs above.
   useEffect(() => {
     if (activeScenario.arena === 'preaim_corridor') {
       ensureRouteReady(effectivePreaimRouteId);
@@ -1588,7 +1594,10 @@ export default function App(): React.ReactElement {
           );
           return;
         }
-        setSettings({ ...bundle.settings, onboardingDone: true });
+        const nextSettings: AppSettings = { ...bundle.settings, onboardingDone: true };
+        // `notify` below must already use the imported language, before the next render.
+        settingsRef.current = nextSettings;
+        setSettings(nextSettings);
         setHistory(bundle.history);
         setCustomScenarios(bundle.customScenarios);
         setCustomPlaylists(bundle.customPlaylists);
@@ -1606,6 +1615,7 @@ export default function App(): React.ReactElement {
   const handleResetAllData = useCallback(() => {
     clearAllLocalData();
     const fresh: AppSettings = { ...structuredClone(DEFAULT_SETTINGS), onboardingDone: true };
+    settingsRef.current = fresh; // As above: the toast uses the language after the reset
     setSettings(fresh);
     setHistory([]);
     setCustomScenarios([]);
@@ -2257,10 +2267,12 @@ export default function App(): React.ReactElement {
             onExportBackup={handleExportBackup}
             onExportCsv={handleExportCsv}
             onImportBackup={handleImportBackup}
+            activePreaimRouteId={effectivePreaimRouteId}
+            activePreaimSpawnMode={effectivePreaimSpawnMode}
+            threatLevel={effectivePreaimThreatLevel}
             onSelectPreaimRoute={selectPreaimRoute}
             onTogglePreaimTeaching={togglePreaimTeaching}
             onTogglePreaimSpawnMode={togglePreaimSpawnMode}
-            threatLevel={settings.training.preaimThreatLevel ?? 'off'}
             onChangePreaimThreatLevel={changePreaimThreatLevel}
             preaimCheckpointIndex={preaimCheckpointIndex}
             preaimFocusAngleIds={preaimFocusAngleIds}

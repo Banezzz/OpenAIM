@@ -26,10 +26,10 @@ import type {
   WeaponId,
   WeaponSpec,
 } from '../../../core/types';
+import { formatKeyCode } from '../../../core/keyLabels';
 import {
   formatGameBadge,
   formatGameName,
-  formatKeyLabel,
   formatWeaponName,
   resolveModalLang,
 } from '../modalLocale';
@@ -589,7 +589,7 @@ export function ControlsTab({
                         : 'bg-[var(--bg-subtle)] text-[var(--text-muted)] border-dashed border-[var(--border-strong)]'
                   }`}
                 >
-                  {isCapturing ? (isEn ? 'Press a key...' : '请按键...') : formatKeyLabel(code, isEn)}
+                  {isCapturing ? (isEn ? 'Press a key...' : '请按键...') : formatKeyCode(code, isEn ? 'en-US' : 'zh-CN')}
                 </button>
               </div>
             );

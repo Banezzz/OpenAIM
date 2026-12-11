@@ -1,11 +1,20 @@
 import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_SETTINGS } from '../../core/defaults';
-import { ensurePreaimRouteLoaded } from '../../core/preaimPackLoader';
+import { FLASH_AGENT_SPECS } from '../../core/flashMath';
+import {
+  __resetPreaimPackLoaderForTests,
+  ensurePreaimRouteLoaded,
+} from '../../core/preaimPackLoader';
 import { getAllLoadedPreaimRoutes, getLoadedPreaimRoute } from '../../core/preaimRouteStore';
 import { PREAIM_BIOMES, PREAIM_STANDARD_GREYBOX, type PreaimRouteId } from '../../core/preaimTypes';
 import { BUILTIN_SCENARIOS } from '../../core/scenarios';
-import type { AppSettings, LiveHudSnapshot, RunTelemetry } from '../../core/types';
+import type {
+  AppSettings,
+  FlashAgentType,
+  LiveHudSnapshot,
+  RunTelemetry,
+} from '../../core/types';
 import { AimEngine } from '../AimEngine';
 import type { SceneBuilder } from '../SceneBuilder';
 
@@ -37,6 +46,8 @@ function makeElement(): Record<string, unknown> {
 }
 
 beforeEach(() => {
+  // Every test starts without any map pack and loads the ones it needs, so the order is irrelevant.
+  __resetPreaimPackLoaderForTests();
   clockMs = 1_000;
   frame = null;
   lockRequests = 0;
@@ -92,6 +103,9 @@ interface EngineInternals {
     };
   }>;
   audio: { updateSettings: (settings: unknown) => void };
+  viewmodel: { triggerReload: () => void };
+  spawnFlashOrb: () => void;
+  clearActiveFlash: () => void;
   createWebGLRenderer: (antialias: boolean) => unknown;
   rebuildRenderer: (antialias: boolean) => void;
   handleKeyDown: (e: Partial<KeyboardEvent>) => void;
@@ -126,8 +140,6 @@ function mount(scenarioId: string, routeId: PreaimRouteId = 'ascent-a-main') {
   };
 }
 
-// Loaded packs stay registered for the whole file. Tests that need one load it themselves, so that each
-// also passes alone; tests that need a pack to be missing use a route no earlier test has loaded.
 describe('Pre-Aim corridor with lazily loaded map packs', () => {
   it('runs a range scenario without any pack and without claiming to load one', () => {
     const { engine, hud, internals } = mount('four-target');
@@ -351,6 +363,35 @@ describe('viewport and scene preview', () => {
   });
 });
 
+describe('flash warning', () => {
+  it.each([
+    ['en-US', /^[\x20-\x7e]+$/],
+    ['zh-CN', /[\u4e00-\u9fff]|K\/O/],
+  ] as const)('names every flash type in %s', (language, expected) => {
+    const { engine, settings, hud, internals } = mount('four-target');
+    settings.display.language = language;
+    settings.flash.enabled = true;
+    engine.updateSettings(settings);
+    engine.start();
+    tick(5);
+    const labels = new Set<string>();
+    for (const agent of Object.keys(FLASH_AGENT_SPECS) as FlashAgentType[]) {
+      settings.flash.agentFlashes = Object.fromEntries(
+        Object.keys(FLASH_AGENT_SPECS).map((id) => [id, id === agent]),
+      ) as Record<FlashAgentType, boolean>;
+      engine.updateSettings(settings);
+      internals.spawnFlashOrb();
+      tick(1);
+      const label = hud().flashState.warningLabel;
+      expect(label, agent).toMatch(expected);
+      labels.add(label!);
+      internals.clearActiveFlash();
+    }
+    expect(labels.size).toBe(6);
+    engine.dispose();
+  });
+});
+
 describe('keyboard chords', () => {
   function press(internals: EngineInternals, over: Partial<KeyboardEvent>) {
     const preventDefault = vi.fn();
@@ -391,11 +432,38 @@ describe('keyboard chords', () => {
     engine.dispose();
   });
 
-  it('neither restarts nor reloads the page on Ctrl+R while crouching in a live run', () => {
+  it('restarts while crouching with Ctrl, and leaves Cmd+R and the paused Ctrl+R alone', () => {
     const { engine, hud, internals, restart } = startWithRestartBind('KeyR');
-    expect(press(internals, { code: 'KeyR', ctrlKey: true })).toHaveBeenCalled();
+    // Cmd is no movement key, but the page must still survive it in a live run.
+    expect(press(internals, { code: 'KeyR', metaKey: true })).toHaveBeenCalled();
     expect(restart).not.toHaveBeenCalled();
+    expect(press(internals, { code: 'KeyR', ctrlKey: true })).toHaveBeenCalled();
+    expect(restart).toHaveBeenCalledTimes(1);
+
+    engine.pause();
+    expect(hud().phase).toBe('paused');
+    expect(press(internals, { code: 'KeyR', ctrlKey: true })).not.toHaveBeenCalled();
+    expect(restart).toHaveBeenCalledTimes(1);
+    engine.dispose();
+  });
+
+  it('never reloads the page on Ctrl+R in a live run, whatever Restart is bound to', () => {
+    const { engine, hud, internals, restart } = startWithRestartBind('KeyK');
+    for (const mod of [{ ctrlKey: true }, { metaKey: true }]) {
+      for (const repeat of [false, true]) {
+        expect(press(internals, { code: 'KeyR', repeat, ...mod })).toHaveBeenCalled();
+      }
+    }
+    expect(restart).not.toHaveBeenCalled();
+    engine.restart();
     expect(hud().phase).toBe('running');
+    engine.dispose();
+  });
+
+  it('does not restart again while the key repeats', () => {
+    const { engine, internals, restart } = startWithRestartBind('KeyR');
+    expect(press(internals, { code: 'KeyR', ctrlKey: true, repeat: true })).toHaveBeenCalled();
+    expect(restart).not.toHaveBeenCalled();
     engine.dispose();
   });
 
@@ -403,10 +471,37 @@ describe('keyboard chords', () => {
     const { engine, internals, restart } = startWithRestartBind('AltLeft');
     press(internals, { code: 'AltLeft', altKey: true });
     expect(restart).toHaveBeenCalledTimes(1);
+    tick(5);
+    press(internals, { code: 'AltLeft', altKey: true, ctrlKey: true });
+    expect(restart).toHaveBeenCalledTimes(2);
     engine.dispose();
   });
 
-  it('records custom Pre-Aim steps only for plain B / N / M', async () => {
+  it('reloads and switches weapons while crouching, but not for a foreign chord', () => {
+    const { engine, settings, hud, internals } = startWithRestartBind('KeyR');
+    const reload = vi.spyOn(internals.viewmodel, 'triggerReload');
+    expect(settings.controls.keybinds).toMatchObject({ crouch: 'ControlLeft', reload: 'KeyG' });
+    press(internals, { code: 'KeyG', ctrlKey: true });
+    expect(reload).toHaveBeenCalledTimes(1);
+    press(internals, { code: 'Digit3', ctrlKey: true });
+    tick(1);
+    expect(hud().activeSlot).toBe('melee');
+
+    settings.controls.keybinds.crouch = 'KeyC';
+    engine.updateSettings(settings);
+    for (const mod of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
+      press(internals, { code: 'KeyG', ...mod });
+      press(internals, { code: 'Digit1', ...mod });
+    }
+    tick(1);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(hud().activeSlot).toBe('melee');
+    press(internals, { code: 'KeyG' });
+    expect(reload).toHaveBeenCalledTimes(2);
+    engine.dispose();
+  });
+
+  it('leaves B / N / M chords to the browser while the recorder is off', async () => {
     await ensurePreaimRouteLoaded('split-a-attack');
     const { engine, internals } = mount('preaim-peek', 'split-a-attack');
     const record = vi.spyOn(engine, 'recordCustomPreaimStep');
@@ -416,6 +511,38 @@ describe('keyboard chords', () => {
     }
     expect(record).not.toHaveBeenCalled();
     press(internals, { code: 'KeyB' });
+    expect(record).toHaveBeenCalledWith('bot');
+
+    engine.start();
+    tick(5);
+    engine.pause();
+    record.mockClear();
+    press(internals, { code: 'KeyB', ctrlKey: true });
+    expect(record).not.toHaveBeenCalled();
+    engine.dispose();
+  });
+
+  it('records a crouched angle with the default Ctrl crouch key', async () => {
+    await ensurePreaimRouteLoaded('split-a-attack');
+    const { engine, hud, internals } = mount('preaim-peek', 'split-a-attack');
+    engine.togglePreaimRecorder(true);
+    press(internals, { code: 'ControlLeft', ctrlKey: true });
+    expect(press(internals, { code: 'KeyB', ctrlKey: true })).toHaveBeenCalled();
+    expect(hud().preaimState?.recorderDraft).toMatchObject({ active: true, stance: 'crouch' });
+    expect(hud().preaimState?.recorderDraft?.botPos).toBeTruthy();
+    const record = vi.spyOn(engine, 'recordCustomPreaimStep');
+    press(internals, { code: 'KeyN', metaKey: true, ctrlKey: true });
+    expect(record).not.toHaveBeenCalled();
+    press(internals, { code: 'KeyN', ctrlKey: true });
+    press(internals, { code: 'KeyM', ctrlKey: true });
+    expect(record.mock.results.at(-1)?.value).toMatchObject({ stance: 'crouch' });
+    engine.togglePreaimRecorder(false);
+
+    engine.start();
+    tick(5);
+    expect(hud().phase).toBe('running');
+    record.mockClear();
+    press(internals, { code: 'KeyB', ctrlKey: true });
     expect(record).toHaveBeenCalledWith('bot');
     engine.dispose();
   });

@@ -1503,6 +1503,7 @@ function TunerModalInner({
 
   return (
     <ModalShell
+      lang={settings.display.language}
       open={open}
       onClose={onClose}
       darkHeader

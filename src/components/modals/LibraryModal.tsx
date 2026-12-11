@@ -160,16 +160,31 @@ function LibraryModalInner({
         const parsed: unknown = JSON.parse(String(reader.result ?? ''));
         const sanitized = sanitizeSharedScenario(parsed);
         if (!sanitized) {
-          setImportNotice({ ok: false, text: 'JSON 缺少有效的项目名称或格式不正确。' });
+          setImportNotice({
+            ok: false,
+            text: isEn
+              ? 'The JSON has no valid drill name or is not a drill.'
+              : 'JSON 缺少有效的项目名称或格式不正确。',
+          });
           return;
         }
         onImportScenarioJson(sanitized);
         setSelectedId(sanitized.id);
         setCategory('自定义');
         setPage(1);
-        setImportNotice({ ok: true, text: `已导入自定义项目「${sanitized.name}」` });
+        setImportNotice({
+          ok: true,
+          text: isEn
+            ? `Imported custom drill "${sanitized.name}"`
+            : `已导入自定义项目「${sanitized.name}」`,
+        });
       } catch {
-        setImportNotice({ ok: false, text: '无法解析该 JSON 文件，请检查语法格式。' });
+        setImportNotice({
+          ok: false,
+          text: isEn
+            ? 'Could not parse this JSON file. Check its syntax.'
+            : '无法解析该 JSON 文件，请检查语法格式。',
+        });
       }
     };
     reader.readAsText(file, 'utf-8');
@@ -282,6 +297,7 @@ function LibraryModalInner({
 
   return (
     <ModalShell
+      lang={lang}
       open={open}
       onClose={onClose}
       darkHeader
@@ -356,7 +372,7 @@ function LibraryModalInner({
               {query ? (
                 <button
                   type="button"
-                  aria-label="清空搜索"
+                  aria-label={isEn ? 'Clear search' : '清空搜索'}
                   onClick={() => {
                     setQuery('');
                     setPage(1);
@@ -475,11 +491,17 @@ function LibraryModalInner({
         {/* 4-Column Card Grid */}
         {pageItems.length === 0 ? (
           <div className="py-16 rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-card)] flex flex-col items-center justify-center gap-2 text-center">
-            <div className="text-sm font-bold text-[var(--text-primary)]">没有匹配的训练项目</div>
+            <div className="text-sm font-bold text-[var(--text-primary)]">
+              {isEn ? 'No matching drills' : '没有匹配的训练项目'}
+            </div>
             <p className="text-xs text-[var(--text-muted)]">
               {category === '自定义'
-                ? '你还没有自定义项目，可以点击左下角「新建自定义项目」或导入 JSON。'
-                : '尝试切换分类、清空搜索词或开启「显示急停项目」。'}
+                ? isEn
+                  ? 'You have no custom drills yet. Use "New Custom Drill" at the bottom left or import a JSON file.'
+                  : '你还没有自定义项目，可以点击左下角「新建自定义项目」或导入 JSON。'
+                : isEn
+                  ? 'Try another category, clear the search, or turn on "Show Strafe Drills".'
+                  : '尝试切换分类、清空搜索词或开启「显示急停项目」。'}
             </p>
             <button
               type="button"
@@ -492,7 +514,7 @@ function LibraryModalInner({
               }}
               className="mt-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[var(--bg-subtle)] text-[var(--text-primary)] hover:bg-[var(--border-main)] cursor-pointer"
             >
-              重置筛选条件
+              {isEn ? 'Reset Filters' : '重置筛选条件'}
             </button>
           </div>
         ) : (
@@ -526,6 +548,7 @@ function LibraryModalInner({
                   {/* Animated Preview Header */}
                   <div className="relative bg-[var(--bg-range)] overflow-hidden">
                     <ScenarioPreviewCanvas
+                      lang={lang}
                       scenario={s}
                       sceneSettings={sceneSettings}
                       animate={isHovered}
@@ -550,7 +573,15 @@ function LibraryModalInner({
                     {/* Top-right favorite star */}
                     <button
                       type="button"
-                      aria-label={isFav ? '取消收藏' : '收藏项目'}
+                      aria-label={
+                        isEn
+                          ? isFav
+                            ? 'Remove from favorites'
+                            : 'Add to favorites'
+                          : isFav
+                            ? '取消收藏'
+                            : '收藏项目'
+                      }
                       onClick={(e) => {
                         e.stopPropagation();
                         onToggleFavorite(s.id);

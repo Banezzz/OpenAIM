@@ -78,10 +78,13 @@ export interface RightSidebarProps {
   onExportBackup: () => void;
   onExportCsv: () => void;
   onImportBackup: (file: File) => void;
+  /** Route and modes in effect. A playlist step overrides the player's settings, the fallback here. */
+  activePreaimRouteId?: PreaimRouteId;
+  activePreaimSpawnMode?: PreaimSpawnMode;
+  threatLevel?: PreaimThreatLevel;
   onSelectPreaimRoute?: (routeId: PreaimRouteId) => void;
   onTogglePreaimTeaching?: (teachingMode: boolean) => void;
   onTogglePreaimSpawnMode?: (spawnMode: PreaimSpawnMode) => void;
-  threatLevel?: PreaimThreatLevel;
   onChangePreaimThreatLevel?: (level: PreaimThreatLevel) => void;
   preaimCheckpointIndex?: number | null;
   preaimFocusAngleIds?: readonly string[] | null;
@@ -120,10 +123,12 @@ export const RightSidebar = React.memo(function RightSidebar({
   onExportBackup,
   onExportCsv,
   onImportBackup,
+  activePreaimRouteId,
+  activePreaimSpawnMode,
+  threatLevel,
   onSelectPreaimRoute,
   onTogglePreaimTeaching,
   onTogglePreaimSpawnMode,
-  threatLevel,
   onChangePreaimThreatLevel,
   preaimCheckpointIndex = null,
   preaimFocusAngleIds = null,
@@ -184,10 +189,11 @@ export const RightSidebar = React.memo(function RightSidebar({
   };
 
   const isPreaimCorridor = activeScenario.arena === 'preaim_corridor';
-  const preaimRoute = getPreaimCatalogRoute(settings.training.preaimRouteId);
+  const preaimRouteId = activePreaimRouteId ?? settings.training.preaimRouteId;
+  const preaimRoute = getPreaimCatalogRoute(preaimRouteId);
   const preaimAngles = useMemo(
-    () => resolvePreaimAngleLabels(settings.training.preaimRouteId, customPreaimAngles),
-    [settings.training.preaimRouteId, customPreaimAngles],
+    () => resolvePreaimAngleLabels(preaimRouteId, customPreaimAngles),
+    [preaimRouteId, customPreaimAngles],
   );
   const preaimMap = getPreaimCatalogMap(preaimRoute.mapId);
   const preaimSideRoutes = getPreaimCatalogRoutesForMap(preaimMap.id, preaimRoute.side);
@@ -195,7 +201,9 @@ export const RightSidebar = React.memo(function RightSidebar({
     preaimSideRoutes.length > 0 ? preaimSideRoutes : getPreaimCatalogRoutesForMap(preaimMap.id);
   const preaimTeaching = Boolean(settings.training.preaimTeachingMode);
   const preaimSpawnMode: PreaimSpawnMode =
-    settings.training.preaimSpawnMode === 'random' ? 'random' : 'full';
+    activePreaimSpawnMode ??
+    (settings.training.preaimSpawnMode === 'random' ? 'random' : 'full');
+  const preaimRandomSlotCount = getPreaimRandomSlotCount(preaimAngles.length);
   const checkpointOptionList = useMemo(() => {
     if (preaimFocusAngleIds && preaimFocusAngleIds.length > 0) {
       const focused = preaimAngles.filter((a) => preaimFocusAngleIds.includes(a.id));
@@ -207,8 +215,7 @@ export const RightSidebar = React.memo(function RightSidebar({
       }
     }
     if (preaimSpawnMode === 'random' && preaimAngles.length > 6) {
-      const slotCount = getPreaimRandomSlotCount(preaimAngles.length);
-      return Array.from({ length: slotCount }, (_, idx) => ({
+      return Array.from({ length: preaimRandomSlotCount }, (_, idx) => ({
         idx,
         label: isEn ? `Active Slot #${idx + 1} (Random)` : `随机布防第 #${idx + 1} 点`,
       }));
@@ -217,7 +224,7 @@ export const RightSidebar = React.memo(function RightSidebar({
       idx,
       label: `#${idx + 1} ${isEn ? a.calloutEn : a.calloutZh}`,
     }));
-  }, [isEn, preaimFocusAngleIds, preaimAngles, preaimSpawnMode]);
+  }, [isEn, preaimFocusAngleIds, preaimAngles, preaimSpawnMode, preaimRandomSlotCount]);
   const effectiveCheckpointIdx =
     typeof preaimCheckpointIndex === 'number' &&
     preaimCheckpointIndex >= 0 &&
@@ -399,8 +406,8 @@ export const RightSidebar = React.memo(function RightSidebar({
             >
               {preaimSpawnMode === 'random'
                 ? isEn
-                  ? `${Math.max(3, Math.round(preaimAngles.length * 0.6))}/${preaimAngles.length} ANGLES`
-                  : `${Math.max(3, Math.round(preaimAngles.length * 0.6))}/${preaimAngles.length} 架点`
+                  ? `${preaimRandomSlotCount}/${preaimAngles.length} ANGLES`
+                  : `${preaimRandomSlotCount}/${preaimAngles.length} 架点`
                 : isEn
                   ? `${preaimAngles.length} ANGLES`
                   : `${preaimAngles.length} 架点`}

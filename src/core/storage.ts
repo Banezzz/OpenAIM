@@ -1,4 +1,5 @@
 import { DEFAULT_SETTINGS, WEAPON_SPECS } from './defaults';
+import { BUILTIN_PLAYLISTS } from './playlists';
 import {
   DEFAULT_PREAIM_ROUTE_ID,
   isValidPreaimRouteId,
@@ -8,6 +9,7 @@ import {
   type PreaimStance,
   type PreaimThreatLevel,
 } from './preaimTypes';
+import { BUILTIN_SCENARIOS } from './scenarios';
 import { sanitizeSharedScenario } from './share';
 import { isUiThemeId, type UiThemeScenePreset } from './themes';
 import type {
@@ -282,11 +284,37 @@ const COMBAT_MECHANICS: Record<CombatScenarioMechanic, true> = {
 };
 
 /**
+ * Returns a function that gives every custom entry of `list` an id of its own. Lookups search the
+ * built-in catalog first, so an entry that reuses a built-in id could be listed but never launched.
+ * Only the colliding entry is renamed, always to the same id for the same list, and never to an id
+ * that another entry of the list already carries.
+ */
+function createUniqueIds(
+  builtIns: ReadonlyArray<{ id: string }>,
+  list: readonly unknown[],
+): (id: string) => string {
+  const reservedIds = new Set(builtIns.map((entry) => entry.id));
+  const listedIds = new Set(list.map((raw) => (isPlainObject(raw) ? raw.id : undefined)));
+  return (id) => {
+    let uniqueId = id;
+    if (reservedIds.has(id)) {
+      uniqueId = `custom-${id}`;
+      for (let suffix = 2; reservedIds.has(uniqueId) || listedIds.has(uniqueId); suffix++) {
+        uniqueId = `custom-${id}-${suffix}`;
+      }
+    }
+    reservedIds.add(uniqueId);
+    return uniqueId;
+  };
+}
+
+/**
  * Turns untrusted persisted or imported drills into complete ones. Gameplay fields go through the
  * share-code validator, whose ranges cover everything the editor can produce. What that validator
  * drops or shortens for links is restored, so a saved drill survives the round trip unchanged.
  */
 function sanitizeCustomScenarios(list: readonly unknown[]): ScenarioConfig[] {
+  const uniqueId = createUniqueIds(BUILTIN_SCENARIOS, list);
   const scenarios: ScenarioConfig[] = [];
   for (const raw of list) {
     if (!isPlainObject(raw) || !isNonEmptyText(raw.id) || !isNonEmptyText(raw.name)) continue;
@@ -294,7 +322,7 @@ function sanitizeCustomScenarios(list: readonly unknown[]): ScenarioConfig[] {
     if (!valid) continue;
     const scenario: ScenarioConfig = {
       ...valid,
-      id: raw.id,
+      id: uniqueId(raw.id),
       name: raw.name,
       subtitle: typeof raw.subtitle === 'string' ? raw.subtitle : '',
       description: typeof raw.description === 'string' ? raw.description : '',
@@ -391,6 +419,7 @@ const PLAYLIST_ILLUSTRATIONS: Record<TrainingPlaylist['illustration'], true> = {
 
 /** Drops malformed items, and playlists left without any playable item. */
 function sanitizeCustomPlaylists(list: readonly unknown[]): TrainingPlaylist[] {
+  const uniqueId = createUniqueIds(BUILTIN_PLAYLISTS, list);
   const playlists: TrainingPlaylist[] = [];
   for (const raw of list) {
     if (!isPlainObject(raw) || !isNonEmptyText(raw.id) || !isNonEmptyText(raw.name)) continue;
@@ -398,7 +427,7 @@ function sanitizeCustomPlaylists(list: readonly unknown[]): TrainingPlaylist[] {
     const items = sanitizePlaylistItems(raw.items);
     if (items.length === 0) continue;
     const playlist: TrainingPlaylist = {
-      id: raw.id,
+      id: uniqueId(raw.id),
       name: raw.name,
       subtitle: typeof raw.subtitle === 'string' ? raw.subtitle : '',
       description: typeof raw.description === 'string' ? raw.description : '',

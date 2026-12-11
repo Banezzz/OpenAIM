@@ -204,6 +204,7 @@ function FlashModalInner({
 
   return (
     <ModalShell
+      lang={lang}
       open={open}
       onClose={onClose}
       darkHeader
@@ -262,7 +263,7 @@ function FlashModalInner({
             <button
               type="button"
               role="switch"
-              aria-label="生成背闪"
+              aria-label={isEn ? 'Spawn flashes' : '生成背闪'}
               aria-checked={flash.enabled}
               onClick={() => onChange({ ...flash, enabled: !flash.enabled })}
               className={`relative w-11 h-6 rounded-full transition-colors shrink-0 cursor-pointer ${
@@ -315,7 +316,7 @@ function FlashModalInner({
             <button
               type="button"
               role="switch"
-              aria-label="护眼黑闪模式"
+              aria-label={isEn ? 'Eye-Safe Dark Flash' : '护眼黑闪模式'}
               aria-checked={flash.darkFlash}
               onClick={() => onChange({ ...flash, darkFlash: !flash.darkFlash })}
               className={`relative w-11 h-6 rounded-full transition-colors shrink-0 cursor-pointer ${
@@ -360,7 +361,7 @@ function FlashModalInner({
             <button
               type="button"
               role="switch"
-              aria-label="耍起模式（高频连闪）"
+              aria-label={isEn ? 'Chaos Mode (Rapid)' : '耍起模式（高频连闪）'}
               aria-checked={Boolean(flash.chaosMode)}
               onClick={() => onChange({ ...flash, chaosMode: !flash.chaosMode })}
               className={`relative w-11 h-6 rounded-full transition-colors shrink-0 cursor-pointer ${
@@ -412,6 +413,7 @@ function FlashModalInner({
             {AGENT_SPEC_LIST.map((spec) => {
               const checked = enabledAgentSet.has(spec.id);
               const lockedLast = checked && enabledCount <= 1;
+              const agentName = isEn ? AGENT_EN[spec.id].name : spec.name;
               return (
                 <div
                   key={spec.id}
@@ -434,7 +436,7 @@ function FlashModalInner({
                         }}
                       />
                       <span className="text-xs font-bold text-[var(--text-primary)] truncate">
-                        {isEn ? AGENT_EN[spec.id].name : spec.name}
+                        {agentName}
                       </span>
                       {spec.isOriginalMslab ? (
                         <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-[var(--bg-subtle)] text-[var(--text-muted)] border border-[var(--border-main)] shrink-0">
@@ -450,8 +452,8 @@ function FlashModalInner({
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        title={`试听${spec.name}`}
-                        aria-label={`试听${spec.name}`}
+                        title={isEn ? `Preview ${agentName}` : `试听${agentName}`}
+                        aria-label={isEn ? `Preview ${agentName}` : `试听${agentName}`}
                         onClick={(e) => {
                           e.stopPropagation();
                           triggerAgentPreview(spec.id, flashSoundStyle);
@@ -465,7 +467,7 @@ function FlashModalInner({
                         type="checkbox"
                         checked={checked}
                         disabled={lockedLast}
-                        aria-label={`启用${spec.name}`}
+                        aria-label={isEn ? `Enable ${agentName}` : `启用${agentName}`}
                         onClick={(e) => e.stopPropagation()}
                         onChange={() => toggleAgent(spec.id)}
                         className="w-4 h-4 accent-[var(--accent-teal)] cursor-pointer disabled:cursor-not-allowed"
@@ -493,7 +495,9 @@ function FlashModalInner({
                 </span>
                 {flash.chaosMode ? (
                   <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/15 text-amber-500 border border-amber-500/35">
-                    耍起模式生效中：覆盖为 1.3–2.9s 连闪
+                    {isEn
+                      ? 'Chaos Mode active: overrides to 1.3–2.9s chains'
+                      : '耍起模式生效中：覆盖为 1.3–2.9s 连闪'}
                   </span>
                 ) : null}
               </div>
@@ -651,7 +655,11 @@ function FlashModalInner({
               </span>
             </div>
 
-            <svg viewBox="0 0 220 190" className="w-full h-38 my-1" aria-label="背闪判定角度示意图">
+            <svg
+              viewBox="0 0 220 190"
+              className="w-full h-38 my-1"
+              aria-label={isEn ? 'Flash dodge angle diagram' : '背闪判定角度示意图'}
+            >
               {/* Outer reference ring */}
               <circle cx="110" cy="108" r="66" fill="none" stroke="rgba(255,255,255,0.1)" strokeDasharray="3 3" />
 

@@ -256,6 +256,16 @@ const DEG_TO_RAD = Math.PI / 180;
 const STAND_EYE_Y = 1.58;
 const CROUCH_EYE_Y = 1.08;
 const MAX_PITCH_RAD = 86 * DEG_TO_RAD;
+
+/** English counterparts of `FlashAgentSpec.shortName`. */
+const FLASH_SHORT_NAME_EN: Readonly<Record<FlashAgentType, string>> = {
+  phoenix: 'Phoenix Curveball',
+  breach: 'Breach Flashpoint',
+  yoru: 'Yoru Blindside',
+  skye: 'Skye Guiding Light',
+  kayo: 'KAY/O FLASH/drive',
+  cs2: 'CS2 Flashbang',
+};
 const COUNTER_STRAFE_THRESHOLD = 0.75; // m/s horizontal
 const HUD_EMIT_INTERVAL_MS = 33; // ~30 Hz steady-state updates
 const PLAYER_RADIUS = PREAIM_PLAYER_RADIUS;
@@ -2757,17 +2767,41 @@ export class AimEngine {
     const dialogOpen =
       typeof document !== 'undefined' && Boolean(document.querySelector('[role="dialog"]'));
 
-    // Ctrl/Cmd/Alt chords belong to the shell and the browser. A bind that is itself a modifier key
-    // reports that modifier as held, so it stays usable.
-    const hasCommandMod = e.ctrlKey || e.metaKey || e.altKey;
-    const isModifierRestartBind = /^(?:Control|Meta|Alt)/.test(binds.restart);
+    const recorderFreeRoam =
+      this.phase === 'idle' && this.isPreaimCorridorMode() && this.preaimRecorderDraft.active;
+    const inLiveInputPhase =
+      this.phase === 'running' || this.phase === 'countdown' || recorderFreeRoam;
+
+    // Ctrl is the default crouch key, so Ctrl+R in a live run must never reload the page: neither
+    // while it auto-repeats nor when Restart is bound to another key.
+    if (
+      (this.phase === 'running' || this.phase === 'countdown') &&
+      code === 'KeyR' &&
+      (e.ctrlKey || e.metaKey)
+    ) {
+      e.preventDefault();
+    }
+
+    // Ctrl/Cmd/Alt chords belong to the shell and the browser. A held modifier is gameplay input only
+    // when it is the pressed bind itself or, while the player can move, one of the movement binds.
+    const movementBinds = inLiveInputPhase
+      ? [binds.forward, binds.backward, binds.left, binds.right, binds.walk, binds.crouch, binds.jump]
+      : [];
+    const isExternalChord = (bind = ''): boolean => {
+      const isExternal = (held: boolean, modifier: 'Control' | 'Meta' | 'Alt'): boolean =>
+        held &&
+        !bind.startsWith(modifier) &&
+        !movementBinds.some((movementBind) => movementBind.startsWith(modifier));
+      return (
+        isExternal(e.ctrlKey, 'Control') ||
+        isExternal(e.metaKey, 'Meta') ||
+        isExternal(e.altKey, 'Alt')
+      );
+    };
 
     // Quick restart shortcut (R)
-    if (code === binds.restart && !e.repeat) {
-      if (hasCommandMod && !isModifierRestartBind) {
-        // Ctrl is also the default crouch key: Ctrl+R in a live run must not reload the page.
-        if (this.phase === 'running' || this.phase === 'countdown') e.preventDefault();
-      } else if (
+    if (code === binds.restart && !e.repeat && !isExternalChord(binds.restart)) {
+      if (
         this.phase === 'running' ||
         this.phase === 'countdown' ||
         ((this.phase === 'paused' || this.phase === 'finished') && !dialogOpen)
@@ -2781,7 +2815,7 @@ export class AimEngine {
     // Custom Pre-Aim Recorder shortcuts ([B] bot -> [N] safe -> [M] peek) in idle / paused / running
     if (
       this.isPreaimCorridorMode() &&
-      !hasCommandMod &&
+      !isExternalChord() &&
       !e.repeat &&
       !dialogOpen &&
       (this.phase === 'idle' || this.phase === 'paused' || this.phase === 'running')
@@ -2803,9 +2837,7 @@ export class AimEngine {
       }
     }
 
-    const recorderFreeRoam =
-      this.phase === 'idle' && this.isPreaimCorridorMode() && this.preaimRecorderDraft.active;
-    if (this.phase !== 'running' && this.phase !== 'countdown' && !recorderFreeRoam) return;
+    if (!inLiveInputPhase) return;
 
     if (this.phase === 'countdown' && this.clickToStartWaiting && code === 'Space' && !e.repeat) {
       e.preventDefault();
@@ -2835,7 +2867,7 @@ export class AimEngine {
         this.walkToggled = !this.walkToggled;
       }
 
-      if (this.phase === 'running') {
+      if (this.phase === 'running' && !isExternalChord(code)) {
         if (code === binds.primary) {
           this.switchWeaponSlot('primary');
         } else if (code === binds.secondary) {
@@ -7564,6 +7596,8 @@ export class AimEngine {
     group.add(coreMesh, haloMesh);
     this.flashGroup.add(group);
 
+    const warningLabel =
+      this.settings.display.language === 'en-US' ? FLASH_SHORT_NAME_EN[agent] : spec.shortName;
     this.activeFlash = {
       agent,
       spawnKind: spec.spawnKind,
@@ -7579,13 +7613,13 @@ export class AimEngine {
       elapsed: 0,
       fuseSec,
       bouncePlayed: false,
-      warningLabel: spec.shortName,
+      warningLabel,
       warningColorHex: spec.orbColorHex,
       blindTintHex: spec.blindTintHex,
     };
 
     this.flashWarningDir = this.computeFlashWarningDir(endPos);
-    this.flashWarningLabel = spec.shortName;
+    this.flashWarningLabel = warningLabel;
     this.flashWarningColorHex = spec.orbColorHex;
     const eye = this.getEyePosition(this.tmpEye);
     const throwPan = computeStereoPan(eye, this.yawRad, startPos);

@@ -1,5 +1,9 @@
 // @ts-expect-error The project has no `@types/node`; Vitest runs in Node.
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+// @ts-expect-error See above.
+import * as fs from 'node:fs';
+// @ts-expect-error See above.
+import { tmpdir } from 'node:os';
 // @ts-expect-error See above.
 import { createContext, runInContext } from 'node:vm';
 import React from 'react';
@@ -7,21 +11,29 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../App';
+import { ChunkErrorBoundary } from '../../components/common/ChunkErrorBoundary';
+import { ScenarioPreviewCanvas } from '../../components/common/ScenarioPreviewCanvas';
 import { CommandPaletteModal } from '../../components/modals/CommandPaletteModal';
 import { buildPaletteEntries, queryPalette } from '../../components/modals/commandPaletteIndex';
 import { ComprehensiveResultModal } from '../../components/modals/ComprehensiveResultModal';
+import { ConverterModal } from '../../components/modals/ConverterModal';
+import { FlashModal } from '../../components/modals/FlashModal';
 import { HistoryModal } from '../../components/modals/HistoryModal';
+import { LibraryModal } from '../../components/modals/LibraryModal';
 import { MetricsInfoModal } from '../../components/modals/MetricsInfoModal';
+import { OnboardingModal } from '../../components/modals/OnboardingModal';
+import { PlaylistResultModal } from '../../components/modals/PlaylistResultModal';
 import { PlaylistsModal } from '../../components/modals/PlaylistsModal';
 import { RankCardModal } from '../../components/modals/RankCardModal';
 import { RunResultModal } from '../../components/modals/RunResultModal';
 import { ScenarioEditorModal } from '../../components/modals/ScenarioEditorModal';
 import { withAutoComplementaryHit } from '../../components/modals/settings/SceneCrosshairTabs';
 import { applySceneEdit } from '../../components/modals/settings/sceneThemeLink';
-import { SettingsModal } from '../../components/modals/settings/SettingsModal';
+import { SettingsModal, type SettingsTabId } from '../../components/modals/settings/SettingsModal';
 import { ThemeStudioModal } from '../../components/modals/ThemeStudioModal';
 import { TrendModal } from '../../components/modals/TrendModal';
-import { LeftSidebar, TopBar, ViewportHud } from '../../components/shell';
+import { TunerModal } from '../../components/modals/TunerModal';
+import { LeftSidebar, RightSidebar, TopBar, ViewportHud } from '../../components/shell';
 import {
   BUILTIN_PLAYLISTS,
   BUILTIN_SCENARIOS,
@@ -58,15 +70,18 @@ import {
   type SceneSettings,
   type SensitivityDiagnosis,
   type ShellShortcutContext,
+  type TunerSessionState,
 } from '../appCore';
+import { formatKeyCode } from '../keyLabels';
 import { PREAIM_ROUTES } from '../preaimMaps';
+import { getPreaimRandomSlotCount } from '../preaimRouteStore';
 
 const CJK = /[　-〿㐀-䶿一-鿿豈-﫿＀-￯]/;
 const noop = (): void => {};
 const SRC_ROOT = new URL('../../', import.meta.url);
 
 function readSource(path: string): string {
-  return readFileSync(new URL(path, SRC_ROOT), 'utf8') as string;
+  return fs.readFileSync(new URL(path, SRC_ROOT), 'utf8') as string;
 }
 
 /** Text around the first CJK character, so that a failure names the missing translation. */
@@ -77,7 +92,7 @@ function firstCjk(text: string): string | null {
 
 /** Paths of every `.tsx` file under `dir`, relative to `src/`. */
 function listTsx(dir: string): string[] {
-  return (readdirSync(new URL(`${dir}/`, SRC_ROOT), { recursive: true }) as string[])
+  return (fs.readdirSync(new URL(`${dir}/`, SRC_ROOT), { recursive: true }) as string[])
     .filter((path) => path.endsWith('.tsx'))
     .map((path) => `${dir}/${path}`);
 }
@@ -465,6 +480,53 @@ describe('v6 -> v7 storage migration', () => {
     }
   });
 
+  it('gives imported entries that reuse an id one of their own, without moving other entries', () => {
+    const drill = (id: string, name: string) => ({ id, name });
+    const playlist = (id: string, name: string) => ({
+      id,
+      name,
+      items: [{ scenarioId: 'four-target' }],
+    });
+    const taken = BUILTIN_PLAYLISTS[0].id;
+    const customScenarios = [
+      drill('four-target', 'A'),
+      drill('custom-four-target', 'B'),
+      drill('mine', 'C'),
+      drill('mine', 'D'),
+      drill('four-target', 'E'),
+    ];
+    const customPlaylists = [playlist(taken, 'A'), playlist(taken, 'B'), playlist('mine', 'C')];
+    const { bundle } = validateAndParseFullBackup(
+      JSON.stringify({ version: 1, customScenarios, customPlaylists }),
+    );
+    expect(bundle!.customScenarios.map((s) => [s.name, s.id])).toEqual([
+      ['A', 'custom-four-target-2'],
+      ['B', 'custom-four-target'],
+      ['C', 'mine'],
+      ['D', 'custom-mine'],
+      ['E', 'custom-four-target-3'],
+    ]);
+    expect(bundle!.customPlaylists.map((p) => [p.name, p.id])).toEqual([
+      ['A', `custom-${taken}`],
+      ['B', `custom-${taken}-2`],
+      ['C', 'mine'],
+    ]);
+    // A step keeps launching what it launched before: the built-in drill.
+    expect(bundle!.customPlaylists[0].items[0].scenarioId).toBe('four-target');
+
+    const builtInIds = new Set([...BUILTIN_SCENARIOS, ...BUILTIN_PLAYLISTS].map((e) => e.id));
+    saveCustomScenarios(customScenarios as never);
+    saveCustomPlaylists(customPlaylists as never);
+    expect(loadCustomScenarios()).toEqual(bundle!.customScenarios);
+    expect(loadCustomPlaylists()).toEqual(bundle!.customPlaylists);
+    for (const entry of [...loadCustomScenarios(), ...loadCustomPlaylists()]) {
+      expect(builtInIds.has(entry.id), entry.id).toBe(false);
+    }
+    // Once stored, the new ids stay as they are.
+    saveCustomScenarios(bundle!.customScenarios);
+    expect(loadCustomScenarios()).toEqual(bundle!.customScenarios);
+  });
+
   it('returns saved custom drills unchanged', () => {
     const copies = BUILTIN_SCENARIOS.map(
       ({ isNew: _isNew, ...s }): ScenarioConfig => ({
@@ -606,7 +668,7 @@ describe('application entry graph', () => {
     const base = new URL(specifier, new URL(from, SRC_ROOT)).href.slice(SRC_ROOT.href.length);
     const found = ['', '.ts', '.tsx', '/index.ts', '/index.tsx']
       .map((suffix) => base + suffix)
-      .find((path) => /\.\w+$/.test(path) && existsSync(new URL(path, SRC_ROOT)));
+      .find((path) => /\.\w+$/.test(path) && fs.existsSync(new URL(path, SRC_ROOT)));
     expect(found, `${from} -> ${specifier}`).toBeDefined();
     return found!;
   }
@@ -663,14 +725,103 @@ describe('application entry graph', () => {
     expect(readSource('App.tsx')).toContain("import('./components/modals/ThemeStudioModal')");
   });
 
-  it.each([
-    ['App.tsx', 25],
-    ['components/modals/HistoryModal.tsx', 0],
-  ])('gives every Chinese string in %s an English counterpart', (path, minToasts) => {
+  const SCENARIO_TAGS = new Set<string>(BUILTIN_SCENARIOS.flatMap((s) => s.tags));
+
+  /** Chinese display strings of a component that no English counterpart stands next to. */
+  function untranslatedStrings(path: string, source = readSource(path)): string[] {
     const contains = (outer: ts.Node, inner: ts.Node): boolean =>
       inner.pos >= outer.pos && inner.end <= outer.end;
+    const isEnglish = (node: ts.Node | undefined): boolean =>
+      node !== undefined && !CJK.test(node.getText());
+    const testsLanguage = (node: ts.Node): boolean => /isEn|en-US|^zh$/.test(node.getText());
+
+    const isPaired = (node: ts.Node, parent: ts.Node): boolean => {
+      // isEn ? 'English' : '中文'
+      if (ts.isConditionalExpression(parent)) {
+        return (
+          testsLanguage(parent.condition) &&
+          (contains(parent.whenFalse, node)
+            ? isEnglish(parent.whenTrue)
+            : /^(?:zh$|!)/.test(parent.condition.getText()) && isEnglish(parent.whenFalse))
+        );
+      }
+      // pick(lang, '中文', 'English') and notify('中文', 'English')
+      if (ts.isCallExpression(parent) && /^(?:pick|notify)$/.test(parent.expression.getText())) {
+        const at = parent.arguments.findIndex((arg) => contains(arg, node));
+        return at >= 0 && isEnglish(parent.arguments[at + 1]);
+      }
+      // { label: '中文', labelEn: 'English' }
+      if (ts.isPropertyAssignment(parent) && ts.isObjectLiteralExpression(parent.parent)) {
+        return parent.parent.properties.some(
+          (p) =>
+            p.name !== undefined &&
+            /^en(?:[A-Z]|$)|En$|^'en-US'$/.test(p.name.getText()) &&
+            isEnglish(p),
+        );
+      }
+      // if (isEn) { …; return 'English'; } return '中文';
+      if (ts.isBlock(parent)) {
+        return parent.statements.some(
+          (s) =>
+            s.end <= node.pos &&
+            ts.isIfStatement(s) &&
+            s.expression.getText() === 'isEn' &&
+            /\breturn\b/.test(s.thenStatement.getText()),
+        );
+      }
+      return false;
+    };
+
+    const found: string[] = [];
+    const visit = (node: ts.Node): void => {
+      // Looked up through `localizeScenarioName`, which the render of that modal covers.
+      if (ts.isVariableDeclaration(node) && node.name.getText() === 'DRILL_FALLBACK_NAMES') return;
+      ts.forEachChild(node, visit);
+      const isText =
+        ts.isStringLiteralLike(node) ||
+        ts.isJsxText(node) ||
+        ts.isTemplateHead(node) ||
+        ts.isTemplateMiddleOrTemplateTail(node);
+      if (!isText || !CJK.test(node.text)) return;
+      // Tag ids, and checks of text that the engine has already localized, are not displayed.
+      if (ts.isStringLiteralLike(node) && !ts.isJsxAttribute(node.parent)) {
+        if (SCENARIO_TAGS.has(node.text) || ['自定义', '全部'].includes(node.text)) return;
+        if (ts.isCallExpression(node.parent) && /\.includes$/.test(node.parent.expression.getText())) {
+          return;
+        }
+      }
+      for (let p: ts.Node | undefined = node.parent; p; p = p.parent) if (isPaired(node, p)) return;
+      found.push(node.getText());
+    };
+    visit(ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX));
+    return found;
+  }
+
+  it('recognizes strings without an English counterpart', () => {
+    const bad = `const a = [
+      <b aria-label="生成">{on ? <i>生效中</i> : null}</b>,
+      { label: '枪声', hint: 'x' },
+      \`试听${'${name}'}\`,
+      isEn ? '清空' : '清空',
+    ];`;
+    expect(untranslatedStrings('bad.tsx', bad)).toHaveLength(6);
+    const good = `const a = [
+      <b aria-label={isEn ? 'Spawn' : '生成'}>{pick(lang, '命中', 'Hit')}</b>,
+      { label: '枪声', enLabel: 'Gunshot' },
+    ];`;
+    expect(untranslatedStrings('good.tsx', good)).toEqual([]);
+  });
+
+  // Covers the states that a server render cannot reach, such as import errors and open menus.
+  it.each(['App.tsx', ...listTsx('components')])(
+    'gives every Chinese string in %s an English counterpart',
+    (path) => {
+      expect(untranslatedStrings(path)).toEqual([]);
+    },
+  );
+
+  it('translates every toast and never interpolates a Chinese core error', () => {
     let toasts = 0;
-    const unpaired: string[] = [];
     const visit = (node: ts.Node): void => {
       if (ts.isCallExpression(node) && node.expression.getText() === 'notify') {
         toasts += 1;
@@ -678,28 +829,30 @@ describe('application entry graph', () => {
         const [zh, en] = node.arguments.map((arg) => arg.getText());
         expect(zh).toMatch(CJK);
         expect(firstCjk(en)).toBeNull();
-        // Core reports errors in Chinese, so they must not be interpolated untranslated.
         expect(en).not.toMatch(/\$\{(?:res\.)?error\b/);
-      }
-      if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node) || ts.isJsxText(node)) {
-        if (CJK.test(node.getText())) {
-          let paired = node.getText() === "'自定义'"; // Scenario tag id, not display text
-          for (let p: ts.Node | undefined = node.parent; p && !paired; p = p.parent) {
-            paired = ts.isConditionalExpression(p)
-              ? contains(p.whenFalse, node) && !CJK.test(p.whenTrue.getText())
-              : ts.isCallExpression(p) &&
-                p.expression.getText() === 'notify' &&
-                contains(p.arguments[0], node);
-          }
-          if (!paired) unpaired.push(node.getText());
-          return;
-        }
       }
       ts.forEachChild(node, visit);
     };
-    visit(parse(path));
-    expect(unpaired).toEqual([]);
-    expect(toasts).toBeGreaterThanOrEqual(minToasts);
+    visit(parse('App.tsx'));
+    expect(toasts).toBeGreaterThanOrEqual(25);
+  });
+
+  it('switches to the imported or reset settings before the toast about it', () => {
+    const bodies = new Map<string, string>();
+    const visit = (node: ts.Node): void => {
+      if (ts.isVariableDeclaration(node)) bodies.set(node.name.getText(), node.getText());
+      ts.forEachChild(node, visit);
+    };
+    visit(parse('App.tsx'));
+    for (const [handler, toast] of [
+      ['handleImportBackup', 'Backup restored'],
+      ['handleResetAllData', 'were reset'],
+    ]) {
+      const body = bodies.get(handler)!;
+      const at = body.search(/settingsRef\.current = (?:nextSettings|fresh);/);
+      expect(at, handler).toBeGreaterThan(0);
+      expect(body.indexOf(toast), handler).toBeGreaterThan(at);
+    }
   });
 
   it('tells the engine about a pack that a prefetch loaded before the route was requested', () => {
@@ -770,6 +923,14 @@ describe('en-US surfaces', () => {
   const playlists = BUILTIN_PLAYLISTS.map((p) => localizePlaylist(p, 'en-US'));
   const scenario = (id: string) => scenarios.find((s) => s.id === id)!;
   const settings = makeSettings();
+  const boundToSpecialKeys = makeSettings((d) => {
+    Object.assign(d.controls.keybinds, {
+      restart: 'Space',
+      jump: 'AltRight',
+      forward: 'ShiftRight',
+      inspect: '',
+    });
+  });
 
   function makeRun(
     id: string,
@@ -884,6 +1045,34 @@ describe('en-US surfaces', () => {
     onOpenCommandPalette: noop,
   });
 
+  const rightSidebar = (
+    props: Partial<React.ComponentProps<typeof RightSidebar>> = {},
+  ): React.ReactElement =>
+    React.createElement(RightSidebar, {
+      activeScenario: scenario('preaim-peek'),
+      history: [makeRun('side', 'preaim-peek', 'optimal')],
+      settings,
+      quickTweak: { sizeMultiplier: 1.2, speedMultiplier: 1, durationSec: 30, seedCode: 'DUEL' },
+      onUpdateSens: noop,
+      onUpdateQuickTweak: noop,
+      onResetQuickTweak: noop,
+      onUpdatePeripherals: noop,
+      onOpenTrend: noop,
+      onInspectRun: noop,
+      onOpenEditorForActive: noop,
+      onOpenNewScenario: noop,
+      onExportBackup: noop,
+      onExportCsv: noop,
+      onImportBackup: noop,
+      onSelectPreaimRoute: noop,
+      onTogglePreaimTeaching: noop,
+      onTogglePreaimSpawnMode: noop,
+      onChangePreaimThreatLevel: noop,
+      onSelectPreaimCheckpoint: noop,
+      onClearPreaimFocus: noop,
+      ...props,
+    });
+
   const viewportHud = (
     immersionMode: boolean,
     over: Partial<LiveHudSnapshot> = {},
@@ -921,10 +1110,10 @@ describe('en-US surfaces', () => {
     });
   };
 
-  const settingsModal = (initialTab: 'display' | 'scene'): React.ReactElement =>
+  const settingsModal = (initialTab: SettingsTabId): React.ReactElement =>
     React.createElement(SettingsModal, {
       open: true,
-      settings,
+      settings: boundToSpecialKeys,
       initialTab,
       onClose: noop,
       onSave: noop,
@@ -954,12 +1143,172 @@ describe('en-US surfaces', () => {
     gameId: GAMES[i % GAMES.length],
   }));
 
+  const tunerSession = (
+    mode: TunerSessionState['mode'],
+    stage: TunerSessionState['stage'],
+  ): TunerSessionState => {
+    const runA = makeRun('a', 'four-target', 'too_fast');
+    const runB = makeRun('b', 'four-target', 'optimal');
+    return {
+      mode,
+      stage,
+      totalRounds: 7,
+      currentRound: 3,
+      baseSens: 0.32,
+      currentCenter: 0.3,
+      stepFactor: 0.2,
+      sensA: 0.28,
+      sensB: 0.34,
+      swappedDisplay: false,
+      scenarioId: 'four-target',
+      trialDurationSec: 18,
+      runA,
+      runB,
+      history: [1, 2].map((round) => ({
+        round,
+        scenarioId: round === 1 ? 'four-target' : 'bot-tracking',
+        sensA: 0.28,
+        sensB: 0.34,
+        runA,
+        runB,
+        chosen: round === 1 ? 'A' : 'B',
+        centerAfter: 0.3,
+        lowBound: 0.25,
+        highBound: 0.38,
+      })),
+      recommendedValue: 0.3,
+    };
+  };
+  const tunerModal = (
+    session: TunerSessionState | null,
+    initialSetupMode?: TunerSessionState['mode'],
+  ): React.ReactElement =>
+    React.createElement(TunerModal, {
+      open: true,
+      session,
+      initialSetupMode,
+      settings,
+      scenarios,
+      onClose: noop,
+      onStartSession: noop,
+      onLaunchTrial: noop,
+      onSubmitChoice: noop,
+      onApplyRecommendation: noop,
+      onResetSession: noop,
+      onChangeAdsMode: noop,
+    });
+
+  const rankCardModal = (initialTab: 'overview' | 'benchmarks'): React.ReactElement =>
+    React.createElement(RankCardModal, {
+      open: true,
+      history,
+      scenarios,
+      settings,
+      initialTab,
+      onClose: noop,
+      onPlayScenario: noop,
+      onStartBenchmarkScenario: noop,
+    });
+
+  const runResultModal = (run: RunTelemetry, scenarioId: string): React.ReactElement =>
+    React.createElement(RunResultModal, {
+      open: true,
+      lang: 'en-US',
+      run,
+      scenario: scenario(scenarioId),
+      previousBestScore: 1200,
+      nextStepLabel: 'Next Step (2/5)',
+      canInspect3dScatter: true,
+      onClose: noop,
+      onRetry: noop,
+      onNextStep: noop,
+      onInspect3dScatter: noop,
+      onApplySuggestedSens: noop,
+      onDrillWeakPreaimAngles: noop,
+    });
+  const replayFrames: RunTelemetry['replayFrames'] = Array.from({ length: 12 }, (_, i) => ({
+    t: i / 10,
+    y: Math.sin(i),
+    p: Math.cos(i),
+    ty: 0,
+    tp: 0,
+    ...(i % 4 === 0 ? { ev: 'hit' as const } : {}),
+  }));
+  const preaimAngles = PREAIM_ROUTE_CATALOG[0].angles.map((angle, i) => ({
+    angleId: angle.id,
+    order: angle.order,
+    calloutZh: angle.calloutZh,
+    calloutEn: angle.calloutEn,
+    cleared: i % 3 !== 0,
+    errorDeg: i,
+    yawErrorDeg: i,
+    pitchErrorDeg: -i,
+    exposureMs: 200 + i,
+    overPeeked: i % 2 === 0,
+    counterFired: i % 2,
+  }));
+
+  const flashModal = (chaosMode: boolean): React.ReactElement =>
+    React.createElement(FlashModal, {
+      open: true,
+      lang: 'en-US',
+      flash: {
+        ...settings.flash,
+        enabled: chaosMode,
+        chaosMode,
+        frequencyPreset: chaosMode ? 'medium' : 'custom',
+      },
+      onClose: noop,
+      onChange: noop,
+      onChangeFlashSoundStyle: noop,
+      onTestFlashAudio: noop,
+      onTestAgentFlash: noop,
+    });
+
+  const libraryModal = (shown: ScenarioConfig[]): React.ReactElement =>
+    React.createElement(LibraryModal, {
+      open: true,
+      lang: 'en-US',
+      scenarios: shown,
+      activeScenarioId: 'four-target',
+      favorites: ['four-target'],
+      sceneSettings: settings.scene,
+      onClose: noop,
+      onSelectAndPlay: noop,
+      onSelectOnly: noop,
+      onToggleFavorite: noop,
+      onCreateCustom: noop,
+      onEditScenario: noop,
+      onDeleteCustom: noop,
+      onImportScenarioJson: noop,
+    });
+
+  // An update of the static markup is impossible, so the boundary is put into its failed state.
+  const failedBoundary = (error: Error): React.ReactElement => {
+    const boundary = new ChunkErrorBoundary({ children: null, lang: 'en-US' });
+    boundary.state = ChunkErrorBoundary.getDerivedStateFromError(error);
+    return React.createElement(React.Fragment, null, boundary.render());
+  };
+
   // Each surface names a text that proves the intended state was rendered.
   const surfaces: Array<[string, React.ReactElement, string]> = [
     ['TopBar cockpit', topBar(false), 'OLED Abyss'],
     ['TopBar immersion', topBar(true), 'topbar-immersion-toggle'],
     ['LeftSidebar', leftSidebar, 'Four Targets'],
+    ['RightSidebar Pre-Aim', rightSidebar(), 'Valorant Map &amp; Route'],
+    [
+      'RightSidebar without runs',
+      rightSidebar({ activeScenario: scenario('four-target'), history: [] }),
+      'Four Targets',
+    ],
     ['ViewportHud cockpit', viewportHud(false), 'hud-start-cta'],
+    ...(['countdown', 'running', 'paused', 'finished'] as const).map(
+      (phase): [string, React.ReactElement, string] => [
+        `ViewportHud ${phase} with keys that have names`,
+        viewportHud(false, { phase, countdownValue: 2 }, { settings: boundToSpecialKeys }),
+        phase === 'finished' ? 'pts' : 'Space',
+      ],
+    ),
     [
       'ViewportHud immersion, map loading',
       viewportHud(true, { preaimRouteLoading: true }),
@@ -1045,8 +1394,116 @@ describe('en-US surfaces', () => {
     ],
     ['HistoryModal, tracking and flick runs', historyModal(mixedHistory), 'TRK'],
     ['HistoryModal, empty', historyModal([]), 'No runs yet'],
-    ['SettingsModal display', settingsModal('display'), 'Protocol V'],
+    ['SettingsModal game', settingsModal('game'), 'Apex Legends'],
+    ['SettingsModal controls', settingsModal('controls'), 'Right Alt'],
+    ['SettingsModal training', settingsModal('training'), 'TRAINING'],
     ['SettingsModal scene', settingsModal('scene'), '#'],
+    ['SettingsModal crosshair', settingsModal('crosshair'), 'Primary'],
+    ['SettingsModal display', settingsModal('display'), 'Protocol V'],
+    ['SettingsModal audio', settingsModal('audio'), 'Reaver Dark Bell'],
+    ...([0.01, 0.1, 0.2, 0.32] as const).map((sens): [string, React.ReactElement, string] => [
+      `OnboardingModal at sensitivity ${sens}`,
+      React.createElement(OnboardingModal, {
+        open: true,
+        settings: makeSettings((d) => {
+          d.game.sensByGame.valorant = sens;
+          d.game.dpi = 1600;
+        }),
+        onComplete: noop,
+      }),
+      'Delta Force',
+    ]),
+    [
+      'ConverterModal',
+      React.createElement(ConverterModal, {
+        open: true,
+        settings,
+        onClose: noop,
+        onApply: noop,
+      }),
+      '<option value="apex">Apex Legends</option>',
+    ],
+    ['LibraryModal', libraryModal(scenarios), 'aria-label="Four Targets scenario preview"'],
+    ['LibraryModal, nothing to show', libraryModal([]), 'No matching drills'],
+    ['FlashModal, custom rhythm', flashModal(false), 'aria-label="Preview Phoenix Curveball"'],
+    ['FlashModal, chaos mode', flashModal(true), 'Chaos Mode active'],
+    ['TunerModal setup', tunerModal(null), 'Base Sensitivity (Wide)'],
+    ['TunerModal sniper setup', tunerModal(null, 'sniper'), 'Sniper Scope Input'],
+    ...(['trial_a', 'trial_b', 'choose', 'done'] as const).flatMap((stage) =>
+      (['micro', 'sniper'] as const).map((mode): [string, React.ReactElement, string] => [
+        `TunerModal ${mode} ${stage}`,
+        tunerModal(tunerSession(mode, stage)),
+        stage === 'done' ? 'BLIND TUNING COMPLETE' : 'Four Targets',
+      ]),
+    ),
+    [
+      'PlaylistsModal',
+      React.createElement(PlaylistsModal, {
+        open: true,
+        lang: 'en-US',
+        playlists,
+        scenarios,
+        history,
+        onClose: noop,
+        onStartPlaylist: noop,
+        onSaveCustomPlaylist: noop,
+        onDeleteCustomPlaylist: noop,
+      }),
+      'AimLab Classic',
+    ],
+    [
+      'PlaylistResultModal',
+      React.createElement(PlaylistResultModal, {
+        open: true,
+        lang: 'en-US',
+        playlist: BUILTIN_PLAYLISTS[0],
+        runs: history,
+        onClose: noop,
+        onRestart: noop,
+        onInspectRun: noop,
+      }),
+      'Four Targets',
+    ],
+    ['RankCardModal overview', rankCardModal('overview'), 'Export PNG'],
+    ['RankCardModal benchmarks', rankCardModal('benchmarks'), 'Export PNG'],
+    ...(['too_fast', 'too_slow', 'optimal', 'insufficient_data'] as const).flatMap((verdict) =>
+      ['four-target', 'bot-tracking'].map((id): [string, React.ReactElement, string] => [
+        `RunResultModal ${id} ${verdict}, with replay`,
+        runResultModal(
+          {
+            ...makeRun('rr', id, verdict),
+            missOffsets: [
+              { dxDeg: 1, dyDeg: 1, hit: false },
+              { dxDeg: 0.5, dyDeg: 0.4, hit: true, headshot: true },
+            ],
+            velocitySamples: [10, 80, 40, 120],
+            replayFrames,
+          },
+          id,
+        ),
+        'Full path',
+      ]),
+    ),
+    [
+      'RunResultModal Pre-Aim, compacted',
+      runResultModal(
+        {
+          ...makeRun('rp', 'preaim-peek', 'optimal'),
+          preaimRouteId: PREAIM_ROUTE_CATALOG[0].id,
+          preaimAngles,
+          samplesCompacted: true,
+          replayCompacted: true,
+        },
+        'preaim-peek',
+      ),
+      preaimAngles[0].calloutEn,
+    ],
+    [
+      'ChunkErrorBoundary, missing chunk',
+      failedBoundary(new TypeError('Failed to fetch dynamically imported module')),
+      'This panel could not be loaded',
+    ],
+    ['ChunkErrorBoundary, crash', failedBoundary(new Error('x')), 'This panel ran into an error'],
   ];
 
   it.each(surfaces)('%s renders zero CJK', (_name, element, marker) => {
@@ -1113,6 +1570,67 @@ describe('en-US surfaces', () => {
     const standalone = render(null);
     expect(standalone).toContain(`>${routeName('ascent-a-main')}<`);
     expect(selectedThreat(standalone)).toEqual(['Off']);
+  });
+
+  it('names keys in the requested language, or in the language of the document', () => {
+    expect(formatKeyCode('Space', 'en-US')).toBe('Space');
+    expect(formatKeyCode('ControlLeft', 'en-US')).toBe('Left Ctrl');
+    expect(formatKeyCode('', 'en-US')).toBe('Unbound');
+    expect(formatKeyCode('Space', 'zh-CN')).toBe('空格');
+    expect(formatKeyCode('Space')).toBe('空格');
+    const preview = (lang?: 'zh-CN' | 'en-US'): string =>
+      renderToStaticMarkup(
+        React.createElement(ScenarioPreviewCanvas, { scenario: scenario('four-target'), lang }),
+      );
+    expect(preview()).toContain('场景预览');
+
+    vi.stubGlobal('document', { documentElement: { lang: 'en-US' } });
+    expect(formatKeyCode('Space')).toBe('Space');
+    expect(formatKeyCode('')).toBe('Unbound');
+    expect(formatKeyCode('', 'zh-CN')).toBe('未绑定');
+    expect(preview()).toContain('Four Targets scenario preview');
+    expect(preview('zh-CN')).toContain('场景预览');
+  });
+
+  it('shows the playlist step route, threat and angle count in the right sidebar', () => {
+    const selected = (html: string, label: string): string =>
+      new RegExp(`<select[^>]*aria-label="${label}".*?<option[^>]*selected=""[^>]*>([^<]*)<`).exec(
+        html,
+      )![1];
+    const plain = renderToStaticMarkup(rightSidebar());
+    expect(selected(plain, 'Select Valorant map')).toContain('Ascent');
+
+    const step = renderToStaticMarkup(
+      rightSidebar({
+        activePreaimRouteId: 'split-a-attack',
+        activePreaimSpawnMode: 'random',
+        threatLevel: 'hard',
+      }),
+    );
+    const total = PREAIM_ROUTE_CATALOG.find((r) => r.id === 'split-a-attack')!.angles.length;
+    expect(selected(step, 'Select Valorant map')).toContain('Split');
+    expect(step).toContain('310ms');
+    expect(plain).not.toContain('310ms');
+    expect(step).toContain(`${getPreaimRandomSlotCount(total)}/${total} ANGLES`);
+
+    const customPreaimAngles: CustomPreaimAngleInput[] = [
+      {
+        calloutZh: '甲',
+        calloutEn: 'Alpha',
+        stance: 'standing',
+        position: [1, 0, -5],
+        safePos: [0, 0, 0],
+        peekPos: [1, 0, 0],
+      },
+    ];
+    expect(
+      renderToStaticMarkup(rightSidebar({ activePreaimSpawnMode: 'random', customPreaimAngles })),
+    ).toContain('1/1 ANGLES');
+
+    // The sidebar gets the same values as the map pack loader and the HUD.
+    expect(readSource('App.tsx')).toMatch(
+      /<RightSidebar\b[^]*?activePreaimRouteId=\{effectivePreaimRouteId\}[^]*?threatLevel=\{effectivePreaimThreatLevel\}[^]*?\/>/,
+    );
   });
 
   it('offers Pre-Aim in the immersion dock and leaves the idle corner to the Ready card', () => {
@@ -1243,6 +1761,7 @@ describe('service worker', () => {
 
   /** Runs the shipped worker against an in-memory server and Cache Storage. */
   function bootWorker(missing: string[] = []) {
+    const background: Array<Promise<unknown>> = [];
     const listeners = new Map<string, Listener>();
     const stores = new Map<string, Map<string, Response>>();
     const open = async (name: string) => {
@@ -1253,13 +1772,14 @@ describe('service worker', () => {
         match: async (req: string | { url: string }) => store.get(pathOf(req))?.clone(),
       };
     };
-    const state = { online: true, skippedWaiting: false };
+    const state = { online: true, skippedWaiting: false, html: INDEX_HTML, fetched: [] as string[] };
     const fetchStub = async (req: string | { url: string }): Promise<Response> => {
       if (!state.online) throw new TypeError('Failed to fetch');
       const path = pathOf(req);
+      state.fetched.push(path);
       if (missing.includes(path)) return new Response('', { status: 404 });
       const isDocument = path === '/' || path === '/index.html';
-      return new Response(isDocument ? INDEX_HTML : `body of ${path}`, {
+      return new Response(isDocument ? state.html : `body of ${path}`, {
         headers: { 'content-type': isDocument ? 'text/html' : 'application/octet-stream' },
       });
     };
@@ -1303,7 +1823,7 @@ describe('service worker', () => {
       let answer: Promise<Response> | undefined;
       listeners.get('fetch')!({
         request: { url: ORIGIN + path, method: 'GET', mode },
-        waitUntil: () => {},
+        waitUntil: (p: Promise<unknown>) => void background.push(p),
         respondWith: (p: Promise<Response>) => {
           answer = p;
         },
@@ -1311,7 +1831,9 @@ describe('service worker', () => {
       expect(answer, path).toBeDefined();
       return answer!;
     };
-    return { state, stores, open, lifecycle, request };
+    /** Waits for the cache updates that outlive their response. Fails if one of them rejects. */
+    const idle = async (): Promise<void> => void (await Promise.all(background.splice(0)));
+    return { state, stores, open, lifecycle, request, idle };
   }
 
   it('can start the new release offline right after an upgrade', async () => {
@@ -1338,10 +1860,168 @@ describe('service worker', () => {
     }
   });
 
+  it('replaces the offline document only together with its entry bundles', async () => {
+    const nextEntry = '/assets/index-NEXT0001.js';
+    const missing = [nextEntry];
+    const { state, lifecycle, request, idle } = bootWorker(missing);
+    await lifecycle('install');
+    await lifecycle('activate');
+    const offlineStart = async (): Promise<string> => {
+      state.online = false;
+      const html = await (await request('/', 'navigate')).text();
+      for (const path of html.match(/\/assets\/[^"]+/g)!) {
+        expect(await (await request(path)).text()).toBe(`body of ${path}`);
+      }
+      state.online = true;
+      return html;
+    };
+
+    // The new document arrives, but the connection drops before its entry bundle does.
+    state.html = INDEX_HTML.replace(ENTRY_ASSETS[0], nextEntry);
+    expect(await (await request('/', 'navigate')).text()).toBe(state.html);
+    await idle();
+    expect(await offlineStart()).toBe(INDEX_HTML);
+
+    missing.length = 0;
+    state.fetched.length = 0;
+    await request('/', 'navigate');
+    await idle();
+    expect(await offlineStart()).toBe(state.html);
+    // Bundles that both releases share are immutable and not downloaded again.
+    expect(state.fetched).toEqual(['/', nextEntry]);
+  });
+
   it('does not take over with an incomplete release', async () => {
     const { state, stores, lifecycle } = bootWorker([ENTRY_ASSETS[2]]);
     await expect(lifecycle('install')).rejects.toThrow(ENTRY_ASSETS[2]);
     expect(state.skippedWaiting).toBe(false);
     expect(stores.get('openaim-shell-v7')!.has('/index.html')).toBe(false);
+  });
+});
+
+describe('deploy script', () => {
+  const REMOTE_SCRIPT = /<<'REMOTE'\n([^]*?)\nREMOTE\n/.exec(readSource('../deploy/deploy.sh'))![1];
+  const PACKS = [1, 2, 3, 4, 5].map((n) => `preaim-pack-${n}-HASH.js`);
+  let dir: string;
+
+  const write = (path: string, text: string): void => {
+    fs.mkdirSync(`${dir}/${path}`.replace(/\/[^/]*$/, ''), { recursive: true });
+    fs.writeFileSync(`${dir}/${path}`, text, { mode: 0o755 });
+  };
+  const read = (path: string): string => fs.readFileSync(`${dir}/${path}`, 'utf8');
+  const inode = (path: string): number => fs.statSync(`${dir}/${path}`).ino;
+  const entries = (): string[] =>
+    (fs.readdirSync(`${dir}/srv`) as string[]).filter((n) => !n.startsWith('.deploy.lock')).sort();
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(`${tmpdir()}/openaim-deploy-test-`);
+    // A container keeps the directory that was mounted when it was created, by inode.
+    write(
+      'bin/docker',
+      `#!/bin/sh
+n=$(($(cat ../calls 2>/dev/null || echo 0) + 1)); echo "$n" > ../calls
+if [ -f ../docker-down ]; then echo "Cannot connect to the Docker daemon" >&2; exit 1; fi
+ls -di dist | awk '{print $1}' > ../mounted
+`,
+    );
+    write(
+      'bin/curl',
+      `#!/bin/sh
+if grep -q broken dist/index.html; then exit 22; fi
+echo '<div id="root"></div>'
+`,
+    );
+    write('bin/sleep', '#!/bin/sh\n');
+    write('srv/dist/index.html', 'release A');
+    write('srv/dist/assets/index-A.js', 'A');
+    write('srv/nginx.conf', 'nginx A');
+    write('srv/docker-compose.yml', 'compose A');
+    write('srv/release-assets.txt', 'index-A.js\n');
+    stage();
+  });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  function stage(index = '<script src="/assets/index-B.js"></script>', packs = PACKS): void {
+    const root = 'srv/.dist.stage.run';
+    fs.rmSync(`${dir}/${root}`, { recursive: true, force: true });
+    write(`${root}/index.html`, index);
+    write(`${root}/assets/index-B.js`, 'B');
+    for (const pack of packs) write(`${root}/assets/${pack}`, 'pack');
+    write(`${root}/.config/nginx.conf`, 'nginx B');
+    write(`${root}/.config/docker-compose.yml`, 'compose B');
+  }
+
+  function deploy(): { ok: boolean; stderr: string } {
+    try {
+      execFileSync('sh', ['-s', '--', `${dir}/srv`, 'run', '1'], {
+        input: REMOTE_SCRIPT,
+        env: { PATH: `${dir}/bin:/usr/bin:/bin:/usr/sbin:/sbin` },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      return { ok: true, stderr: '' };
+    } catch (error) {
+      return { ok: false, stderr: String((error as { stderr: unknown }).stderr) };
+    }
+  }
+
+  function expectReleaseA(oldInode: number): void {
+    expect(entries()).toEqual(['dist', 'docker-compose.yml', 'nginx.conf', 'release-assets.txt']);
+    expect(inode('srv/dist')).toBe(oldInode);
+    expect(read('srv/dist/index.html')).toBe('release A');
+    expect(fs.readdirSync(`${dir}/srv/dist/assets`)).toEqual(['index-A.js']);
+    expect(read('srv/nginx.conf')).toBe('nginx A');
+    expect(read('srv/docker-compose.yml')).toBe('compose A');
+    expect(read('srv/release-assets.txt')).toBe('index-A.js\n');
+  }
+
+  it('installs a healthy release, keeps superseded chunks, and leaves nothing behind', () => {
+    expect(deploy()).toEqual({ ok: true, stderr: '' });
+    expect(entries()).toEqual(['dist', 'docker-compose.yml', 'nginx.conf', 'release-assets.txt']);
+    expect(read('srv/nginx.conf')).toBe('nginx B');
+    expect((fs.readdirSync(`${dir}/srv/dist/assets`) as string[]).sort()).toEqual(
+      ['index-A.js', 'index-B.js', ...PACKS].sort(),
+    );
+    expect(read('srv/release-assets.txt').trim().split('\n')).toEqual(['index-B.js', ...PACKS]);
+    expect(Number(read('mounted'))).toBe(inode('srv/dist'));
+  });
+
+  it('hands the mounted directory back when the container could not be recreated', () => {
+    const before = inode('srv/dist');
+    write('docker-down', '');
+    const { ok, stderr } = deploy();
+    expect(ok).toBe(false);
+    expect(stderr).toContain('Cannot connect to the Docker daemon');
+    expectReleaseA(before);
+  });
+
+  it('remounts the previous release when the new one does not serve the application', () => {
+    const before = inode('srv/dist');
+    stage('broken');
+    const { ok, stderr } = deploy();
+    expect(ok).toBe(false);
+    expect(stderr).toContain('does not serve the application');
+    expectReleaseA(before);
+    expect(read('calls').trim()).toBe('2');
+    expect(Number(read('mounted'))).toBe(before);
+  });
+
+  it.each(PACKS)('rejects an upload without %s before touching the live release', (pack) => {
+    const before = inode('srv/dist');
+    stage(undefined, PACKS.filter((p) => p !== pack));
+    // An empty file is as bad as a missing one.
+    write(`srv/.dist.stage.run/assets/${pack}`, '');
+    expect(deploy().stderr).toContain(`missing map pack ${pack.split('-')[2]}`);
+    expectReleaseA(before);
+    expect(fs.existsSync(`${dir}/calls`)).toBe(false);
+  });
+
+  it('keeps the files of a failed first deploy, which has nothing to return to', () => {
+    for (const name of ['dist', 'nginx.conf', 'docker-compose.yml', 'release-assets.txt']) {
+      fs.rmSync(`${dir}/srv/${name}`, { recursive: true });
+    }
+    write('docker-down', '');
+    expect(deploy().ok).toBe(false);
+    expect(entries()).toEqual(['dist', 'docker-compose.yml', 'nginx.conf', 'release-assets.txt']);
+    expect(read('srv/nginx.conf')).toBe('nginx B');
   });
 });

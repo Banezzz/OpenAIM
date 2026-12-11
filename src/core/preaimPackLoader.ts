@@ -1,4 +1,8 @@
-import { getLoadedPreaimRoute, registerPreaimRoutes } from './preaimRouteStore';
+import {
+  __resetPreaimRouteStoreForTests,
+  getLoadedPreaimRoute,
+  registerPreaimRoutes,
+} from './preaimRouteStore';
 import { isValidPreaimRouteId, type PreaimMapRoute, type PreaimRouteId } from './preaimTypes';
 
 export type PreaimPackId = 'pack1' | 'pack2' | 'pack3' | 'pack4' | 'pack5';
@@ -83,6 +87,12 @@ function loadPack(packId: PreaimPackId): Promise<void> {
     packLoads.delete(packId);
   });
   return load;
+}
+
+/** Forgets every pack load and its routes, so that the next request registers the pack again. */
+export function __resetPreaimPackLoaderForTests(): void {
+  packLoads.clear();
+  __resetPreaimRouteStoreForTests();
 }
 
 /**
