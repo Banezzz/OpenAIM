@@ -13,22 +13,26 @@ import {
   X,
 } from 'lucide-react';
 import {
+  getPreaimCatalogMap,
+  getPreaimCatalogRoute,
+  getPreaimCatalogRoutesForMap,
+  PREAIM_MAP_CATALOG,
+} from '../../core/preaimCatalog';
+import { resolveEffectiveLoadedPreaimRoute } from '../../core/preaimRouteStore';
+import {
   formatPreaimSideLabel,
   formatPreaimStanceLabel,
-  getPreaimMapById,
-  getPreaimRoutesForMap,
-  PREAIM_MAPS,
   PREAIM_THREAT_REACTION_MS,
-  resolveEffectivePreaimRoute,
+  type CustomPreaimAngleInput,
   type PreaimErrorDecomposition,
   type PreaimMapId,
   type PreaimErrorDecomposition as PreaimSplitError,
   type PreaimRouteId,
   type PreaimSide,
   type PreaimSpawnMode,
+  type PreaimStance,
   type PreaimThreatLevel,
-} from '../../core/preaimMaps';
-import type { CustomPreaimAngleInput } from '../../core/preaimTypes';
+} from '../../core/preaimTypes';
 import type { AppLanguage } from '../../core/types';
 
 export interface PreaimRouteBarProps {
@@ -72,6 +76,36 @@ export interface PreaimRouteBarProps {
   /** Condensed HUD presentation during active running phase. */
   compact?: boolean;
   className?: string;
+}
+
+export interface PreaimAngleLabel {
+  id: string;
+  calloutZh: string;
+  calloutEn: string;
+  stance: PreaimStance;
+  /** Live slicing tip. Only known once the route geometry has loaded. */
+  tipZh?: string;
+  tipEn?: string;
+}
+
+/**
+ * Ordered angle labels of a route including any custom overlay. Reads the loaded geometry when it
+ * is available and the lightweight catalog before that; ids, order, and callouts are identical in
+ * both cases, so a selection made while the map pack is downloading stays valid.
+ */
+export function resolvePreaimAngleLabels(
+  routeId: PreaimRouteId,
+  customAngles?: readonly CustomPreaimAngleInput[] | null,
+): readonly PreaimAngleLabel[] {
+  const loaded = resolveEffectiveLoadedPreaimRoute(routeId, customAngles);
+  if (loaded) return loaded.angles;
+  if (!customAngles || customAngles.length === 0) return getPreaimCatalogRoute(routeId).angles;
+  return customAngles.map((angle, i) => ({
+    id: `${routeId}-custom-ang-${i + 1}`,
+    calloutZh: angle.calloutZh?.trim() || `自定义架点 #${i + 1}`,
+    calloutEn: angle.calloutEn?.trim() || `Custom Hold #${i + 1}`,
+    stance: angle.stance,
+  }));
 }
 
 const THREAT_LEVEL_ITEMS: ReadonlyArray<{
@@ -118,7 +152,7 @@ function formatSignedDeg(val: number): string {
   return `${prefix}${normalized.toFixed(1)}°`;
 }
 
-function getErrorTone( error: PreaimSplitError ): {
+function getErrorTone(error: PreaimSplitError): {
   bg: string;
   border: string;
   text: string;
@@ -177,16 +211,17 @@ export function PreaimRouteBar({
   className = '',
 }: PreaimRouteBarProps): React.ReactElement {
   const isEn = lang === 'en-US';
-  const route = resolveEffectivePreaimRoute(routeId, customPreaimAngles);
-  const activeMap = getPreaimMapById(route.mapId);
+  const route = getPreaimCatalogRoute(routeId);
+  const routeAngles = resolvePreaimAngleLabels(routeId, customPreaimAngles);
+  const activeMap = getPreaimCatalogMap(route.mapId);
   const activeSide: PreaimSide = route.side;
-  const sideRoutes = getPreaimRoutesForMap(route.mapId, activeSide);
-  const mapRoutes = sideRoutes.length > 0 ? sideRoutes : getPreaimRoutesForMap(route.mapId);
+  const sideRoutes = getPreaimCatalogRoutesForMap(route.mapId, activeSide);
+  const mapRoutes = sideRoutes.length > 0 ? sideRoutes : getPreaimCatalogRoutesForMap(route.mapId);
 
   const activeAngles = activeAngleIds?.length
-    ? route.angles.filter((a) => activeAngleIds.includes(a.id))
-    : route.angles;
-  const effectiveAngles = activeAngles.length > 0 ? activeAngles : route.angles;
+    ? routeAngles.filter((a) => activeAngleIds.includes(a.id))
+    : routeAngles;
+  const effectiveAngles = activeAngles.length > 0 ? activeAngles : routeAngles;
   const totalAngles = totalAnglesOverride ?? effectiveAngles.length;
   const clampedIdx = Math.max(0, Math.min(effectiveAngles.length - 1, currentAngleIndex));
   const activeAngle = effectiveAngles[clampedIdx] ?? effectiveAngles[0];
@@ -194,13 +229,17 @@ export function PreaimRouteBar({
     typeof clearedCount === 'number' && clearedCount >= totalAngles && totalAngles > 0;
   const displayStepNum = isRouteCleared ? totalAngles : clampedIdx + 1;
 
+  // The compact bar sits on the live 3D range, where a backdrop blur would be recomposited every
+  // frame; it uses an opaque surface instead.
+  const barSurface = compact ? 'bg-[#090D14]/94' : 'bg-[#0A0F15]/84 backdrop-blur-md';
+
   const exposedCount = Math.max(2, Math.round(overPeekCount || 2));
 
   const handleSelectMap = (mapId: PreaimMapId): void => {
     if (!interactive || mapId === route.mapId) return;
-    const sameSideRoutes = getPreaimRoutesForMap(mapId, activeSide);
+    const sameSideRoutes = getPreaimCatalogRoutesForMap(mapId, activeSide);
     const candidateRoutes =
-      sameSideRoutes.length > 0 ? sameSideRoutes : getPreaimRoutesForMap(mapId);
+      sameSideRoutes.length > 0 ? sameSideRoutes : getPreaimCatalogRoutesForMap(mapId);
     if (candidateRoutes.length > 0) {
       onSelectRoute(candidateRoutes[0].id);
     }
@@ -208,7 +247,7 @@ export function PreaimRouteBar({
 
   const handleSelectSide = (nextSide: PreaimSide): void => {
     if (!interactive || nextSide === activeSide) return;
-    const candidateRoutes = getPreaimRoutesForMap(route.mapId, nextSide);
+    const candidateRoutes = getPreaimCatalogRoutesForMap(route.mapId, nextSide);
     if (candidateRoutes.length > 0) {
       onSelectRoute(candidateRoutes[0].id);
     }
@@ -234,9 +273,9 @@ export function PreaimRouteBar({
         <div
           role="status"
           aria-live="polite"
-          className="inline-flex animate-pulse items-center gap-1.5 rounded-full border px-3.5 py-1 text-xs font-extrabold tracking-wide text-white shadow-lg backdrop-blur-md"
+          className="inline-flex animate-pulse items-center gap-1.5 rounded-full border px-3.5 py-1 text-xs font-extrabold tracking-wide text-white shadow-lg"
           style={{
-            backgroundColor: 'rgba(255, 70, 85, 0.28)',
+            backgroundColor: 'rgba(84, 20, 30, 0.94)',
             borderColor: 'rgba(255, 70, 85, 0.9)',
             boxShadow: '0 0 20px rgba(255, 70, 85, 0.45)',
           }}
@@ -257,7 +296,7 @@ export function PreaimRouteBar({
           role="group"
           aria-label={isEn ? 'Select Valorant map' : '选择无畏契约地图'}
         >
-          {PREAIM_MAPS.map((m) => {
+          {PREAIM_MAP_CATALOG.map((m) => {
             const selected = m.id === activeMap.id;
             return (
               <button
@@ -296,7 +335,9 @@ export function PreaimRouteBar({
       )}
 
       {/* Main Tactical Side/Route Selector & Live Progress Bar */}
-      <div className="flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-xl border border-white/14 bg-[#0A0F15]/84 px-2.5 py-1.5 text-[11px] text-slate-200 shadow-xl backdrop-blur-md">
+      <div
+        className={`flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-xl border border-white/14 px-2.5 py-1.5 text-[11px] text-slate-200 shadow-xl ${barSurface}`}
+      >
         {/* Attack / Defense Side Filter + Route Switcher */}
         {!compact && (
           <>
@@ -375,7 +416,7 @@ export function PreaimRouteBar({
                     type="button"
                     disabled={!interactive}
                     onClick={() => interactive && onSelectRoute(r.id)}
-                    title={teachingMode ? (isEn ? r.summaryEn : r.summaryZh) : undefined}
+                    title={teachingMode ? (isEn ? r.descEn : r.descZh) : undefined}
                     className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-semibold leading-none transition-colors disabled:cursor-default"
                     style={
                       selected
@@ -749,8 +790,8 @@ export function PreaimRouteBar({
       </div>
 
       {/* Teaching Mode Micro-Hint Strip */}
-      {teachingMode && activeAngle && !isRouteCleared && (
-        <div className="max-w-[680px] rounded-full border border-cyan-400/30 bg-[#08121A]/80 px-3 py-0.5 text-center text-[10.5px] font-medium text-cyan-100/90 shadow-md backdrop-blur-xs">
+      {teachingMode && activeAngle?.tipZh && !isRouteCleared && (
+        <div className="max-w-[680px] rounded-full border border-cyan-400/30 bg-[#08121A]/94 px-3 py-0.5 text-center text-[10.5px] font-medium text-cyan-100/90 shadow-md">
           {isEn ? activeAngle.tipEn : activeAngle.tipZh}
         </div>
       )}

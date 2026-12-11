@@ -7,11 +7,15 @@ import {
   Download,
   Flame,
   Home,
+  ListChecks,
+  LoaderCircle,
   Maximize2,
   Minimize2,
   MapPin,
+  Palette,
   Play,
   RotateCcw,
+  Search,
   Settings,
   ShieldAlert,
   SkipForward,
@@ -31,13 +35,15 @@ import {
   getDailyChallengeSeed,
   normalizeSeedCode,
 } from '../../core/prng';
-import {
-  resolveEffectivePreaimRoute,
-  type PreaimRouteId,
-  type PreaimSpawnMode,
-  type PreaimThreatLevel,
-} from '../../core/preaimMaps';
-import type { CustomPreaimAngleInput } from '../../core/preaimTypes';
+import { getPreaimCatalogRoute } from '../../core/preaimCatalog';
+import { resolveEffectiveLoadedPreaimRoute } from '../../core/preaimRouteStore';
+import type {
+  CustomPreaimAngleInput,
+  PreaimRouteId,
+  PreaimSpawnMode,
+  PreaimThreatLevel,
+} from '../../core/preaimTypes';
+import { IMMERSION_SHORTCUT_LABEL } from '../../core/shellShortcuts';
 import {
   normalizePrimaryScopeMode,
   type PrimaryScopeInputMode,
@@ -85,6 +91,22 @@ function hexToRgba(hex: string | null | undefined, alpha: number): string | null
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+/**
+ * Overlay surface during countdown and live runs. The WebGL canvas below changes every frame, so a
+ * `backdrop-filter` here would be recomposited at the full refresh rate; live overlays use a nearly
+ * opaque fill instead.
+ */
+const LIVE_SURFACE = 'bg-[#090D14]/94';
+const LIVE_SURFACE_RGBA = 'rgba(9, 13, 20, 0.94)';
+
+/** Lays a translucent status tint over the live surface without sampling the backdrop. */
+function tintedLiveSurface(tint: string): React.CSSProperties {
+  return {
+    backgroundColor: LIVE_SURFACE_RGBA,
+    backgroundImage: `linear-gradient(${tint}, ${tint})`,
+  };
+}
+
 export interface ViewportHudProps {
   hudStore: HudStore;
   scenario: ScenarioConfig;
@@ -124,6 +146,12 @@ export interface ViewportHudProps {
   onOpenSettings: () => void;
   onToggleFullscreen: () => void;
   onCancelSession: () => void;
+  /** The surrounding shell is hidden, so idle quick actions move into a floating dock. */
+  immersionMode?: boolean;
+  onToggleImmersion?: () => void;
+  onOpenCommandPalette?: () => void;
+  onOpenPlaylists?: () => void;
+  onOpenThemeStudio?: () => void;
 }
 
 export function ViewportHud({
@@ -165,6 +193,11 @@ export function ViewportHud({
   onOpenSettings,
   onToggleFullscreen,
   onCancelSession,
+  immersionMode = false,
+  onToggleImmersion,
+  onOpenCommandPalette,
+  onOpenPlaylists,
+  onOpenThemeStudio,
 }: ViewportHudProps): React.ReactElement {
   const lang = settings.display.language;
   const isEn = lang === 'en-US';
@@ -173,6 +206,9 @@ export function ViewportHud({
     hudStore.getSnapshot,
     hudStore.getSnapshot,
   );
+
+  const isLive = hud.phase === 'running' || hud.phase === 'countdown';
+  const hudSurface = isLive ? LIVE_SURFACE : 'bg-[#0A0F15]/75 backdrop-blur-xs';
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [containerH, setContainerH] = useState<number>(1080);
@@ -360,8 +396,7 @@ export function ViewportHud({
           : `${activePlaylistDisplay.name} · ${activePlaylist.currentIndex + 1}/${activePlaylist.expandedQueue.length} ${activePlaylistStepLabel}`
         : null;
 
-  const showPointerLockRecovery =
-    (hud.phase === 'running' || hud.phase === 'countdown') && !hud.pointerLocked;
+  const showPointerLockRecovery = isLive && !hud.pointerLocked;
   const isPointerLockError = hud.pointerLockStatus === 'error';
 
   const isRawInputFallback =
@@ -418,7 +453,15 @@ export function ViewportHud({
 
   const preaimState = hud.preaimState;
   const activePreaimRouteId = preaimState?.routeId ?? settings.training.preaimRouteId;
-  const activePreaimRoute = resolveEffectivePreaimRoute(activePreaimRouteId, customPreaimAngles);
+  // `null` until the map pack arrives. The engine publishes a new HUD snapshot when it does, which
+  // re-renders this component.
+  const activePreaimRoute = resolveEffectiveLoadedPreaimRoute(
+    activePreaimRouteId,
+    customPreaimAngles,
+  );
+  const preaimSectorFailed = isPreaimCorridor && Boolean(hud.preaimRouteLoadError);
+  const preaimSectorLoading =
+    isPreaimCorridor && !preaimSectorFailed && Boolean(hud.preaimRouteLoading);
   const activePreaimTeaching =
     preaimState?.teachingMode ?? Boolean(settings.training.preaimTeachingMode);
   const activePreaimSpawnMode: PreaimSpawnMode =
@@ -449,7 +492,8 @@ export function ViewportHud({
   }, [hud.phase, preaimState?.counterFireCount, preaimState?.counterFireSeq]);
 
   const minimapPreaimState = preaimState
-    ? hud.phase === 'idle' &&
+    ? activePreaimRoute &&
+      hud.phase === 'idle' &&
       !isRecorderActive &&
       preaimState.checkpointIndex == null &&
       !(preaimState.focusAngleIds && preaimState.focusAngleIds.length > 0)
@@ -462,8 +506,7 @@ export function ViewportHud({
         }
       : preaimState
     : null;
-  const showRunningPreaimBar =
-    isPreaimCorridor && (hud.phase === 'running' || hud.phase === 'countdown');
+  const showRunningPreaimBar = isPreaimCorridor && isLive;
 
   const showDecisionCue =
     hud.phase === 'running' &&
@@ -522,6 +565,103 @@ export function ViewportHud({
       flashFeedback.includes('免盲') ||
       flashFeedback.toLowerCase().includes('dodged') ||
       flashFeedback.toLowerCase().includes('blocked'));
+
+  /**
+   * Start button that waits for the 3D map pack. Pass `advancesSession` when it moves on to the next
+   * session step: that step loads its own route, so the current one must not block it.
+   */
+  const renderStartCta = (
+    label: string,
+    onStart: () => void,
+    className: string,
+    advancesSession = false,
+  ): React.ReactElement => {
+    const isWaiting = preaimSectorLoading && !advancesSession;
+    const needsRetry = preaimSectorFailed && !advancesSession;
+    return (
+      <button
+        type="button"
+        data-testid="hud-start-cta"
+        disabled={isWaiting}
+        aria-busy={isWaiting}
+        onClick={onStart}
+        className={`ms-btn-primary-darkring ${className}`}
+      >
+        {isWaiting ? (
+          <LoaderCircle className="h-4 w-4 animate-spin" />
+        ) : needsRetry ? (
+          <RotateCcw className="h-4 w-4" />
+        ) : (
+          <Play className="h-4 w-4 fill-current" />
+        )}
+        <span>
+          {isWaiting
+            ? pick(lang, '正在加载 3D 地图扇区...', 'Loading 3D Map Sector...')
+            : needsRetry
+              ? pick(lang, '3D 地图扇区加载失败 · 点击重试', '3D Map Sector Failed · Retry')
+              : label}
+        </span>
+      </button>
+    );
+  };
+
+  const showImmersionDock = immersionMode && hud.phase === 'idle';
+  const immersionDockItems = [
+    {
+      key: 'palette',
+      icon: Search,
+      label: pick(lang, '切换科目', 'Switch Drill'),
+      shortcut: '⌘K',
+      onClick: onOpenCommandPalette,
+    },
+    {
+      key: 'playlists',
+      icon: ListChecks,
+      label: tr(lang, 'sidebar.playlists'),
+      shortcut: null,
+      onClick: onOpenPlaylists,
+    },
+    {
+      key: 'theme',
+      icon: Palette,
+      label: pick(lang, '主题', 'Theme'),
+      shortcut: null,
+      onClick: onOpenThemeStudio,
+    },
+    {
+      key: 'exit',
+      icon: Minimize2,
+      label: pick(lang, '退出沉浸', 'Exit Immersion'),
+      shortcut: IMMERSION_SHORTCUT_LABEL,
+      onClick: onToggleImmersion,
+    },
+  ].filter((item) => item.onClick);
+  const renderImmersionDock = (positionClass: string): React.ReactElement | null =>
+    showImmersionDock && immersionDockItems.length > 0 ? (
+      <div
+        data-testid="immersion-dock"
+        role="toolbar"
+        aria-label={pick(lang, '沉浸模式快捷栏', 'Immersion quick dock')}
+        className={`pointer-events-auto absolute z-[35] flex items-center gap-0.5 rounded-full border border-white/16 bg-[#0B1118]/78 p-1 text-[11px] font-semibold text-slate-200 shadow-xl backdrop-blur-md ${positionClass}`}
+      >
+        {immersionDockItems.map(({ key, icon: Icon, label, shortcut, onClick }) => (
+          <button
+            key={key}
+            type="button"
+            onClick={onClick}
+            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-2.5 whitespace-nowrap transition-colors hover:bg-white/12 hover:text-white"
+          >
+            <Icon className="h-3.5 w-3.5" />
+            <span>{label}</span>
+            {shortcut && (
+              <kbd className="font-mono-num rounded border border-white/18 bg-white/8 px-1 py-px text-[9.5px] font-medium text-slate-300">
+                {shortcut}
+              </kbd>
+            )}
+          </button>
+        ))}
+      </div>
+    ) : null;
 
   const preStartQuickBar =
     !isTunerTrial && !isComprehensivePending && !isPlaylistPending ? (
@@ -789,7 +929,7 @@ export function ViewportHud({
     isPreaimCorridor &&
     (preaimTerrainPreview || isRecorderActive)
   ) {
-    const previewRoute = activePreaimRoute;
+    const previewRoute = getPreaimCatalogRoute(activePreaimRouteId);
     const handleExportOa6p = () => {
       const code = onExportCustomPreaimCode?.();
       if (!code) {
@@ -842,9 +982,11 @@ export function ViewportHud({
 
     return (
       <div ref={rootRef} className="pointer-events-none absolute inset-0">
+        {renderImmersionDock('left-4 top-4')}
         <div className="absolute right-4 top-4">
           <PreaimMinimap
-            route={previewRoute}
+            route={activePreaimRoute}
+            loadFailed={preaimSectorFailed}
             lang={lang}
             teachingMode={activePreaimTeaching}
             state={minimapPreaimState}
@@ -1068,22 +1210,31 @@ export function ViewportHud({
             >
               {isEn ? 'Exit Preview' : '退出预览'}
             </button>
-            <button
-              type="button"
-              className="ms-btn-primary-darkring px-3.5 py-1 text-xs"
-              onClick={
-                isComprehensivePending || isPlaylistPending ? handleContinueSession : onStartSingle
-              }
-            >
-              {isEn ? 'Start' : '开始训练'}
-            </button>
+            {renderStartCta(
+              isEn ? 'Start' : '开始训练',
+              isComprehensivePending || isPlaylistPending ? handleContinueSession : onStartSingle,
+              'inline-flex items-center gap-1.5 px-3.5 py-1 text-xs',
+              isComprehensivePending || isPlaylistPending,
+            )}
           </div>
         </div>
       </div>
     );
   }
 
-  const terrainPreviewButton = isPreaimCorridor && (
+  // The Pre-Aim ready card also carries the map, route, and mode controls, so its copy stays compact.
+  const sessionTitleClass = isPreaimCorridor
+    ? 'mt-1 text-xl font-extrabold tracking-tight text-white sm:text-2xl'
+    : 'mt-2 text-3xl font-extrabold tracking-tight text-white sm:text-[34px]';
+  const sessionDescriptionClass = isPreaimCorridor
+    ? 'mt-1 max-w-xl text-xs leading-snug text-slate-300'
+    : 'mt-2.5 max-w-md text-xs leading-relaxed text-slate-300 sm:text-[13px]';
+  // Start stays pinned to the card's lower edge while the rest scrolls on short viewports.
+  const ctaRowClass = `pointer-events-auto flex flex-wrap items-center justify-center gap-3 ${
+    isPreaimCorridor ? 'sticky bottom-0 z-10 mt-2 w-full rounded-xl bg-[#0B1118] py-2' : 'mt-5'
+  }`;
+
+  const preaimToolButtons = (
     <>
       <button
         type="button"
@@ -1112,6 +1263,37 @@ export function ViewportHud({
       </button>
     </>
   );
+  const secondaryCtas = (
+    <>
+      <button
+        type="button"
+        onClick={onStartComprehensive}
+        className="flex h-11 cursor-pointer items-center gap-1.5 rounded-[10px] border border-white/20 bg-white/8 px-4 text-xs font-semibold text-slate-100 backdrop-blur-xs transition-colors hover:border-white/35 hover:bg-white/14"
+      >
+        <span>{tr(lang, 'hud.startComp')}</span>
+      </button>
+      {(hud.scatterPointCount ?? 0) > 0 && onToggle3dScatter && (
+        <button
+          type="button"
+          onClick={onToggle3dScatter}
+          className="flex h-11 cursor-pointer items-center gap-1.5 rounded-[10px] border border-teal-400/50 bg-teal-500/16 px-4 text-xs font-semibold text-teal-100 backdrop-blur-xs transition-colors hover:bg-teal-500/26"
+        >
+          <Target className="h-3.5 w-3.5" />
+          <span>
+            {tr(lang, 'hud.inspect3dScatter')} ({hud.scatterPointCount})
+          </span>
+        </button>
+      )}
+    </>
+  );
+  const renderPreaimToolRow = (extra?: React.ReactNode): React.ReactNode =>
+    isPreaimCorridor && (
+      <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+        {preaimToolButtons}
+        {extra}
+      </div>
+    );
+
   return (
     <div
       ref={rootRef}
@@ -1170,9 +1352,9 @@ export function ViewportHud({
           )}
           <div className="absolute left-1/2 top-24 -translate-x-1/2">
             <div
-              className="inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1 text-xs font-bold tracking-wide text-white shadow-lg backdrop-blur-sm"
+              className="inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1 text-xs font-bold tracking-wide text-white shadow-lg"
               style={{
-                backgroundColor: warningPillBg,
+                ...tintedLiveSurface(warningPillBg),
                 borderColor: warningPillBorder,
                 boxShadow: `0 4px 18px ${warningPillGlow}`,
               }}
@@ -1205,16 +1387,16 @@ export function ViewportHud({
       {flashFeedback && (
         <div className="pointer-events-none absolute left-1/2 top-28 z-40 -translate-x-1/2">
           <div
-            className="rounded-full border px-3.5 py-1 text-xs font-bold tracking-wide shadow-lg backdrop-blur-sm"
+            className="rounded-full border px-3.5 py-1 text-xs font-bold tracking-wide shadow-lg"
             style={
               flashFeedbackSuccess
                 ? {
-                    backgroundColor: 'rgba(0, 185, 170, 0.24)',
+                    ...tintedLiveSurface('rgba(0, 185, 170, 0.24)'),
                     borderColor: 'rgba(45, 212, 191, 0.8)',
                     color: '#CCFBF1',
                   }
                 : {
-                    backgroundColor: 'rgba(255, 70, 85, 0.24)',
+                    ...tintedLiveSurface('rgba(255, 70, 85, 0.24)'),
                     borderColor: 'rgba(255, 70, 85, 0.75)',
                     color: '#FFE4E6',
                   }
@@ -1247,7 +1429,7 @@ export function ViewportHud({
             className="pointer-events-none absolute left-1/2 top-28 z-[35] -translate-x-1/2"
           >
             <div
-              className={`inline-flex items-center gap-1.5 rounded-full border border-rose-400/80 bg-[#1B0910]/88 px-3.5 py-1 text-xs font-extrabold tracking-wide text-rose-100 shadow-lg backdrop-blur-sm ${
+              className={`inline-flex items-center gap-1.5 rounded-full border border-rose-400/80 bg-[#1B0910]/94 px-3.5 py-1 text-xs font-extrabold tracking-wide text-rose-100 shadow-lg ${
                 counterFirePulse ? 'animate-pulse' : ''
               }`}
               style={{ boxShadow: '0 0 18px rgba(255, 70, 85, 0.45)' }}
@@ -1306,11 +1488,16 @@ export function ViewportHud({
       {/* Top HUD bar */}
       <div className={`absolute inset-x-4 top-4 z-30 items-start justify-between gap-3 ${showRunningPreaimBar ? 'grid grid-cols-2 @min-[48rem]:grid-cols-[1fr_minmax(0,calc(100%-26rem))_1fr]' : 'flex'}`}>
         {/* Top-left: TIME REMAINING + metronome pulse + FPS / RAW INPUT */}
-        <div className="flex flex-col items-start gap-2">
+        <div
+          className={`flex items-start gap-2 ${
+            // The Pre-Aim ready card starts right below the clock, so the FPS badge sits beside it.
+            isPreaimCorridor && hud.phase === 'idle' ? '' : 'flex-col'
+          }`}
+        >
           <div className="flex items-start gap-2">
             <div
-              className="relative min-w-[144px] overflow-hidden rounded-lg border border-white/8 bg-[#0A0F15]/75 px-3.5 py-2.5 backdrop-blur-xs"
-              style={{ borderTop: '2px solid var(--accent-red)' }}
+              className={`relative min-w-[144px] overflow-hidden rounded-lg border border-white/8 px-3.5 py-2.5 ${hudSurface}`}
+              style={{ borderTop: '2px solid var(--hud-accent)' }}
             >
               <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
                 TIME REMAINING
@@ -1332,7 +1519,7 @@ export function ViewportHud({
 
             {showMetronomePulse && (
               <div
-                className="flex items-center gap-1.5 rounded-lg border border-teal-400/25 bg-[#0A0F15]/70 px-2.5 py-1.5 backdrop-blur-xs"
+                className={`flex items-center gap-1.5 rounded-lg border border-teal-400/25 px-2.5 py-1.5 ${LIVE_SURFACE}`}
                 title={pick(
                   lang,
                   `节拍器已开启 · ${metronomeBpm} BPM`,
@@ -1358,7 +1545,9 @@ export function ViewportHud({
           </div>
 
           {settings.display.showPerfHud && (
-            <div className="flex max-w-[360px] flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg border border-white/8 bg-[#0A0F15]/70 px-3 py-1.5 backdrop-blur-xs">
+            <div
+              className={`flex max-w-[360px] flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg border border-white/8 px-3 py-1.5 ${hudSurface}`}
+            >
               <div className="font-mono-num flex items-baseline gap-1.5 text-[11px]">
                 <span className="text-[9.5px] font-semibold tracking-wider text-slate-400">
                   FPS
@@ -1423,8 +1612,10 @@ export function ViewportHud({
             </div>
           )}
 
-          {hud.seedCode && (hud.phase === 'running' || hud.phase === 'countdown') && (
-            <div className="font-mono-num inline-flex items-center gap-1.5 rounded-md border border-rose-400/35 bg-[#0A0F15]/75 px-2.5 py-1 text-[10px] font-bold tracking-wider text-rose-200 backdrop-blur-xs">
+          {hud.seedCode && isLive && (
+            <div
+              className={`font-mono-num inline-flex items-center gap-1.5 rounded-md border border-rose-400/35 px-2.5 py-1 text-[10px] font-bold tracking-wider text-rose-200 ${LIVE_SURFACE}`}
+            >
               <span className="h-1.5 w-1.5 rounded-full bg-[#FF4655]" />
               <span>{tr(lang, 'hud.seedActive', { code: hud.seedCode })}</span>
             </div>
@@ -1438,10 +1629,12 @@ export function ViewportHud({
           showDecisionCue) && (
           <div className={`pointer-events-none flex min-w-0 flex-col items-center gap-1.5 ${showRunningPreaimBar ? 'col-span-2 row-start-2 mx-auto max-w-full @min-[48rem]:col-span-1 @min-[48rem]:col-start-2 @min-[48rem]:row-start-1' : ''}`}>
             {sessionBannerText && (
-              <div className="pointer-events-auto flex max-w-[420px] items-center gap-2 rounded-full border border-white/15 bg-[#0B1118]/85 px-3.5 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur-md">
+              <div
+                className={`pointer-events-auto flex max-w-[420px] items-center gap-2 rounded-full border border-white/15 px-3.5 py-1.5 text-xs font-semibold text-white shadow-lg ${hudSurface}`}
+              >
                 <span
                   className="h-2 w-2 shrink-0 animate-pulse rounded-full"
-                  style={{ backgroundColor: isTunerTrial ? '#2DD4BF' : 'var(--accent-red)' }}
+                  style={{ backgroundColor: isTunerTrial ? '#2DD4BF' : 'var(--hud-accent)' }}
                 />
                 <span className="truncate">{sessionBannerText}</span>
                 <button
@@ -1487,16 +1680,16 @@ export function ViewportHud({
 
             {showPointerLockRecovery && (
               <div
-                className="pointer-events-none flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold tracking-wide shadow-md backdrop-blur-sm"
+                className="pointer-events-none flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold tracking-wide shadow-md"
                 style={
                   isPointerLockError
                     ? {
-                        backgroundColor: 'rgba(245, 158, 11, 0.2)',
+                        ...tintedLiveSurface('rgba(245, 158, 11, 0.2)'),
                         borderColor: 'rgba(251, 191, 36, 0.55)',
                         color: '#FEF3C7',
                       }
                     : {
-                        backgroundColor: 'rgba(10, 15, 21, 0.8)',
+                        backgroundColor: LIVE_SURFACE_RGBA,
                         borderColor: 'rgba(45, 212, 191, 0.45)',
                         color: '#CCFBF1',
                       }
@@ -1526,7 +1719,7 @@ export function ViewportHud({
 
             {showDecisionCue && hud.decisionCueHex && (
               <div
-                className="pointer-events-none flex items-center gap-2 rounded-full border bg-[#0A0F15]/84 px-3.5 py-1.5 text-xs font-bold tracking-wide text-white shadow-lg backdrop-blur-md"
+                className={`pointer-events-none flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-bold tracking-wide text-white shadow-lg ${LIVE_SURFACE}`}
                 style={{
                   borderColor:
                     hexToRgba(hud.decisionCueHex, 0.78) ?? hud.decisionCueHex,
@@ -1549,8 +1742,8 @@ export function ViewportHud({
         {/* Top-right: HITS / SHOTS + contextual metrics + fullscreen */}
         <div className={`flex flex-col items-end gap-2 ${showRunningPreaimBar ? 'col-start-2 row-start-1 @min-[48rem]:col-start-3' : ''}`}>
           <div
-            className="min-w-[152px] rounded-lg border border-white/8 bg-[#0A0F15]/75 px-3.5 py-2.5 text-right backdrop-blur-xs"
-            style={{ borderTop: '2px solid var(--accent-red)' }}
+            className={`min-w-[152px] rounded-lg border border-white/8 px-3.5 py-2.5 text-right ${hudSurface}`}
+            style={{ borderTop: '2px solid var(--hud-accent)' }}
           >
             <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
               {scenario.scoringMode === 'tracking'
@@ -1588,8 +1781,8 @@ export function ViewportHud({
                   <span>{isEn ? `${Math.round(hud.score)} pts` : `${Math.round(hud.score)} 分`}</span>
                   {hud.streak >= 2 && (
                     <span
-                      className="rounded px-1 py-0.5 text-[9.5px] font-bold leading-none text-white"
-                      style={{ backgroundColor: 'var(--accent-red)' }}
+                      className="rounded px-1 py-0.5 text-[9.5px] font-bold leading-none"
+                      style={{ backgroundColor: 'var(--accent-red)', color: 'var(--on-accent)' }}
                     >
                       ×{hud.streak}
                     </span>
@@ -1642,7 +1835,7 @@ export function ViewportHud({
             onClick={onToggleFullscreen}
             aria-label={isFullscreen ? tr(lang, 'hud.exitFullscreen') : tr(lang, 'hud.fullscreen')}
             title={isFullscreen ? tr(lang, 'hud.exitFullscreen') : tr(lang, 'hud.fullscreen')}
-            className="pointer-events-auto flex h-7 cursor-pointer items-center gap-1 rounded-md border border-white/12 bg-[#0A0F15]/70 px-2 text-[10.5px] font-medium text-slate-300 backdrop-blur-xs transition-colors hover:border-white/25 hover:text-white"
+            className={`pointer-events-auto flex h-7 cursor-pointer items-center gap-1 rounded-md border border-white/12 px-2 text-[10.5px] font-medium text-slate-300 transition-colors hover:border-white/25 hover:text-white ${hudSurface}`}
           >
             {isFullscreen ? (
               <>
@@ -1659,6 +1852,7 @@ export function ViewportHud({
           {isPreaimCorridor && hud.phase !== 'finished' && (
             <PreaimMinimap
               route={activePreaimRoute}
+              loadFailed={preaimSectorFailed}
               lang={lang}
               teachingMode={activePreaimTeaching}
               state={minimapPreaimState}
@@ -1677,7 +1871,7 @@ export function ViewportHud({
       {!isPreaimCorridor && hud.preaimLastErrorDeg != null && hud.phase === 'running' && (
         <div className="pointer-events-none absolute left-1/2 top-[60%] z-30 -translate-x-1/2">
           <div
-            className="font-mono-num rounded-full border bg-[#0A0F15]/82 px-3 py-1 text-[11px] font-bold backdrop-blur-xs"
+            className={`font-mono-num rounded-full border px-3 py-1 text-[11px] font-bold ${LIVE_SURFACE}`}
             style={{
               borderColor:
                 hud.preaimLastErrorDeg <= 2.0
@@ -1702,7 +1896,7 @@ export function ViewportHud({
       {hud.phase === 'running' && hud.offscreenDir === 'left' && (
         <div className="pointer-events-none absolute left-4 top-1/2 z-[25] -translate-y-1/2">
           <div
-            className="animate-pulse rounded-full border border-[#FF4655]/75 bg-[#0A0F15]/78 px-3 py-1.5 text-xs font-bold tracking-wide text-[#FFE4E6] backdrop-blur-sm"
+            className={`animate-pulse rounded-full border border-[#FF4655]/75 px-3 py-1.5 text-xs font-bold tracking-wide text-[#FFE4E6] ${LIVE_SURFACE}`}
             style={{ boxShadow: '0 0 18px rgba(255, 70, 85, 0.38)' }}
           >
             {pick(lang, '◀ 左侧目标', '◀ Target Left')}
@@ -1712,7 +1906,7 @@ export function ViewportHud({
       {hud.phase === 'running' && hud.offscreenDir === 'right' && (
         <div className="pointer-events-none absolute right-4 top-1/2 z-[25] -translate-y-1/2">
           <div
-            className="animate-pulse rounded-full border border-[#FF4655]/75 bg-[#0A0F15]/78 px-3 py-1.5 text-xs font-bold tracking-wide text-[#FFE4E6] backdrop-blur-sm"
+            className={`animate-pulse rounded-full border border-[#FF4655]/75 px-3 py-1.5 text-xs font-bold tracking-wide text-[#FFE4E6] ${LIVE_SURFACE}`}
             style={{ boxShadow: '0 0 18px rgba(255, 70, 85, 0.38)' }}
           >
             {pick(lang, '右侧目标 ▶', 'Target Right ▶')}
@@ -1725,7 +1919,7 @@ export function ViewportHud({
           style={{ bottom: showCounterStrafeBar ? '104px' : '48px' }}
         >
           <div
-            className="animate-pulse whitespace-nowrap rounded-full border border-teal-400/75 bg-[#0A0F15]/82 px-3.5 py-1.5 text-xs font-bold tracking-wide text-teal-100 backdrop-blur-sm"
+            className={`animate-pulse whitespace-nowrap rounded-full border border-teal-400/75 px-3.5 py-1.5 text-xs font-bold tracking-wide text-teal-100 ${LIVE_SURFACE}`}
             style={{ boxShadow: '0 0 18px rgba(45, 212, 191, 0.35)' }}
           >
             {pick(lang, '⟲ 目标在身后 (180°)', '⟲ Target Behind (180°)')}
@@ -1737,7 +1931,9 @@ export function ViewportHud({
       {hud.phase === 'running' && scenario.detectionMode && (
         <div className="pointer-events-none absolute left-1/2 top-[64%] z-30 -translate-x-1/2">
           {hud.detectionWaiting ? (
-            <div className="whitespace-nowrap rounded-full border border-white/10 bg-[#0A0F15]/58 px-3.5 py-1 text-[11.5px] font-medium tracking-wide text-slate-300/90 backdrop-blur-xs">
+            <div
+              className={`whitespace-nowrap rounded-full border border-white/10 px-3.5 py-1 text-[11.5px] font-medium tracking-wide text-slate-300/90 ${LIVE_SURFACE}`}
+            >
               {pick(
                 lang,
                 '保持专注 · 目标亮起瞬间点击任意左键（勿抢跑）',
@@ -1746,8 +1942,11 @@ export function ViewportHud({
             </div>
           ) : (
             <div
-              className="rounded-full border border-teal-300/85 bg-teal-500/30 px-4 py-1 text-sm font-extrabold tracking-[0.12em] text-teal-50 shadow-lg backdrop-blur-sm"
-              style={{ boxShadow: '0 0 20px rgba(45, 212, 191, 0.5)' }}
+              className="rounded-full border border-teal-300/85 px-4 py-1 text-sm font-extrabold tracking-[0.12em] text-teal-50 shadow-lg"
+              style={{
+                ...tintedLiveSurface('rgba(20, 184, 166, 0.42)'),
+                boxShadow: '0 0 20px rgba(45, 212, 191, 0.5)',
+              }}
             >
               {pick(lang, '点！', 'CLICK!')}
             </div>
@@ -1789,7 +1988,7 @@ export function ViewportHud({
           {hud.earlyFireByMs != null && hud.earlyFireByMs > 0 && (
             <div
               key={hud.earlyFireSeq ?? hud.earlyFireByMs}
-              className="font-mono-num mt-1.5 whitespace-nowrap rounded-full border border-amber-400/55 bg-[#0A0F15]/84 px-2.5 py-0.5 text-[10px] font-bold tracking-wide text-amber-200 shadow-md backdrop-blur-xs"
+              className={`font-mono-num mt-1.5 whitespace-nowrap rounded-full border border-amber-400/55 px-2.5 py-0.5 text-[10px] font-bold tracking-wide text-amber-200 shadow-md ${LIVE_SURFACE}`}
             >
               {tr(lang, 'hud.earlyFireHint', { ms: hud.earlyFireByMs })}
             </div>
@@ -1804,11 +2003,9 @@ export function ViewportHud({
           style={{ bottom: showCounterStrafeBar ? '92px' : '40px' }}
         >
           <div
-            className="inline-flex items-center gap-2 rounded-full border px-3 py-1 backdrop-blur-sm transition-transform duration-150"
+            className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 transition-transform duration-150 ${LIVE_SURFACE}`}
             style={{
               transform: streakPulse ? 'scale(1.09)' : 'scale(1)',
-              backgroundColor:
-                hud.streak >= 5 ? 'rgba(10, 15, 21, 0.88)' : 'rgba(10, 15, 21, 0.78)',
               borderColor:
                 hud.streak >= 5
                   ? 'rgba(251, 191, 36, 0.78)'
@@ -1858,7 +2055,7 @@ export function ViewportHud({
       {/* Counter-strafe velocity gauge (bottom-center during movement or forced counter-strafe drills) */}
       {showCounterStrafeBar && (
         <div className="pointer-events-none absolute bottom-10 left-1/2 z-30 w-56 -translate-x-1/2">
-          <div className="rounded-lg border border-white/10 bg-[#0A0F15]/78 px-3 py-2 backdrop-blur-xs">
+          <div className={`rounded-lg border border-white/10 px-3 py-2 ${LIVE_SURFACE}`}>
             <div className="mb-1 flex items-center justify-between text-[10px] font-bold">
               <span
                 style={{
@@ -1894,7 +2091,7 @@ export function ViewportHud({
       {hud.phase === 'countdown' && hud.clickToStartWaiting && (
         <div className="pointer-events-none absolute left-1/2 top-[61%] z-30 -translate-x-1/2">
           <div
-            className="inline-flex flex-wrap items-center justify-center gap-2 rounded-full border border-teal-300/65 bg-[#0A0F15]/84 px-4 py-1.5 text-xs font-bold tracking-wide text-teal-100 shadow-xl backdrop-blur-md"
+            className={`inline-flex flex-wrap items-center justify-center gap-2 rounded-full border border-teal-300/65 px-4 py-1.5 text-xs font-bold tracking-wide text-teal-100 shadow-xl ${LIVE_SURFACE}`}
             style={{ boxShadow: '0 0 22px rgba(0, 245, 212, 0.28)' }}
           >
             <span
@@ -1916,7 +2113,9 @@ export function ViewportHud({
       {/* Classic numeric countdown overlay */}
       {hud.phase === 'countdown' && !hud.clickToStartWaiting && (
         <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center bg-black/20">
-          <div className="relative flex h-28 w-28 items-center justify-center rounded-full border-2 border-[#00B9AA]/70 bg-[#0A0F15]/70 shadow-2xl backdrop-blur-xs">
+          <div
+            className={`relative flex h-28 w-28 items-center justify-center rounded-full border-2 border-[#00B9AA]/70 shadow-2xl ${LIVE_SURFACE}`}
+          >
             <div className="absolute inset-1.5 rounded-full border border-[#FF4655]/55" />
             <span className="font-mono-num text-5xl font-black text-white">
               {Math.max(1, Math.ceil(hud.countdownValue))}
@@ -1969,18 +2168,23 @@ export function ViewportHud({
         </div>
       )}
 
-      {/* Idle tactical start overlay matching mslab.gg */}
+      {renderImmersionDock(hud.scatterCloudVisible ? 'bottom-24 left-4' : 'bottom-4 left-4')}
+
+      {/* Idle tactical start overlay */}
       {hud.phase === 'idle' && !hud.scatterCloudVisible && (
         <div
           className={`pointer-events-none absolute inset-0 z-[25] flex flex-col items-center justify-center px-6 text-center ${
-            isPreaimCorridor ? 'pt-24 pb-4 pr-[172px] xl:pr-[200px]' :
-              'bg-gradient-to-b from-[#0A0F15]/25 via-[#0A0F15]/48 to-[#0A0F15]/35'
+            isPreaimCorridor
+              ? `pt-24 pr-[172px] xl:pr-[200px] ${showImmersionDock ? 'pb-16' : 'pb-4'}`
+              : 'bg-gradient-to-b from-[#0A0F15]/25 via-[#0A0F15]/48 to-[#0A0F15]/35'
           }`}
         >
           <div
-            className={`flex flex-col items-center ${
-              isPreaimCorridor ? 'max-w-4xl rounded-2xl border border-white/15 bg-[#0B1118]/84 px-6 py-5 shadow-2xl backdrop-blur-md' : 'max-w-xl'
-            }`}
+            className={
+              isPreaimCorridor
+                ? 'ms-scroll pointer-events-auto flex max-h-full max-w-4xl flex-col items-center overflow-y-auto rounded-2xl border border-white/15 bg-[#0B1118]/84 px-3 py-1 shadow-2xl backdrop-blur-md'
+                : 'flex max-w-xl flex-col items-center'
+            }
           >
             {isTunerTrial ? (
               <>
@@ -2036,7 +2240,7 @@ export function ViewportHud({
               <>
                 <span
                   className="text-[11px] font-bold tracking-[0.16em]"
-                  style={{ color: 'var(--accent-red)' }}
+                  style={{ color: 'var(--hud-accent)' }}
                 >
                   {isComprehensivePending
                     ? pick(
@@ -2050,7 +2254,7 @@ export function ViewportHud({
                         `BENCHMARK · DRILL ${comprehensive.currentIndex + 1}/${comprehensive.scenarioIds.length}`,
                       )}
                 </span>
-                <h1 className="mt-2 text-3xl font-extrabold tracking-tight text-white sm:text-[34px]">
+                <h1 className={sessionTitleClass}>
                   {isComprehensivePending
                     ? pick(
                         lang,
@@ -2061,7 +2265,7 @@ export function ViewportHud({
                       ? pick(lang, '开始鼠标掌控测试', 'Start Mouse Control Benchmark')
                       : scenario.name}
                 </h1>
-                <p className="mt-2.5 max-w-md text-xs leading-relaxed text-slate-300 sm:text-[13px]">
+                <p className={sessionDescriptionClass}>
                   {isComprehensivePending
                     ? pick(
                         lang,
@@ -2111,29 +2315,25 @@ export function ViewportHud({
                 )}
 
                 {preStartQuickBar}
-                <div className="pointer-events-auto mt-4 flex flex-wrap items-center justify-center gap-3">
-                  {terrainPreviewButton}
-                  <button
-                    type="button"
-                    onClick={isComprehensivePending ? handleContinueSession : onStartSingle}
-                    className="ms-btn-primary-darkring flex h-11 items-center gap-2 px-8 text-sm"
-                  >
-                    <Play className="h-4 w-4 fill-current" />
-                    <span>
-                      {isComprehensivePending
-                        ? pick(
-                            lang,
-                            `继续下一项 (${comprehensiveNextNum}/${comprehensive.scenarioIds.length})`,
-                            `Next Drill (${comprehensiveNextNum}/${comprehensive.scenarioIds.length})`,
-                          )
-                        : pick(
-                            lang,
-                            `开始第 ${comprehensive.currentIndex + 1} 项`,
-                            `Start Drill ${comprehensive.currentIndex + 1}`,
-                          )}
-                    </span>
-                  </button>
+                <div className={ctaRowClass}>
+                  {renderStartCta(
+                    isComprehensivePending
+                      ? pick(
+                          lang,
+                          `继续下一项 (${comprehensiveNextNum}/${comprehensive.scenarioIds.length})`,
+                          `Next Drill (${comprehensiveNextNum}/${comprehensive.scenarioIds.length})`,
+                        )
+                      : pick(
+                          lang,
+                          `开始第 ${comprehensive.currentIndex + 1} 项`,
+                          `Start Drill ${comprehensive.currentIndex + 1}`,
+                        ),
+                    isComprehensivePending ? handleContinueSession : onStartSingle,
+                    'flex h-11 items-center gap-2 px-8 text-sm',
+                    isComprehensivePending,
+                  )}
                 </div>
+                {renderPreaimToolRow()}
                 <button
                   type="button"
                   onClick={onCancelSession}
@@ -2146,7 +2346,7 @@ export function ViewportHud({
               <>
                 <span
                   className="text-[11px] font-bold tracking-[0.16em]"
-                  style={{ color: 'var(--accent-red)' }}
+                  style={{ color: 'var(--hud-accent)' }}
                 >
                   {isPlaylistPending
                     ? pick(
@@ -2160,7 +2360,7 @@ export function ViewportHud({
                         `PLAYLIST · ${activePlaylistDisplay?.name ?? activePlaylist.playlist.name} (${activePlaylist.currentIndex + 1}/${activePlaylist.expandedQueue.length})`,
                       )}
                 </span>
-                <h1 className="mt-2 text-3xl font-extrabold tracking-tight text-white sm:text-[34px]">
+                <h1 className={sessionTitleClass}>
                   {isPlaylistPending
                     ? resolvePlaylistStepLabel(
                         activePlaylist.expandedQueue[activePlaylist.currentIndex + 1],
@@ -2168,7 +2368,7 @@ export function ViewportHud({
                       )
                     : activePlaylistStepLabel}
                 </h1>
-                <p className="mt-2.5 max-w-md text-xs leading-relaxed text-slate-300 sm:text-[13px]">
+                <p className={sessionDescriptionClass}>
                   {isPlaylistPending
                     ? pick(
                         lang,
@@ -2212,29 +2412,25 @@ export function ViewportHud({
                 )}
 
                 {preStartQuickBar}
-                <div className="pointer-events-auto mt-4 flex flex-wrap items-center justify-center gap-3">
-                  {terrainPreviewButton}
-                  <button
-                    type="button"
-                    onClick={isPlaylistPending ? handleContinueSession : onStartSingle}
-                    className="ms-btn-primary-darkring flex h-11 items-center gap-2 px-8 text-sm"
-                  >
-                    <Play className="h-4 w-4 fill-current" />
-                    <span>
-                      {isPlaylistPending
-                        ? pick(
-                            lang,
-                            `继续下一项 (${playlistNextNum}/${activePlaylist.expandedQueue.length})`,
-                            `Next Step (${playlistNextNum}/${activePlaylist.expandedQueue.length})`,
-                          )
-                        : pick(
-                            lang,
-                            `开始第 ${activePlaylist.currentIndex + 1} 项`,
-                            `Start Step ${activePlaylist.currentIndex + 1}`,
-                          )}
-                    </span>
-                  </button>
+                <div className={ctaRowClass}>
+                  {renderStartCta(
+                    isPlaylistPending
+                      ? pick(
+                          lang,
+                          `继续下一项 (${playlistNextNum}/${activePlaylist.expandedQueue.length})`,
+                          `Next Step (${playlistNextNum}/${activePlaylist.expandedQueue.length})`,
+                        )
+                      : pick(
+                          lang,
+                          `开始第 ${activePlaylist.currentIndex + 1} 项`,
+                          `Start Step ${activePlaylist.currentIndex + 1}`,
+                        ),
+                    isPlaylistPending ? handleContinueSession : onStartSingle,
+                    'flex h-11 items-center gap-2 px-8 text-sm',
+                    isPlaylistPending,
+                  )}
                 </div>
+                {renderPreaimToolRow()}
                 <button
                   type="button"
                   onClick={onCancelSession}
@@ -2249,7 +2445,7 @@ export function ViewportHud({
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   <span
                     className="text-[11.5px] font-bold tracking-[0.14em]"
-                    style={{ color: 'var(--accent-red)' }}
+                    style={{ color: 'var(--hud-accent)' }}
                   >
                     {scenario.tags.map((tag) => formatTag(lang, tag)).join(' · ')}
                   </span>
@@ -2271,21 +2467,15 @@ export function ViewportHud({
                 </div>
 
                 <h1
-                  className={`mt-1.5 font-extrabold tracking-tight text-white ${
+                  className={
                     isPreaimCorridor
-                      ? 'text-2xl sm:text-[30px]'
-                      : 'mt-2 text-3xl sm:text-[36px]'
-                  }`}
+                      ? sessionTitleClass
+                      : 'mt-2 text-3xl font-extrabold tracking-tight text-white sm:text-[36px]'
+                  }
                 >
                   {scenario.name}
                 </h1>
-                <p
-                  className={`max-w-lg text-xs leading-relaxed text-slate-300 sm:text-[13px] ${
-                    isPreaimCorridor ? 'mt-1.5' : 'mt-2.5 max-w-md'
-                  }`}
-                >
-                  {scenario.description}
-                </p>
+                <p className={sessionDescriptionClass}>{scenario.description}</p>
 
                 {isPreaimCorridor && (
                   <PreaimRouteBar
@@ -2324,36 +2514,15 @@ export function ViewportHud({
                 {preStartQuickBar}
 
                 {/* Primary & secondary CTAs */}
-                <div className="pointer-events-auto mt-5 flex flex-wrap items-center justify-center gap-3">
-                  <button
-                    type="button"
-                    onClick={onStartSingle}
-                    className="ms-btn-primary-darkring flex h-11 items-center gap-2 px-6 text-sm"
-                  >
-                    <Play className="h-4 w-4 fill-current" />
-                    <span>{tr(lang, 'hud.startDrill', { name: scenario.name })}</span>
-                  </button>
-                  {terrainPreviewButton}
-                  <button
-                    type="button"
-                    onClick={onStartComprehensive}
-                    className="flex h-11 cursor-pointer items-center gap-1.5 rounded-[10px] border border-white/20 bg-white/8 px-4 text-xs font-semibold text-slate-100 backdrop-blur-xs transition-colors hover:border-white/35 hover:bg-white/14"
-                  >
-                    <span>{tr(lang, 'hud.startComp')}</span>
-                  </button>
-                  {(hud.scatterPointCount ?? 0) > 0 && onToggle3dScatter && (
-                    <button
-                      type="button"
-                      onClick={onToggle3dScatter}
-                      className="flex h-11 cursor-pointer items-center gap-1.5 rounded-[10px] border border-teal-400/50 bg-teal-500/16 px-4 text-xs font-semibold text-teal-100 backdrop-blur-xs transition-colors hover:bg-teal-500/26"
-                    >
-                      <Target className="h-3.5 w-3.5" />
-                      <span>
-                        {tr(lang, 'hud.inspect3dScatter')} ({hud.scatterPointCount})
-                      </span>
-                    </button>
+                <div className={ctaRowClass}>
+                  {renderStartCta(
+                    tr(lang, 'hud.startDrill', { name: scenario.name }),
+                    onStartSingle,
+                    'flex h-11 items-center gap-2 px-6 text-sm',
                   )}
+                  {!isPreaimCorridor && secondaryCtas}
                 </div>
+                {renderPreaimToolRow(secondaryCtas)}
 
                 {/* Teal tuner quick link */}
                 <button
@@ -2369,7 +2538,11 @@ export function ViewportHud({
             )}
 
             {/* Keycap legend */}
-            <div className="mt-6 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1.5 text-[11px] text-slate-400">
+            <div
+              className={`flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1.5 text-[11px] text-slate-400 ${
+                isPreaimCorridor ? 'my-2' : 'mt-6'
+              }`}
+            >
               <span>{isEn ? 'Mouse Aim' : '鼠标移动 瞄准'}</span>
               <span className="text-white/20">·</span>
               <span className="inline-flex items-center gap-1">
@@ -2450,12 +2623,12 @@ export function ViewportHud({
             )}
             <div
               className="w-full max-w-[368px] overflow-hidden rounded-2xl border border-white/14 bg-[#121922]/94 shadow-2xl"
-              style={{ borderTop: '3px solid var(--accent-red)' }}
+              style={{ borderTop: '3px solid var(--hud-accent)' }}
             >
               <div className="border-b border-white/10 px-5 py-3.5 text-center">
                 <div
                   className="text-[10px] font-bold uppercase tracking-[0.18em]"
-                  style={{ color: 'var(--accent-red)' }}
+                  style={{ color: 'var(--hud-accent)' }}
                 >
                   PAUSED
                 </div>
@@ -2781,8 +2954,12 @@ export function ViewportHud({
         </div>
       )}
 
-      {/* Bottom-left tactical watermark */}
-      <div className="pointer-events-none absolute bottom-3.5 left-4 z-20 flex flex-col leading-tight">
+      {/* Bottom-left tactical watermark (the immersion dock takes its place) */}
+      <div
+        className={`pointer-events-none absolute bottom-3.5 left-4 z-20 flex-col leading-tight ${
+          showImmersionDock ? 'hidden' : 'flex'
+        }`}
+      >
         <span className="font-mono-num text-[11px] font-semibold tracking-[0.18em] text-white/40">
           RANGE // {scenario.arena.toUpperCase()}
         </span>
@@ -2793,7 +2970,9 @@ export function ViewportHud({
 
       {/* Bottom-right live flash counter when enabled */}
       {settings.flash.enabled && hud.phase === 'running' && (
-        <div className="pointer-events-none absolute bottom-3.5 right-4 z-20 rounded-md border border-teal-400/30 bg-[#0A0F15]/72 px-2.5 py-1 text-[10px] font-semibold text-teal-200 backdrop-blur-xs">
+        <div
+          className={`pointer-events-none absolute bottom-3.5 right-4 z-20 rounded-md border border-teal-400/30 px-2.5 py-1 text-[10px] font-semibold text-teal-200 ${LIVE_SURFACE}`}
+        >
           {pick(lang, '背闪成功', 'Flash dodged')}{' '}
           <span className="font-mono-num font-bold">
             {hud.flashState.dodged}/{hud.flashState.total}

@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 import type { AppLanguage } from '../../core/types';
 
@@ -18,6 +18,30 @@ export interface ModalShellProps {
   closeOnBackdrop?: boolean;
 }
 
+/** Returns focus to the control that opened a dialog, unless something else already claimed it. */
+function restoreFocus(target: Element | null): void {
+  if (!(target instanceof HTMLElement) || target === document.body || !target.isConnected) return;
+  if (document.pointerLockElement) return;
+  // Another dialog replaced this one; focusing the page behind it would let Enter reach the trigger.
+  if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+  const current = document.activeElement;
+  if (current && current !== document.body) return;
+
+  target.focus({ preventScroll: true });
+
+  // Closing may also start a run, whose pointer lock is granted a moment later. Give focus up then,
+  // so that gameplay keys cannot press the restored button.
+  const releaseOnLock = (): void => {
+    if (document.pointerLockElement) target.blur();
+  };
+  document.addEventListener('pointerlockchange', releaseOnLock);
+  target.addEventListener(
+    'blur',
+    () => document.removeEventListener('pointerlockchange', releaseOnLock),
+    { once: true },
+  );
+}
+
 export function ModalShell({
   open,
   onClose,
@@ -33,6 +57,20 @@ export function ModalShell({
   bodyClassName = 'p-6',
   closeOnBackdrop = true,
 }: ModalShellProps): React.ReactElement | null {
+  // Read while rendering the opening pass: by the time effects run, an `autoFocus` field inside the
+  // dialog has already taken focus away from the trigger.
+  const triggerRef = useRef<Element | null>(null);
+  const wasOpenRef = useRef(false);
+  if (open && !wasOpenRef.current && typeof document !== 'undefined') {
+    triggerRef.current = document.activeElement;
+  }
+  wasOpenRef.current = open;
+
+  useEffect(() => {
+    if (!open) return;
+    return () => restoreFocus(triggerRef.current);
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (event: KeyboardEvent): void => {
@@ -72,17 +110,21 @@ export function ModalShell({
 
       {/* Modal card */}
       <div
-        className={`relative z-10 flex max-h-[92vh] w-full ${maxWidthClass} flex-col overflow-hidden rounded-2xl border`}
+        className={`relative z-10 flex max-h-[92vh] w-full ${maxWidthClass} flex-col overflow-hidden border`}
         style={{
+          borderRadius: 'var(--radius-panel)',
           backgroundColor: 'var(--bg-panel)',
           borderColor: 'var(--border-main)',
           boxShadow: 'var(--shadow-modal)',
         }}
       >
-        {/* 3px coral red top accent edge */}
+        {/* Luminous accent edge */}
         <div
-          className="h-[3px] w-full shrink-0"
-          style={{ backgroundColor: 'var(--accent-red)' }}
+          className="h-[2px] w-full shrink-0"
+          style={{
+            backgroundImage:
+              'linear-gradient(90deg, var(--accent-red), var(--border-glow) 55%, transparent)',
+          }}
         />
 
         {/* Header */}
@@ -106,7 +148,7 @@ export function ModalShell({
             {eyebrow && (
               <div
                 className="mb-1 text-[11px] font-semibold uppercase tracking-[0.14em]"
-                style={{ color: 'var(--accent-red)' }}
+                style={{ color: darkHeader ? 'var(--hud-accent)' : 'var(--accent-red)' }}
               >
                 {eyebrow}
               </div>
