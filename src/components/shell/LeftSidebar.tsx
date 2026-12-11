@@ -1,10 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ChevronDown,
   ChevronRight,
   Crosshair,
   ListChecks,
+  Search,
   SlidersHorizontal,
   Star,
+  X,
   Zap,
 } from 'lucide-react';
 import { GAME_PRESETS } from '../../core/defaults';
@@ -18,7 +21,7 @@ import {
   getActiveSens,
   getYawForGame,
 } from '../../core/sensitivity';
-import type { AppSettings, ScenarioConfig } from '../../core/types';
+import type { AppLanguage, AppSettings, ScenarioConfig } from '../../core/types';
 import { ScenarioIcon } from '../common/ScenarioIcon';
 
 export type SidebarFilter = 'recent' | 'favorite' | 'strafe' | 'hold' | 'custom';
@@ -48,6 +51,7 @@ export interface LeftSidebarProps {
   onUpdateDuration: (sec: number) => void;
   onToggleRawInput: () => void;
   onOpenConverter: () => void;
+  onOpenCommandPalette?: () => void;
 }
 
 const FILTER_TABS: Array<{ id: SidebarFilter; labelKey: I18nKey }> = [
@@ -59,7 +63,23 @@ const FILTER_TABS: Array<{ id: SidebarFilter; labelKey: I18nKey }> = [
 ];
 
 const DURATION_CHOICES = [15, 30, 45, 60] as const;
-const PAGE_SIZE = 5;
+
+function matchesQuery(scenario: ScenarioConfig, tokens: readonly string[], lang: AppLanguage): boolean {
+  const haystack = [
+    scenario.name,
+    scenario.id,
+    ...scenario.tags,
+    ...scenario.tags.map((tag) => formatTag(lang, tag)),
+  ]
+    .join(' ')
+    .toLowerCase();
+  return tokens.every((token) => haystack.includes(token));
+}
+
+/** Short windows start with the gear details folded so that the drill list keeps useful height. */
+function hasRoomForGearDetails(): boolean {
+  return typeof window === 'undefined' || window.innerHeight >= 880;
+}
 
 export const LeftSidebar = React.memo(function LeftSidebar({
   scenarios,
@@ -86,10 +106,13 @@ export const LeftSidebar = React.memo(function LeftSidebar({
   onUpdateDuration,
   onToggleRawInput,
   onOpenConverter,
+  onOpenCommandPalette,
 }: LeftSidebarProps): React.ReactElement {
   const lang = settings.display.language;
   const isEn = lang === 'en-US';
-  const [page, setPage] = useState(1);
+  const [query, setQuery] = useState('');
+  const [gearExpanded, setGearExpanded] = useState(hasRoomForGearDetails);
+  const listRef = useRef<HTMLDivElement | null>(null);
 
   const activeSens = getActiveSens(settings.game);
   const [dpiDraft, setDpiDraft] = useState(String(settings.game.dpi));
@@ -143,20 +166,29 @@ export const LeftSidebar = React.memo(function LeftSidebar({
     }
   }, [filter, scenarios, favoriteSet, recentIds]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredScenarios.length / PAGE_SIZE));
+  const normalizedQuery = query.trim().toLowerCase();
+  const isSearching = normalizedQuery.length > 0;
+  const visibleScenarios = useMemo(() => {
+    if (!normalizedQuery) return filteredScenarios;
+    const tokens = normalizedQuery.split(/\s+/);
+    return filteredScenarios.filter((s) => matchesQuery(s, tokens, lang));
+  }, [filteredScenarios, normalizedQuery, lang]);
 
+  // New results are read from the top.
   useEffect(() => {
-    setPage(1);
-  }, [filter]);
+    if (isSearching) listRef.current?.scrollTo({ top: 0 });
+  }, [isSearching, normalizedQuery, filter]);
 
+  // Follow the active drill. Only the list scrolls: `scrollIntoView` would also move the sidebar.
   useEffect(() => {
-    if (page > totalPages) setPage(totalPages);
-  }, [page, totalPages]);
-
-  const pageItems = useMemo(() => {
-    const start = (page - 1) * PAGE_SIZE;
-    return filteredScenarios.slice(start, start + PAGE_SIZE);
-  }, [filteredScenarios, page]);
+    const list = listRef.current;
+    const card = list?.querySelector<HTMLElement>('[data-active="true"]');
+    if (!list || !card || isSearching) return;
+    const listRect = list.getBoundingClientRect();
+    const cardRect = card.getBoundingClientRect();
+    if (cardRect.top >= listRect.top && cardRect.bottom <= listRect.bottom) return;
+    list.scrollTop += cardRect.top - listRect.top - (listRect.height - cardRect.height) / 2;
+  }, [activeScenarioId, filter, recentIds, isSearching]);
 
   const totalFlashAgentCount = Object.keys(FLASH_AGENT_SPECS).length;
   const enabledFlashAgentCount = useMemo(
@@ -207,15 +239,10 @@ export const LeftSidebar = React.memo(function LeftSidebar({
 
   return (
     <aside
-      className="ms-scroll flex h-full w-full shrink-0 flex-col gap-2.5 overflow-y-auto rounded-2xl border p-2.5 lg:w-[258px]"
-      style={{
-        backgroundColor: 'var(--bg-panel)',
-        borderColor: 'var(--border-main)',
-        boxShadow: 'var(--shadow-card)',
-      }}
+      className="oa-cockpit-panel ms-scroll flex h-full w-full shrink-0 flex-col gap-2 overflow-y-auto p-2.5 lg:w-[258px]"
     >
-      {/* Top 3 outlined coral-accent action buttons */}
-      <div className="flex flex-col gap-1.5">
+      {/* Training tools */}
+      <div className="grid shrink-0 grid-cols-3 gap-1.5">
         {[
           { label: tr(lang, 'sidebar.tuner'), icon: SlidersHorizontal, onClick: onOpenTuner },
           { label: tr(lang, 'sidebar.playlists'), icon: ListChecks, onClick: onOpenPlaylists },
@@ -225,22 +252,21 @@ export const LeftSidebar = React.memo(function LeftSidebar({
             key={label}
             type="button"
             onClick={onClick}
-            className="flex h-9 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-l-[3px] px-3 text-[13px] font-semibold tracking-wide transition-all hover:translate-y-[-0.5px]"
-            style={{
-              backgroundColor: 'var(--bg-card)',
-              borderColor: 'var(--accent-red-border)',
-              borderLeftColor: 'var(--accent-red)',
-              color: 'var(--accent-red)',
-            }}
+            className="oa-chamfer-card flex min-h-[50px] flex-col items-center justify-center gap-1 px-1 py-1.5 text-center text-[11px] font-semibold leading-tight"
+            style={{ color: 'var(--text-primary)' }}
           >
-            <Icon className="h-4 w-4 shrink-0" strokeWidth={2.1} />
+            <Icon
+              className="h-4 w-4 shrink-0"
+              strokeWidth={2.1}
+              style={{ color: 'var(--accent-red)' }}
+            />
             <span>{label}</span>
           </button>
         ))}
       </div>
 
       {/* Filter tabs */}
-      <div className="grid grid-cols-5 gap-1 pt-0.5" role="tablist" aria-label={isEn ? 'Drill filter' : '项目筛选'}>
+      <div className="grid shrink-0 grid-cols-5 gap-1" role="tablist" aria-label={isEn ? 'Drill filter' : '项目筛选'}>
         {FILTER_TABS.map((tab) => {
           const active = filter === tab.id;
           return (
@@ -273,200 +299,225 @@ export const LeftSidebar = React.memo(function LeftSidebar({
         })}
       </div>
 
-      {/* Paginated scenario list (5 per page) */}
-      <div className="flex flex-col gap-1.5">
-        {pageItems.length === 0 ? (
+      {/* Drill browser: quick filter + scrollable list */}
+      <div className="flex min-h-[236px] flex-1 flex-col gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           <div
-            className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed px-3 py-7 text-center"
-            style={{
-              backgroundColor: 'var(--bg-card)',
-              borderColor: 'var(--border-strong)',
-            }}
+            className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-[var(--border-main)] px-2 focus-within:border-[var(--accent-red)]"
+            style={{ backgroundColor: 'var(--bg-card)' }}
           >
-            <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-              {filter === 'favorite'
-                ? isEn
-                  ? 'No saved drills'
-                  : '暂无收藏项目'
-                : filter === 'custom'
-                  ? isEn
-                    ? 'No custom drills'
-                    : '暂无自建项目'
-                  : isEn
-                    ? 'No drills in this category'
-                    : '该分类暂无项目'}
+            <Search className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                // Enter and Escape belong to the IME while it is composing.
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === 'Escape' && query) {
+                  e.stopPropagation();
+                  setQuery('');
+                } else if (e.key === 'Enter' && isSearching && visibleScenarios.length > 0) {
+                  onSelectScenario(visibleScenarios[0].id);
+                }
+              }}
+              aria-label={isEn ? 'Filter drills' : '筛选训练项目'}
+              placeholder={isEn ? 'Filter drills' : '筛选训练项目'}
+              className="min-w-0 flex-1 bg-transparent text-xs outline-none"
+              style={{ color: 'var(--text-primary)' }}
+            />
+            {query ? (
+              <button
+                type="button"
+                onClick={() => setQuery('')}
+                aria-label={isEn ? 'Clear filter' : '清除筛选'}
+                className="cursor-pointer rounded p-0.5"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <X className="h-3 w-3" />
+              </button>
+            ) : null}
+            <span
+              className="font-mono-num shrink-0 text-[10px] font-semibold"
+              style={{ color: 'var(--text-muted)' }}
+              title={isEn ? 'Drills shown' : '当前显示项目数'}
+            >
+              {visibleScenarios.length}
             </span>
+          </div>
+          {onOpenCommandPalette && (
             <button
               type="button"
-              onClick={onOpenLibrary}
-              className="cursor-pointer text-[11px] font-semibold underline-offset-2 hover:underline"
-              style={{ color: 'var(--accent-red)' }}
+              onClick={onOpenCommandPalette}
+              title={tr(lang, 'palette.shortcutHint')}
+              aria-label={tr(lang, 'palette.title')}
+              className="oa-pill font-mono-num px-2 text-[11px] font-semibold"
             >
-              {isEn ? 'Browse library ›' : '前往项目库浏览 ›'}
+              ⌘K
             </button>
-          </div>
-        ) : (
-          pageItems.map((scenario) => {
-            const isActive = scenario.id === activeScenarioId;
-            const isFav = favoriteSet.has(scenario.id);
-            return (
-              <div
-                key={scenario.id}
-                className="group flex items-stretch overflow-hidden rounded-xl border transition-all"
-                style={
-                  isActive
-                    ? {
-                        backgroundColor: 'var(--accent-red-soft)',
-                        borderColor: 'var(--accent-red-border)',
-                        borderLeftWidth: '3px',
-                        borderLeftColor: 'var(--accent-red)',
-                      }
-                    : {
-                        backgroundColor: 'var(--bg-card)',
-                        borderColor: 'var(--border-main)',
-                      }
-                }
-              >
-                {/* Select scenario area */}
+          )}
+        </div>
+
+        <div
+          ref={listRef}
+          data-testid="sidebar-drill-list"
+          className="ms-scroll min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5"
+        >
+          {visibleScenarios.length === 0 ? (
+            <div
+              className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed px-3 py-7 text-center"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-strong)',
+              }}
+            >
+              <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                {isSearching && filteredScenarios.length > 0
+                  ? tr(lang, 'palette.empty', { query: query.trim() })
+                  : filter === 'favorite'
+                    ? isEn
+                      ? 'No saved drills'
+                      : '暂无收藏项目'
+                    : filter === 'custom'
+                      ? isEn
+                        ? 'No custom drills'
+                        : '暂无自建项目'
+                      : isEn
+                        ? 'No drills in this category'
+                        : '该分类暂无项目'}
+              </span>
+              {isSearching && filter !== 'recent' ? (
                 <button
                   type="button"
-                  onClick={() => onSelectScenario(scenario.id)}
-                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 px-2.5 py-2 text-left"
+                  onClick={() => onFilterChange('recent')}
+                  className="cursor-pointer text-[11px] font-semibold underline-offset-2 hover:underline"
+                  style={{ color: 'var(--accent-red)' }}
                 >
-                  <span
-                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md"
+                  {isEn ? 'Search all drills ›' : '在全部项目中查找 ›'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onOpenLibrary}
+                  className="cursor-pointer text-[11px] font-semibold underline-offset-2 hover:underline"
+                  style={{ color: 'var(--accent-red)' }}
+                >
+                  {isEn ? 'Browse library ›' : '前往项目库浏览 ›'}
+                </button>
+              )}
+            </div>
+          ) : (
+            visibleScenarios.map((scenario) => {
+              const isActive = scenario.id === activeScenarioId;
+              const isFav = favoriteSet.has(scenario.id);
+              return (
+                <div
+                  key={scenario.id}
+                  data-active={isActive}
+                  className="oa-drill-row flex items-stretch overflow-hidden"
+                >
+                  {/* Select scenario area */}
+                  <button
+                    type="button"
+                    onClick={() => onSelectScenario(scenario.id)}
+                    aria-current={isActive ? 'true' : undefined}
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 px-2.5 py-1.5 text-left"
+                  >
+                    <span
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md"
+                      style={{
+                        color: isActive ? 'var(--accent-red)' : 'var(--text-muted)',
+                      }}
+                    >
+                      <ScenarioIcon icon={scenario.icon} className="h-[15px] w-[15px]" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5">
+                        <span
+                          className="truncate text-[12.5px] font-semibold leading-snug"
+                          style={{ color: 'var(--text-primary)' }}
+                        >
+                          {scenario.name}
+                        </span>
+                        {scenario.isNew && <span className="ms-new-badge shrink-0">NEW</span>}
+                      </span>
+                      <span
+                        className="mt-0.5 block truncate text-[10.5px] leading-tight"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        {scenario.tags
+                          .slice(0, 3)
+                          .map((tag) => formatTag(lang, tag))
+                          .join(' · ')}
+                      </span>
+                    </span>
+                  </button>
+
+                  {/* Favorite star toggle */}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleFavorite(scenario.id);
+                    }}
+                    aria-label={
+                      isEn
+                        ? isFav
+                          ? `Unsave ${scenario.name}`
+                          : `Save ${scenario.name}`
+                        : isFav
+                          ? `取消收藏 ${scenario.name}`
+                          : `收藏 ${scenario.name}`
+                    }
+                    className="flex w-6 shrink-0 cursor-pointer items-center justify-center transition-opacity"
                     style={{
-                      color: isActive ? 'var(--accent-red)' : 'var(--text-muted)',
+                      color: isFav ? 'var(--accent-amber)' : 'var(--text-muted)',
+                      opacity: isFav ? 1 : 0.45,
                     }}
                   >
-                    <ScenarioIcon icon={scenario.icon} className="h-[15px] w-[15px]" />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-1.5">
-                      <span
-                        className="truncate text-[12.5px] font-semibold leading-snug"
-                        style={{ color: 'var(--text-primary)' }}
-                      >
-                        {scenario.name}
-                      </span>
-                      {scenario.isNew && <span className="ms-new-badge shrink-0">NEW</span>}
-                    </span>
-                    <span
-                      className="mt-0.5 block truncate text-[10.5px] leading-tight"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
-                      {scenario.tags
-                        .slice(0, 3)
-                        .map((tag) => formatTag(lang, tag))
-                        .join(' · ')}
-                    </span>
-                  </span>
-                </button>
+                    <Star
+                      className="h-3.5 w-3.5"
+                      fill={isFav ? 'currentColor' : 'none'}
+                      strokeWidth={2}
+                    />
+                  </button>
 
-                {/* Favorite star toggle */}
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onToggleFavorite(scenario.id);
-                  }}
-                  aria-label={
-                    isEn
-                      ? isFav
-                        ? `Unsave ${scenario.name}`
-                        : `Save ${scenario.name}`
-                      : isFav
-                        ? `取消收藏 ${scenario.name}`
-                        : `收藏 ${scenario.name}`
-                  }
-                  className="flex w-6 shrink-0 cursor-pointer items-center justify-center transition-opacity"
-                  style={{
-                    color: isFav ? 'var(--accent-amber)' : 'var(--text-muted)',
-                    opacity: isFav ? 1 : 0.45,
-                  }}
-                >
-                  <Star
-                    className="h-3.5 w-3.5"
-                    fill={isFav ? 'currentColor' : 'none'}
-                    strokeWidth={2}
-                  />
-                </button>
-
-                {/* Split right trend button matching mslab.gg */}
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onOpenTrend(scenario.id);
-                  }}
-                  className="flex shrink-0 cursor-pointer items-center justify-center border-l px-2 text-[11px] font-medium transition-colors"
-                  style={{
-                    borderColor: isActive ? 'var(--accent-red-border)' : 'var(--border-main)',
-                    color: isActive ? 'var(--accent-red)' : 'var(--text-secondary)',
-                  }}
-                  title={isEn ? `${scenario.name} score trend` : `查看 ${scenario.name} 成绩趋势`}
-                >
-                  {tr(lang, 'sidebar.trend')}
-                </button>
-              </div>
-            );
-          })
-        )}
-      </div>
-
-      {/* Pagination controls */}
-      <div className="flex items-center justify-between px-1 text-[11px]">
-        <button
-          type="button"
-          disabled={page <= 1}
-          onClick={() => setPage((p) => Math.max(1, p - 1))}
-          className="cursor-pointer rounded-md px-2 py-1 font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40"
-          style={{
-            backgroundColor: 'var(--bg-subtle)',
-            color: 'var(--text-secondary)',
-          }}
-        >
-          {tr(lang, 'sidebar.prev')}
-        </button>
-        <span className="font-mono-num font-semibold" style={{ color: 'var(--text-muted)' }}>
-          {page}/{totalPages}
-          <span className="ml-1 font-sans text-[10px] font-normal opacity-80">
-            · {filteredScenarios.length}
-            {isEn ? ' ' : ''}
-            {tr(lang, 'sidebar.itemsUnit')}
-          </span>
-        </span>
-        <button
-          type="button"
-          disabled={page >= totalPages}
-          onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-          className="cursor-pointer rounded-md px-2 py-1 font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40"
-          style={{
-            backgroundColor: 'var(--bg-subtle)',
-            color: 'var(--text-secondary)',
-          }}
-        >
-          {tr(lang, 'sidebar.next')}
-        </button>
+                  {/* Score trend */}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenTrend(scenario.id);
+                    }}
+                    className="flex shrink-0 cursor-pointer items-center justify-center border-l px-2 text-[11px] font-medium transition-colors"
+                    style={{
+                      borderColor: isActive ? 'var(--accent-red-border)' : 'var(--border-main)',
+                      color: isActive ? 'var(--accent-red)' : 'var(--text-secondary)',
+                    }}
+                    title={isEn ? `${scenario.name} score trend` : `查看 ${scenario.name} 成绩趋势`}
+                  >
+                    {tr(lang, 'sidebar.trend')}
+                  </button>
+                </div>
+              );
+            })
+          )}
+        </div>
       </div>
 
       {/* More scenarios library card */}
       <button
         type="button"
         onClick={onOpenLibrary}
-        className="flex w-full cursor-pointer items-center justify-between rounded-xl border px-3 py-2.5 text-left transition-colors"
-        style={{
-          backgroundColor: 'var(--bg-card)',
-          borderColor: 'var(--accent-red-border)',
-        }}
+        className="oa-chamfer-card flex w-full shrink-0 items-center justify-between gap-2 px-3 py-1.5 text-left"
       >
-        <div className="min-w-0">
-          <div className="text-[12.5px] font-bold" style={{ color: 'var(--text-primary)' }}>
+        <div className="flex min-w-0 items-baseline gap-2">
+          <span className="shrink-0 text-[12px] font-bold" style={{ color: 'var(--text-primary)' }}>
             {tr(lang, 'sidebar.moreTitle')}
-          </div>
-          <div className="truncate text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+          </span>
+          <span className="truncate text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
             {tr(lang, 'sidebar.moreSub')}
-          </div>
+          </span>
         </div>
         <span
           className="font-mono-num flex shrink-0 items-center gap-0.5 text-sm font-bold"
@@ -479,7 +530,7 @@ export const LeftSidebar = React.memo(function LeftSidebar({
 
       {/* Flashbang anti-flash card */}
       <div
-        className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2"
+        className="oa-chamfer-card flex shrink-0 items-center justify-between gap-2 px-3 py-1.5"
         style={{
           backgroundColor: settings.flash.enabled ? 'var(--accent-teal-soft)' : 'var(--bg-card)',
           borderColor: settings.flash.enabled ? 'var(--accent-teal)' : 'var(--border-main)',
@@ -540,11 +591,7 @@ export const LeftSidebar = React.memo(function LeftSidebar({
 
       {/* Compact gear calibration panel */}
       <section
-        className="mt-auto flex flex-col gap-2.5 rounded-xl border p-3"
-        style={{
-          backgroundColor: 'var(--bg-card)',
-          borderColor: 'var(--border-main)',
-        }}
+        className="oa-chamfer-card flex shrink-0 flex-col gap-2 p-2.5"
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
@@ -564,14 +611,29 @@ export const LeftSidebar = React.memo(function LeftSidebar({
               {gamePreset.shortName}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={onOpenConverter}
-            className="cursor-pointer text-[10.5px] font-semibold hover:underline"
-            style={{ color: 'var(--accent-teal)' }}
-          >
-            {tr(lang, 'sidebar.convertLink')}
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onOpenConverter}
+              className="cursor-pointer text-[10.5px] font-semibold hover:underline"
+              style={{ color: 'var(--accent-teal)' }}
+            >
+              {tr(lang, 'sidebar.convertLink')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setGearExpanded((v) => !v)}
+              aria-expanded={gearExpanded}
+              aria-label={isEn ? 'FOV and raw input details' : 'FOV 与原始输入详情'}
+              title={isEn ? 'FOV and raw input details' : 'FOV 与原始输入详情'}
+              className="cursor-pointer rounded p-0.5"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <ChevronDown
+                className={`h-3.5 w-3.5 transition-transform ${gearExpanded ? 'rotate-180' : ''}`}
+              />
+            </button>
+          </div>
         </div>
 
         {/* DPI & Sensitivity inputs */}
@@ -669,77 +731,81 @@ export const LeftSidebar = React.memo(function LeftSidebar({
           </span>
         </div>
 
-        {/* Actual HFOV / VFOV / YAW stats */}
-        <div
-          className="font-mono-num grid grid-cols-3 gap-1 text-center text-[9.5px]"
-          style={{ color: 'var(--text-muted)' }}
-        >
-          <div
-            className="rounded border py-1"
-            style={{ borderColor: 'var(--border-main)' }}
-            title={
-              isMeasuredHfovDifferent
-                ? isEn
-                  ? `Measured HFOV ${displayHfov.toFixed(1)}° (nominal ${nominalFov.hfov.toFixed(1)}°)`
-                  : `窗口实测 HFOV ${displayHfov.toFixed(1)}°（标称 ${nominalFov.hfov.toFixed(1)}°）`
-                : `HFOV ${displayHfov.toFixed(1)}°`
-            }
-          >
-            <div>{isMeasuredHfovDifferent ? 'HFOV*' : 'HFOV'}</div>
+        {gearExpanded && (
+          <>
+            {/* Actual HFOV / VFOV / YAW stats */}
             <div
-              className="font-semibold"
-              style={{
-                color: isMeasuredHfovDifferent ? 'var(--accent-amber)' : 'var(--text-primary)',
-              }}
+              className="font-mono-num grid grid-cols-3 gap-1 text-center text-[9.5px]"
+              style={{ color: 'var(--text-muted)' }}
             >
-              {displayHfov.toFixed(1)}°
+              <div
+                className="rounded border py-1"
+                style={{ borderColor: 'var(--border-main)' }}
+                title={
+                  isMeasuredHfovDifferent
+                    ? isEn
+                      ? `Measured HFOV ${displayHfov.toFixed(1)}° (nominal ${nominalFov.hfov.toFixed(1)}°)`
+                      : `窗口实测 HFOV ${displayHfov.toFixed(1)}°（标称 ${nominalFov.hfov.toFixed(1)}°）`
+                    : `HFOV ${displayHfov.toFixed(1)}°`
+                }
+              >
+                <div>{isMeasuredHfovDifferent ? 'HFOV*' : 'HFOV'}</div>
+                <div
+                  className="font-semibold"
+                  style={{
+                    color: isMeasuredHfovDifferent ? 'var(--accent-amber)' : 'var(--text-primary)',
+                  }}
+                >
+                  {displayHfov.toFixed(1)}°
+                </div>
+              </div>
+              <div className="rounded border py-1" style={{ borderColor: 'var(--border-main)' }}>
+                <div>VFOV</div>
+                <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  {displayVfov.toFixed(1)}°
+                </div>
+              </div>
+              <div className="rounded border py-1" style={{ borderColor: 'var(--border-main)' }}>
+                <div>YAW</div>
+                <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  {yaw}
+                </div>
+              </div>
             </div>
-          </div>
-          <div className="rounded border py-1" style={{ borderColor: 'var(--border-main)' }}>
-            <div>VFOV</div>
-            <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-              {displayVfov.toFixed(1)}°
-            </div>
-          </div>
-          <div className="rounded border py-1" style={{ borderColor: 'var(--border-main)' }}>
-            <div>YAW</div>
-            <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-              {yaw}
-            </div>
-          </div>
-        </div>
 
-        {/* Raw Input toggle */}
-        <div className="flex items-center justify-between pt-0.5">
-          <span className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
-            {tr(lang, 'sidebar.rawInputLabel')}
-          </span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={settings.game.useRawInput}
-            title={
-              settings.game.useRawInput
-                ? tr(lang, 'sidebar.rawInputOn')
-                : tr(lang, 'sidebar.rawInputOff')
-            }
-            onClick={onToggleRawInput}
-            className="relative h-5 w-9 cursor-pointer rounded-full transition-colors"
-            style={{
-              backgroundColor: settings.game.useRawInput
-                ? 'var(--accent-teal)'
-                : 'var(--border-strong)',
-            }}
-          >
-            <span
-              className="absolute top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform"
-              style={{
-                left: '2px',
-                transform: settings.game.useRawInput ? 'translateX(16px)' : 'translateX(0)',
-              }}
-            />
-          </button>
-        </div>
+            {/* Raw Input toggle */}
+            <div className="flex items-center justify-between pt-0.5">
+              <span className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                {tr(lang, 'sidebar.rawInputLabel')}
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.game.useRawInput}
+                title={
+                  settings.game.useRawInput
+                    ? tr(lang, 'sidebar.rawInputOn')
+                    : tr(lang, 'sidebar.rawInputOff')
+                }
+                onClick={onToggleRawInput}
+                className="relative h-5 w-9 cursor-pointer rounded-full transition-colors"
+                style={{
+                  backgroundColor: settings.game.useRawInput
+                    ? 'var(--accent-teal)'
+                    : 'var(--border-strong)',
+                }}
+              >
+                <span
+                  className="absolute top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform"
+                  style={{
+                    left: '2px',
+                    transform: settings.game.useRawInput ? 'translateX(16px)' : 'translateX(0)',
+                  }}
+                />
+              </button>
+            </div>
+          </>
+        )}
 
         {/* Duration quick buttons */}
         <div className="flex flex-col gap-1">

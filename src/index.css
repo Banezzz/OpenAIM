@@ -1,70 +1,297 @@
 @import "tailwindcss";
 
-:root {
-  --bg-shell: #F3EFE8;
-  --bg-panel: #FAF8F4;
-  --bg-card: #FFFFFF;
-  --bg-card-hover: #FFF5F6;
-  --bg-subtle: #EDE8DF;
-  --bg-dark: #141311;
-  --bg-range: #111820;
-  --border-main: #E4DED4;
-  --border-strong: #CEC6B8;
-  --text-primary: #171614;
-  --text-secondary: #5E5951;
-  --text-muted: #8C857B;
+/*
+ * Theme tokens. Every block defines the complete set, so no token ever falls through to another
+ * theme. `--accent-red` / `--accent-teal` are historical names for the primary / secondary accent.
+ *
+ * - `--on-accent` / `--on-accent-teal`: ink on a solid accent fill (>= 4.5:1 in every theme).
+ * - `--bg-dark`: stays dark in light themes too; toasts and dark headers print white on it.
+ * - `--hud-accent`: primary accent as ink on always-dark surfaces (3D range HUD, dark headers).
+ */
+:root,
+[data-theme="protocol_v"] {
+  color-scheme: dark;
+  --bg-shell: #090C12;
+  --bg-panel: #0E131C;
+  --bg-panel-elevated: #161E2C;
+  --bg-card: #121824;
+  --bg-card-hover: #1A2335;
+  --bg-subtle: #1A2232;
+  --bg-dark: #070A10;
+  --bg-range: #0B1018;
+  --border-main: #253146;
+  --border-strong: #3B4C66;
+  --border-glow: rgba(255, 70, 85, 0.38);
+  --text-primary: #F2F5FA;
+  --text-secondary: #A6B3C5;
+  --text-muted: #8291A8;
   --accent-red: #FF4655;
-  --accent-red-soft: rgba(255, 70, 85, 0.11);
-  --accent-red-border: rgba(255, 70, 85, 0.45);
-  --accent-teal: #00B9AA;
-  --accent-teal-soft: rgba(0, 185, 170, 0.12);
+  --accent-red-soft: rgba(255, 70, 85, 0.14);
+  --accent-red-border: rgba(255, 70, 85, 0.5);
+  --on-accent: #080A0F;
+  --accent-teal: #00E5C3;
+  --accent-teal-soft: rgba(0, 229, 195, 0.13);
+  --on-accent-teal: #04110F;
   --accent-amber: #F59E0B;
-  --shadow-card: 0 2px 10px rgba(20, 19, 17, 0.045);
-  --shadow-modal: 0 24px 64px rgba(10, 12, 16, 0.36);
+  --hud-accent: #FF4655;
+  --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.03), 0 4px 16px rgba(0, 0, 0, 0.34);
+  --shadow-modal: 0 28px 80px rgba(0, 0, 0, 0.68);
+  --radius-panel: 16px;
+  --radius-card: 12px;
+  --shell-bg-image:
+    radial-gradient(circle at 50% -10%, rgba(255, 70, 85, 0.1), transparent 46%),
+    radial-gradient(circle at 100% 100%, rgba(0, 229, 195, 0.06), transparent 40%),
+    linear-gradient(rgba(124, 147, 181, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(124, 147, 181, 0.05) 1px, transparent 1px);
+  --shell-bg-size: auto, auto, 44px 44px, 44px 44px;
+}
+
+[data-theme="cyber_neon"] {
+  color-scheme: dark;
+  --bg-shell: #090616;
+  --bg-panel: #0F0A22;
+  --bg-panel-elevated: #1C143A;
+  --bg-card: #140E2A;
+  --bg-card-hover: #21173F;
+  --bg-subtle: #1D1538;
+  --bg-dark: #080512;
+  --bg-range: #080514;
+  --border-main: #33265C;
+  --border-strong: #54408F;
+  --border-glow: rgba(0, 229, 255, 0.38);
+  --text-primary: #F3EEFF;
+  --text-secondary: #B9AEDB;
+  --text-muted: #9587BF;
+  --accent-red: #00E5FF;
+  --accent-red-soft: rgba(0, 229, 255, 0.13);
+  --accent-red-border: rgba(0, 229, 255, 0.48);
+  --on-accent: #050814;
+  --accent-teal: #FF4B97;
+  --accent-teal-soft: rgba(255, 75, 151, 0.15);
+  --on-accent-teal: #12030A;
+  --accent-amber: #FBBF24;
+  --hud-accent: #00E5FF;
+  --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.03), 0 4px 18px rgba(3, 1, 12, 0.5);
+  --shadow-modal: 0 28px 80px rgba(3, 1, 12, 0.75);
+  --radius-panel: 14px;
+  --radius-card: 10px;
+  --shell-bg-image:
+    radial-gradient(ellipse at 50% 100%, rgba(255, 42, 133, 0.2), transparent 54%),
+    repeating-linear-gradient(68deg, transparent 0 78px, rgba(0, 229, 255, 0.05) 78px 79px),
+    repeating-linear-gradient(112deg, transparent 0 78px, rgba(0, 229, 255, 0.05) 78px 79px);
+  --shell-bg-size: auto, auto, auto;
 }
 
 [data-theme="dark"] {
-  --bg-shell: #0D1014;
-  --bg-panel: #141920;
-  --bg-card: #1A212B;
-  --bg-card-hover: #242B36;
-  --bg-subtle: #1F2733;
+  color-scheme: dark;
+  --bg-shell: #0D1015;
+  --bg-panel: #12161D;
+  --bg-panel-elevated: #1E252F;
+  --bg-card: #171C24;
+  --bg-card-hover: #222A35;
+  --bg-subtle: #1F2630;
   --bg-dark: #0A0D11;
-  --bg-range: #0B1016;
-  --border-main: #283240;
-  --border-strong: #3A4759;
+  --bg-range: #0B0F14;
+  --border-main: #2A3441;
+  --border-strong: #3F4D5F;
+  --border-glow: rgba(255, 77, 94, 0.32);
   --text-primary: #F1F5F9;
-  --text-secondary: #9BA8B8;
-  --text-muted: #6C798A;
+  --text-secondary: #A4B0BF;
+  --text-muted: #8593A5;
   --accent-red: #FF4D5E;
-  --accent-red-soft: rgba(255, 77, 94, 0.16);
-  --accent-red-border: rgba(255, 77, 94, 0.52);
+  --accent-red-soft: rgba(255, 77, 94, 0.14);
+  --accent-red-border: rgba(255, 77, 94, 0.48);
+  --on-accent: #0A0D11;
   --accent-teal: #2DD4BF;
-  --accent-teal-soft: rgba(45, 212, 191, 0.16);
-  --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.25);
-  --shadow-modal: 0 24px 72px rgba(0, 0, 0, 0.65);
+  --accent-teal-soft: rgba(45, 212, 191, 0.14);
+  --on-accent-teal: #04110F;
+  --accent-amber: #F59E0B;
+  --hud-accent: #FF4D5E;
+  --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.03), 0 3px 14px rgba(0, 0, 0, 0.28);
+  --shadow-modal: 0 28px 80px rgba(0, 0, 0, 0.65);
+  --radius-panel: 14px;
+  --radius-card: 10px;
+  --shell-bg-image:
+    radial-gradient(ellipse at 50% 0%, rgba(148, 163, 184, 0.07), transparent 55%),
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.014) 0 2px, transparent 2px 5px);
+  --shell-bg-size: auto, auto;
+}
+
+[data-theme="optic_lab"] {
+  color-scheme: light;
+  --bg-shell: #EEF2F7;
+  --bg-panel: #F8FAFC;
+  --bg-panel-elevated: #FFFFFF;
+  --bg-card: #FFFFFF;
+  --bg-card-hover: #F1F5FA;
+  --bg-subtle: #E6ECF3;
+  --bg-dark: #0F172A;
+  --bg-range: #16202C;
+  --border-main: #D5DEE9;
+  --border-strong: #AEBDCE;
+  --border-glow: rgba(190, 18, 60, 0.28);
+  --text-primary: #0F172A;
+  --text-secondary: #475569;
+  --text-muted: #586579;
+  --accent-red: #BE123C;
+  --accent-red-soft: rgba(190, 18, 60, 0.08);
+  --accent-red-border: rgba(190, 18, 60, 0.4);
+  --on-accent: #FFFFFF;
+  --accent-teal: #0369A1;
+  --accent-teal-soft: rgba(3, 105, 161, 0.09);
+  --on-accent-teal: #FFFFFF;
+  --accent-amber: #A84A08;
+  --hud-accent: #FB7185;
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.06), 0 6px 18px rgba(15, 23, 42, 0.05);
+  --shadow-modal: 0 28px 72px rgba(15, 23, 42, 0.3);
+  --radius-panel: 12px;
+  --radius-card: 8px;
+  --shell-bg-image:
+    radial-gradient(circle, rgba(3, 105, 161, 0.2) 0.8px, transparent 1.2px),
+    linear-gradient(rgba(3, 105, 161, 0.055) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(3, 105, 161, 0.055) 1px, transparent 1px);
+  --shell-bg-size: 16px 16px, 96px 96px, 96px 96px;
+}
+
+[data-theme="oled_abyss"] {
+  color-scheme: dark;
+  --bg-shell: #000000;
+  --bg-panel: #040609;
+  --bg-panel-elevated: #0F141C;
+  --bg-card: #080B10;
+  --bg-card-hover: #131A24;
+  --bg-subtle: #10151D;
+  --bg-dark: #05070A;
+  --bg-range: #020406;
+  --border-main: #1F2733;
+  --border-strong: #364354;
+  --border-glow: rgba(245, 158, 11, 0.32);
+  --text-primary: #F5F3EE;
+  --text-secondary: #A9B1BC;
+  --text-muted: #858F9C;
+  --accent-red: #F59E0B;
+  --accent-red-soft: rgba(245, 158, 11, 0.12);
+  --accent-red-border: rgba(245, 158, 11, 0.46);
+  --on-accent: #05070A;
+  --accent-teal: #2DD4BF;
+  --accent-teal-soft: rgba(45, 212, 191, 0.12);
+  --on-accent-teal: #04110F;
+  --accent-amber: #FBBF24;
+  --hud-accent: #F59E0B;
+  --shadow-card: inset 0 0 0 1px rgba(255, 255, 255, 0.015);
+  --shadow-modal: 0 0 0 1px rgba(245, 158, 11, 0.12), 0 28px 80px rgba(0, 0, 0, 0.85);
+  --radius-panel: 14px;
+  --radius-card: 10px;
+  --shell-bg-image: radial-gradient(ellipse at 50% 100%, rgba(245, 158, 11, 0.05), transparent 45%);
+  --shell-bg-size: auto;
 }
 
 [data-theme="cute"] {
-  --bg-shell: #FDF2F5;
-  --bg-panel: #FFF9FB;
+  color-scheme: light;
+  --bg-shell: #FDF2F7;
+  --bg-panel: #FFF9FC;
+  --bg-panel-elevated: #FFFFFF;
   --bg-card: #FFFFFF;
-  --bg-card-hover: #FFE8F0;
-  --bg-subtle: #F9E3EB;
-  --bg-dark: #2B1F27;
-  --bg-range: #171422;
-  --border-main: #F3D1DE;
-  --border-strong: #E8AEC4;
+  --bg-card-hover: #FFEDF5;
+  --bg-subtle: #FBE6EF;
+  --bg-dark: #1F1722;
+  --bg-range: #181326;
+  --border-main: #F3D1DF;
+  --border-strong: #E3A9C2;
+  --border-glow: rgba(236, 72, 153, 0.34);
   --text-primary: #2D1F28;
-  --text-secondary: #75586A;
-  --text-muted: #A38597;
-  --accent-red: #FF5C8A;
-  --accent-red-soft: rgba(255, 92, 138, 0.12);
-  --accent-red-border: rgba(255, 92, 138, 0.48);
-  --accent-teal: #2EC4B6;
-  --accent-teal-soft: rgba(46, 196, 182, 0.14);
-  --shadow-card: 0 4px 14px rgba(255, 92, 138, 0.08);
-  --shadow-modal: 0 24px 64px rgba(45, 31, 40, 0.34);
+  --text-secondary: #6B4F60;
+  --text-muted: #7E6072;
+  --accent-red: #BE185D;
+  --accent-red-soft: rgba(190, 24, 93, 0.09);
+  --accent-red-border: rgba(190, 24, 93, 0.4);
+  --on-accent: #FFFFFF;
+  --accent-teal: #0F766E;
+  --accent-teal-soft: rgba(15, 118, 110, 0.1);
+  --on-accent-teal: #FFFFFF;
+  --accent-amber: #A84A08;
+  --hud-accent: #FF7AA8;
+  --shadow-card: 0 1px 2px rgba(190, 24, 93, 0.06), 0 6px 18px rgba(190, 24, 93, 0.06);
+  --shadow-modal: 0 28px 72px rgba(45, 31, 40, 0.34);
+  --radius-panel: 20px;
+  --radius-card: 16px;
+  --shell-bg-image:
+    radial-gradient(circle at 12% 8%, rgba(236, 72, 153, 0.12), transparent 32%),
+    radial-gradient(circle at 88% 92%, rgba(20, 184, 166, 0.11), transparent 34%),
+    radial-gradient(circle, rgba(236, 72, 153, 0.13) 1.4px, transparent 1.8px);
+  --shell-bg-size: auto, auto, 30px 30px;
+}
+
+[data-theme="retro_crt"] {
+  color-scheme: dark;
+  --bg-shell: #050E09;
+  --bg-panel: #08150E;
+  --bg-panel-elevated: #12281B;
+  --bg-card: #0B1A12;
+  --bg-card-hover: #143021;
+  --bg-subtle: #122519;
+  --bg-dark: #040B07;
+  --bg-range: #040B07;
+  --border-main: #1C3B29;
+  --border-strong: #2F6044;
+  --border-glow: rgba(16, 185, 129, 0.4);
+  --text-primary: #D9FBE8;
+  --text-secondary: #93C9AB;
+  --text-muted: #74A78A;
+  --accent-red: #10B981;
+  --accent-red-soft: rgba(16, 185, 129, 0.14);
+  --accent-red-border: rgba(16, 185, 129, 0.5);
+  --on-accent: #04120B;
+  --accent-teal: #FBBF24;
+  --accent-teal-soft: rgba(251, 191, 36, 0.12);
+  --on-accent-teal: #140D02;
+  --accent-amber: #F59E0B;
+  --hud-accent: #10B981;
+  --shadow-card: inset 0 1px 0 rgba(16, 185, 129, 0.06), 0 4px 16px rgba(0, 0, 0, 0.42);
+  --shadow-modal: 0 28px 80px rgba(0, 0, 0, 0.72);
+  --radius-panel: 6px;
+  --radius-card: 4px;
+  --shell-bg-image:
+    radial-gradient(circle at 50% 50%, rgba(16, 185, 129, 0.07), transparent 60%),
+    repeating-radial-gradient(circle at 50% 50%, transparent 0 119px, rgba(16, 185, 129, 0.075) 119px 120px),
+    repeating-linear-gradient(0deg, rgba(16, 185, 129, 0.035) 0 1px, transparent 1px 3px);
+  --shell-bg-size: auto, auto, auto;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg-shell: #F3EFE8;
+  --bg-panel: #FAF8F4;
+  --bg-panel-elevated: #FFFFFF;
+  --bg-card: #FFFFFF;
+  --bg-card-hover: #FFF5F4;
+  --bg-subtle: #EDE8DF;
+  --bg-dark: #141311;
+  --bg-range: #111820;
+  --border-main: #E0D9CD;
+  --border-strong: #C3B9A8;
+  --border-glow: rgba(196, 33, 58, 0.28);
+  --text-primary: #171614;
+  --text-secondary: #5E5951;
+  --text-muted: #676157;
+  --accent-red: #C4213A;
+  --accent-red-soft: rgba(196, 33, 58, 0.09);
+  --accent-red-border: rgba(196, 33, 58, 0.4);
+  --on-accent: #FFFFFF;
+  --accent-teal: #0D7269;
+  --accent-teal-soft: rgba(13, 114, 105, 0.1);
+  --on-accent-teal: #FFFFFF;
+  --accent-amber: #A04A06;
+  --hud-accent: #FF4655;
+  --shadow-card: 0 1px 2px rgba(20, 19, 17, 0.05), 0 6px 18px rgba(20, 19, 17, 0.04);
+  --shadow-modal: 0 28px 72px rgba(10, 12, 16, 0.36);
+  --radius-panel: 14px;
+  --radius-card: 10px;
+  --shell-bg-image:
+    radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.75), transparent 50%),
+    linear-gradient(rgba(94, 89, 81, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(94, 89, 81, 0.05) 1px, transparent 1px);
+  --shell-bg-size: auto, 52px 52px, 52px 52px;
 }
 
 * {
@@ -93,12 +320,11 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
-/* Subtle diagonal accent line like MsLab tactical shell */
+/* Per-theme backdrop: radar grid, synthwave perspective, optical micro-dots, phosphor rings. */
 .ms-shell-bg {
   background-color: var(--bg-shell);
-  background-image:
-    linear-gradient(118deg, transparent 0%, transparent 72%, rgba(255, 70, 85, 0.035) 72%, rgba(255, 70, 85, 0.035) 72.3%, transparent 72.3%),
-    linear-gradient(28deg, transparent 0%, transparent 18%, rgba(0, 185, 170, 0.03) 18%, rgba(0, 185, 170, 0.03) 18.25%, transparent 18.25%);
+  background-image: var(--shell-bg-image);
+  background-size: var(--shell-bg-size);
 }
 
 /* Custom sleek scrollbars */
@@ -118,7 +344,7 @@ body,
   border-radius: 999px;
 }
 
-/* Custom coral tactical range slider */
+/* Accent range slider */
 input[type="range"].ms-slider {
   -webkit-appearance: none;
   appearance: none;
@@ -144,50 +370,161 @@ input[type="range"].ms-slider::-webkit-slider-thumb:hover {
   transform: scale(1.14);
 }
 
-/* Primary tactical pill CTA with subtle outer ring like mslab.gg */
-.ms-btn-primary {
-  background: var(--accent-red);
-  color: #ffffff;
-  font-weight: 600;
-  border-radius: 10px;
-  box-shadow: 0 0 0 2px var(--bg-panel), 0 0 0 3px var(--accent-red-border);
-  transition: filter 0.14s ease, transform 0.1s ease;
-  cursor: pointer;
-}
-.ms-btn-primary:hover {
-  filter: brightness(1.06);
-}
-.ms-btn-primary:active {
-  transform: scale(0.985);
+/* Cockpit building blocks; layered below the Tailwind utilities so that call sites can adjust them. */
+@layer components {
+  /* Docked cockpit column: one hairline frame, lit along its top edge. */
+  .oa-cockpit-panel {
+    background-color: var(--bg-panel);
+    border: 1px solid var(--border-main);
+    border-top-color: var(--border-glow);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--shadow-card);
+  }
+
+  /*
+   * Instrument card with one cut corner. Engines without `corner-shape` keep the plain radius;
+   * `clip-path` is avoided because it would also cut the border and the focus ring off.
+   */
+  .oa-chamfer-card {
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-main);
+    border-radius: var(--radius-card);
+    border-bottom-right-radius: max(var(--radius-card), 12px);
+    corner-shape: round round bevel round;
+  }
+  button.oa-chamfer-card {
+    cursor: pointer;
+    transition:
+      background-color 0.14s ease,
+      border-color 0.14s ease,
+      transform 0.14s ease;
+  }
+  button.oa-chamfer-card:hover {
+    background-color: var(--bg-card-hover);
+    border-color: var(--border-glow);
+    transform: translateY(-1px);
+  }
+
+  /* Compact command-bar control */
+  .oa-pill {
+    display: inline-flex;
+    height: 32px;
+    flex-shrink: 0;
+    cursor: pointer;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    border: 1px solid var(--border-main);
+    border-radius: 8px;
+    background-color: var(--bg-card);
+    color: var(--text-primary);
+    transition:
+      background-color 0.14s ease,
+      border-color 0.14s ease;
+  }
+  .oa-pill:hover {
+    background-color: var(--bg-card-hover);
+    border-color: var(--border-strong);
+  }
+  .oa-pill[aria-pressed="true"] {
+    background-color: var(--accent-red-soft);
+    border-color: var(--accent-red-border);
+    color: var(--accent-red);
+  }
+
+  /* Sidebar drill row with an accent bar on the active drill */
+  .oa-drill-row {
+    position: relative;
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-main);
+    border-radius: var(--radius-card);
+    transition:
+      background-color 0.14s ease,
+      border-color 0.14s ease;
+  }
+  .oa-drill-row:hover {
+    background-color: var(--bg-card-hover);
+    border-color: var(--border-strong);
+  }
+  .oa-drill-row[data-active="true"] {
+    background-color: var(--accent-red-soft);
+    border-color: var(--accent-red-border);
+  }
+  .oa-drill-row[data-active="true"]::before {
+    content: "";
+    position: absolute;
+    inset-block: 8px;
+    left: 0;
+    width: 3px;
+    border-radius: 0 3px 3px 0;
+    background: var(--accent-red);
+  }
 }
 
+/* Primary CTA: solid accent with a lit top edge */
+.ms-btn-primary,
 .ms-btn-primary-darkring {
   background: var(--accent-red);
-  color: #ffffff;
-  font-weight: 600;
-  border-radius: 10px;
-  box-shadow: 0 0 0 2px #111820, 0 0 0 3.5px rgba(255, 70, 85, 0.6);
-  transition: filter 0.14s ease, transform 0.1s ease;
+  color: var(--on-accent);
+  font-weight: 700;
+  border-radius: 9px;
+  transition:
+    box-shadow 0.14s ease,
+    transform 0.1s ease;
   cursor: pointer;
 }
-.ms-btn-primary-darkring:hover {
-  filter: brightness(1.07);
+.ms-btn-primary {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    0 4px 14px var(--accent-red-soft);
 }
+/* For the always-dark range viewport: an accent rim separates the button from the scene. */
+.ms-btn-primary-darkring {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    0 0 0 1px var(--border-glow),
+    0 6px 20px rgba(0, 0, 0, 0.42);
+}
+.ms-btn-primary:hover,
+.ms-btn-primary-darkring:hover {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.46),
+    0 0 0 1px var(--border-glow),
+    0 8px 22px var(--border-glow);
+  transform: translateY(-1px);
+}
+.ms-btn-primary:active,
 .ms-btn-primary-darkring:active {
   transform: scale(0.985);
+}
+.ms-btn-primary:disabled,
+.ms-btn-primary-darkring:disabled {
+  cursor: not-allowed;
+  opacity: 0.62;
+  transform: none;
 }
 
 .ms-new-badge {
   display: inline-block;
-  padding: 1px 6px;
+  padding: 1px 5px;
   font-size: 9px;
   font-weight: 800;
+  line-height: 1.35;
   letter-spacing: 0.08em;
-  font-style: italic;
-  color: #ffffff;
+  color: var(--on-accent);
   background: var(--accent-red);
-  border: 1.5px solid #ffffff;
-  border-radius: 4px;
-  box-shadow: 0 2px 6px rgba(255, 70, 85, 0.45);
-  transform: skewX(-10deg);
+  border-radius: 3px;
+}
+
+/*
+ * Modals pair `text-white` with solid accent fills. White is unreadable on the bright accents of
+ * several themes, so those fills take the theme's paired ink instead.
+ */
+[class~="bg-[var(--accent-red)]"][class~="text-white"],
+[class~="hover:bg-[var(--accent-red)]"]:hover {
+  color: var(--on-accent);
+}
+[class~="bg-[var(--accent-teal)]"][class~="text-white"],
+[class~="bg-[var(--accent-teal)]/85"][class~="text-white"] {
+  color: var(--on-accent-teal);
 }

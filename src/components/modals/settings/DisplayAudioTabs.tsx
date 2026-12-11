@@ -1,7 +1,9 @@
 import type React from 'react';
 import { useState } from 'react';
 import { RotateCcw, Swords, Upload, Volume2, X } from 'lucide-react';
+import { tr } from '../../../core/i18n';
 import { computeActualFov } from '../../../core/sensitivity';
+import { getUiThemePreset, UI_THEME_IDS } from '../../../core/themes';
 import type {
   AppLanguage,
   AspectRatioId,
@@ -18,6 +20,7 @@ import type {
   MeleeWeaponStyle,
   WeaponVisualStyle,
 } from '../../../core/types';
+import { resolveModalLang } from '../modalLocale';
 import { ColorHexField, SettingsCard, SliderRow, ToggleRow } from './settingsUi';
 
 export type HitPresetChoiceId =
@@ -44,10 +47,6 @@ export type SettingsTestSoundFn = (
 
 const MAX_CUSTOM_AUDIO_BYTES = 512 * 1024;
 
-function detectEnglishDom(): boolean {
-  return typeof document !== 'undefined' && document.documentElement.lang === 'en-US';
-}
-
 function asHitSoundPreset(id: ExtendedHitSoundPresetOption): HitSoundPreset {
   return id as unknown as HitSoundPreset;
 }
@@ -70,40 +69,6 @@ function resolveActiveHitPresetId(raw: HitSoundPreset | string | undefined): Hit
       return 'valorant';
   }
 }
-
-const UI_THEMES: Array<{
-  id: DisplaySettings['uiTheme'];
-  label: string;
-  enLabel: string;
-  desc: string;
-  enDesc: string;
-  swatches: [string, string, string];
-}> = [
-  {
-    id: 'light',
-    label: '经典米白',
-    enLabel: 'Classic Ivory',
-    desc: '清爽高对比',
-    enDesc: 'Clean high contrast',
-    swatches: ['#F3EFE8', '#141311', '#FF4655'],
-  },
-  {
-    id: 'dark',
-    label: '暗黑战术',
-    enLabel: 'Tactical Dark',
-    desc: '低光护眼',
-    enDesc: 'Low-glare dark UI',
-    swatches: ['#0D1014', '#1A212B', '#FF4D5E'],
-  },
-  {
-    id: 'cute',
-    label: '♥可爱UI',
-    enLabel: '♥ Pastel UI',
-    desc: '粉樱柔光',
-    enDesc: 'Soft sakura palette',
-    swatches: ['#FDF2F5', '#2B1F27', '#FF5C8A'],
-  },
-];
 
 const WEAPON_STYLES: Array<{
   id: WeaponVisualStyle;
@@ -459,7 +424,8 @@ export function DisplayTab({
   onChange: (next: DisplaySettings) => void;
   onTestSound?: SettingsTestSoundFn;
 }): React.ReactElement {
-  const isEn = display.language ? display.language === 'en-US' : detectEnglishDom();
+  const lang = resolveModalLang(display.language);
+  const isEn = lang === 'en-US';
   const fov = computeActualFov(activeGame, display.aspectRatio, customHfov, 1);
   const currentWeaponStyle: WeaponVisualStyle = display.weaponStyle ?? 'tactical';
   const currentMeleeStyle: MeleeWeaponStyle = display.meleeStyle ?? 'karambit';
@@ -467,13 +433,15 @@ export function DisplayTab({
   return (
     <div className="space-y-4">
       <SettingsCard title={isEn ? 'Theme & View Preferences' : '界面主题与视图偏好'}>
-        <div className="grid grid-cols-3 gap-2.5">
-          {UI_THEMES.map((t) => {
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4" data-testid="display-theme-grid">
+          {UI_THEME_IDS.map((id) => {
+            const t = getUiThemePreset(id);
             const active = display.uiTheme === t.id;
             return (
               <button
                 key={t.id}
                 type="button"
+                aria-pressed={active}
                 onClick={() => onChange({ ...display, uiTheme: t.id })}
                 className={`p-3 rounded-xl border text-left transition cursor-pointer ${
                   active
@@ -490,24 +458,39 @@ export function DisplayTab({
                     />
                   ))}
                 </div>
-                <div className="text-xs font-bold text-[var(--text-primary)]">
-                  {isEn ? t.enLabel : t.label}
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="truncate text-xs font-bold text-[var(--text-primary)]">
+                    {isEn ? t.nameEn : t.nameZh}
+                  </span>
+                  <span className="shrink-0 text-[10px] text-[var(--text-muted)]">
+                    {tr(lang, t.isDark ? 'themeStudio.darkTag' : 'themeStudio.lightTag')}
+                  </span>
                 </div>
-                <div className="text-[10px] text-[var(--text-muted)]">
-                  {isEn ? t.enDesc : t.desc}
+                <div className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-[var(--text-secondary)]">
+                  {isEn ? t.taglineEn : t.taglineZh}
                 </div>
               </button>
             );
           })}
         </div>
 
+        <div className="pt-1 border-t border-[var(--border-main)]">
+          <ToggleRow
+            label={tr(lang, 'themeStudio.syncScene')}
+            description={tr(lang, 'themeStudio.syncSceneDesc')}
+            checked={display.syncSceneWithTheme}
+            onChange={(checked) => onChange({ ...display, syncSceneWithTheme: checked })}
+            compact
+          />
+        </div>
+
         <div className="flex items-center justify-between gap-3 pt-2 border-t border-[var(--border-main)]">
           <div className="min-w-0">
             <div className="text-xs font-bold text-[var(--text-primary)]">
-              {isEn ? 'Interface Language (界面语言)' : '界面语言 (Interface Language)'}
+              {isEn ? 'Interface Language' : '界面语言 (Interface Language)'}
             </div>
             <div className="text-[10px] text-[var(--text-muted)]">
-              OpenAim · 简体中文 / English
+              {isEn ? 'OpenAim · Simplified Chinese / English' : 'OpenAim · 简体中文 / English'}
             </div>
           </div>
           <div
@@ -517,7 +500,7 @@ export function DisplayTab({
           >
             {(
               [
-                { id: 'zh-CN', label: '简体中文' },
+                { id: 'zh-CN', label: isEn ? 'Simplified Chinese' : '简体中文' },
                 { id: 'en-US', label: 'English' },
               ] as const
             ).map((opt) => {
@@ -877,7 +860,7 @@ export function AudioTab({
   onTestSound: SettingsTestSoundFn;
 }): React.ReactElement {
   const [uploadNotice, setUploadNotice] = useState<{ ok: boolean; text: string } | null>(null);
-  const isEn = lang !== undefined ? lang === 'en-US' : detectEnglishDom();
+  const isEn = resolveModalLang(lang) === 'en-US';
   const pct = (v: number) => `${Math.round(v * 100)}%`;
   const currentGunStyle: GunSoundStyle = audio.gunSoundStyle ?? 'classic';
   const currentFlashStyle: FlashSoundStyle = audio.flashSoundStyle ?? 'agent';

@@ -1,13 +1,16 @@
-import React, { useMemo, useState } from 'react';
-import { Check, Copy, Download, Sparkles } from 'lucide-react';
-import { localizeScenario } from '../../../core/catalogI18n';
+import type React from 'react';
+import { useMemo, useState } from 'react';
+import { Check, Copy, Download, Link2, Sparkles, Unlink } from 'lucide-react';
 import {
   exportValorantCrosshairCode,
   parseValorantCrosshairCode,
+  V6_PRO_VALORANT_CROSSHAIRS,
+  type ProValorantCrosshairPreset,
 } from '../../../core/crosshair';
 import { CROSSHAIR_COLOR_PRESETS, SCENE_THEME_PRESETS } from '../../../core/defaults';
 import { BUILTIN_SCENARIOS } from '../../../core/scenarios';
 import { computeComplementaryHex } from '../../../core/sensitivity';
+import { getUiThemePreset, resolveEffectiveScene, type UiThemeId } from '../../../core/themes';
 import type {
   AppLanguage,
   CrosshairLines,
@@ -16,7 +19,8 @@ import type {
   SceneSettings,
 } from '../../../core/types';
 import { CrosshairOverlay } from '../../common/CrosshairOverlay';
-import { ScenarioPreviewCanvas } from '../../common/ScenarioPreviewCanvas';
+import { LocalizedScenarioPreview } from '../LocalizedScenarioPreview';
+import { resolveModalLang } from '../modalLocale';
 import { ColorHexField, normalizeHex, SettingsCard, SliderRow, ToggleRow } from './settingsUi';
 
 const PREVIEW_BOT_SCENARIO =
@@ -50,108 +54,124 @@ const COLOR_PRESET_LABEL_EN: Record<string, string> = {
   custom: 'Custom',
 };
 
-export interface ProValorantCrosshairPreset {
-  id: string;
-  labelZh: string;
-  labelEn: string;
-  swatchHex: string;
-  code: string;
-}
-
-export const V6_PRO_VALORANT_CROSSHAIRS: readonly ProValorantCrosshairPreset[] = [
-  {
-    id: 'tenz',
-    labelZh: 'TenZ · 青色经典十字',
-    labelEn: 'TenZ · Classic Cyan Cross',
-    swatchHex: '#00FFFF',
-    code: '0;P;c;5;h;0;0l;4;0o;2;0a;1;0f;0;1b;0',
-  },
-  {
-    id: 'demon1',
-    labelZh: 'Demon1 · 极简白点/微十字',
-    labelEn: 'Demon1 · Minimal White Micro',
-    swatchHex: '#FFFFFF',
-    code: '0;P;c;0;h;1;t;1;o;1;d;0;0t;1;0l;3;0o;2;0a;1;0f;0;1b;0',
-  },
-  {
-    id: 'aspas',
-    labelZh: 'Aspas · 翠绿紧凑十字',
-    labelEn: 'Aspas · Emerald Tight Cross',
-    swatchHex: '#00FF00',
-    code: '0;P;c;1;h;0;0t;1;0l;4;0o;1;0a;1;0f;0;1b;0',
-  },
-  {
-    id: 'zmjjkk',
-    labelZh: 'ZmjjKK · 纯白锐利短十字',
-    labelEn: 'ZmjjKK · Sharp White Cross',
-    swatchHex: '#FFFFFF',
-    code: '0;P;c;0;h;0;0t;1;0l;3;0o;2;0a;1;0f;0;1b;0',
-  },
-  {
-    id: 'primmie',
-    labelZh: 'Primmie · 无外框微点',
-    labelEn: 'Primmie · Outlineless Micro Dot',
-    swatchHex: '#00FFFF',
-    code: '0;P;c;5;h;0;d;1;z;2;a;1;0b;0;1b;0',
-  },
-  {
-    id: 'mslab',
-    labelZh: 'MsLab · 青色描边十字',
-    labelEn: 'MsLab · Outlined Teal Cross',
-    swatchHex: '#6FFFE9',
-    code: '0;P;c;8;u;6FFFE9FF;h;1;t;1;o;0.65;0t;2;0l;5;0o;3;0a;1;0f;0;1b;0',
-  },
-] as const;
+// Re-exported so existing importers keep one entry point; the list itself lives in core.
+export { V6_PRO_VALORANT_CROSSHAIRS };
+export type { ProValorantCrosshairPreset };
 
 type SimState = 'idle' | 'move' | 'fire';
 type CrosshairSubTab = 'primary' | 'ads' | 'sniper';
 
 function resolveIsEn(lang?: AppLanguage): boolean {
-  if (lang !== undefined) return lang === 'en-US';
-  return typeof document !== 'undefined' && document.documentElement?.lang === 'en-US';
+  return resolveModalLang(lang) === 'en-US';
 }
 
-function LocalizedScenarioPreview({
+/**
+ * Flips the auto-complementary hit color. While the theme drives the range only the flag changes:
+ * the engine derives the hit color from the themed target, and writing it into the saved palette
+ * would count as a color edit, which unlinks the theme.
+ */
+export function withAutoComplementaryHit(
+  scene: SceneSettings,
+  checked: boolean,
+  syncSceneWithTheme: boolean,
+): SceneSettings {
+  const next: SceneSettings = { ...scene, autoComplementaryHit: checked };
+  if (checked && !syncSceneWithTheme) {
+    next.targetHitColor = computeComplementaryHex(normalizeHex(scene.targetColor, '#FF4655'));
+  }
+  return next;
+}
+
+/** Explains which palette the range renders and offers the matching one-click switch. */
+function SceneThemeSyncBanner({
   isEn,
-  scenario,
-  sceneSettings,
-  animate,
-  height,
-  className,
+  synced,
+  themeId,
+  onToggle,
 }: {
   isEn: boolean;
-  scenario: typeof PREVIEW_SPHERE_SCENARIO;
-  sceneSettings: SceneSettings;
-  animate?: boolean;
-  height?: number;
-  className?: string;
+  synced: boolean;
+  themeId?: UiThemeId;
+  onToggle: (sync: boolean) => void;
 }): React.ReactElement {
-  const localized = isEn ? localizeScenario(scenario, 'en-US') : scenario;
-  const el = ScenarioPreviewCanvas({
-    scenario: localized,
-    sceneSettings,
-    animate,
-    height,
-    className,
-  });
-  return isEn
-    ? React.cloneElement(
-        el as React.ReactElement<React.CanvasHTMLAttributes<HTMLCanvasElement>>,
-        { 'aria-label': `${localized.name} scene preview` },
-      )
-    : el;
+  const preset = themeId ? getUiThemePreset(themeId) : null;
+  const themeName = preset ? (isEn ? preset.nameEn : preset.nameZh) : null;
+  return (
+    <div
+      role="status"
+      data-testid="scene-theme-sync-banner"
+      data-synced={synced}
+      className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3.5 py-3 ${
+        synced
+          ? 'border-[var(--accent-teal)] bg-[var(--accent-teal-soft)]'
+          : 'border-[var(--border-main)] bg-[var(--bg-card)]'
+      }`}
+    >
+      <div className="min-w-0 flex-1 basis-64">
+        <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--text-primary)]">
+          {synced ? (
+            <Link2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent-teal)]" />
+          ) : (
+            <Unlink className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+          )}
+          <span>
+            {synced
+              ? isEn
+                ? `Range colors follow your theme${themeName ? ` (${themeName})` : ''}`
+                : `靶场配色正在跟随主题${themeName ? `「${themeName}」` : ''}`
+              : isEn
+                ? 'Your custom range palette is active'
+                : '正在使用你的自定义靶场配色'}
+          </span>
+        </div>
+        <p className="mt-0.5 text-[11px] leading-snug text-[var(--text-secondary)]">
+          {synced
+            ? isEn
+              ? 'The colors below are your saved palette, kept safe underneath. Editing any of them unlinks the theme and applies your palette.'
+              : '下方是你保存的自定义配色，始终原样保留。修改任意颜色会自动解除主题联动，并改用这套配色。'
+            : isEn
+              ? 'Link again anytime to match the range to your theme. This palette stays saved.'
+              : '可随时重新联动主题配色，当前这套自定义配色会继续保留。'}
+        </p>
+      </div>
+      <button
+        type="button"
+        onClick={() => onToggle(!synced)}
+        className="shrink-0 cursor-pointer rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] px-3 py-1.5 text-[11px] font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent-teal)]"
+      >
+        {synced
+          ? isEn
+            ? 'Unlink Theme Preset to Customize'
+            : '解除主题联动以单独调色'
+          : isEn
+            ? 'Match Theme Colors'
+            : '重新联动主题配色'}
+      </button>
+    </div>
+  );
 }
 
 export function SceneTab({
   scene,
   onChange,
   lang,
+  themeId,
+  syncSceneWithTheme = false,
+  onToggleSyncSceneWithTheme,
 }: {
+  /** The user's own palette. It is what the pickers edit, even while the theme drives the range. */
   scene: SceneSettings;
   onChange: (next: SceneSettings) => void;
   lang?: AppLanguage;
+  themeId?: UiThemeId;
+  syncSceneWithTheme?: boolean;
+  onToggleSyncSceneWithTheme?: (sync: boolean) => void;
 }): React.ReactElement {
   const isEn = resolveIsEn(lang);
+  const previewScene = useMemo(
+    () => (themeId ? resolveEffectiveScene(scene, themeId, syncSceneWithTheme) : scene),
+    [scene, themeId, syncSceneWithTheme],
+  );
 
   const updateTargetColor = (hex: string) => {
     const next: SceneSettings = { ...scene, targetColor: hex };
@@ -161,14 +181,8 @@ export function SceneTab({
     onChange(next);
   };
 
-  const toggleAutoComplementary = (checked: boolean) => {
-    const safeTarget = normalizeHex(scene.targetColor, '#FF4655');
-    onChange({
-      ...scene,
-      autoComplementaryHit: checked,
-      targetHitColor: checked ? computeComplementaryHex(safeTarget) : scene.targetHitColor,
-    });
-  };
+  const toggleAutoComplementary = (checked: boolean) =>
+    onChange(withAutoComplementaryHit(scene, checked, syncSceneWithTheme));
 
   const applyPreset = (patch: Partial<SceneSettings>) => {
     const merged: SceneSettings = { ...scene, ...patch };
@@ -176,10 +190,21 @@ export function SceneTab({
       merged.targetHitColor = computeComplementaryHex(normalizeHex(merged.targetColor, '#FF4655'));
     }
     onChange(merged);
+    // Picking a preset is an explicit request to see it, even when it equals the saved palette.
+    if (syncSceneWithTheme) onToggleSyncSceneWithTheme?.(false);
   };
 
   return (
     <div className="space-y-4">
+      {onToggleSyncSceneWithTheme ? (
+        <SceneThemeSyncBanner
+          isEn={isEn}
+          synced={syncSceneWithTheme}
+          themeId={themeId}
+          onToggle={onToggleSyncSceneWithTheme}
+        />
+      ) : null}
+
       {/* Live Dual Scene Preview (Bot + Spheres) */}
       <SettingsCard
         title={isEn ? 'Live Range Preview' : '实时场景预览'}
@@ -194,7 +219,7 @@ export function SceneTab({
             <LocalizedScenarioPreview
               isEn={isEn}
               scenario={PREVIEW_SPHERE_SCENARIO}
-              sceneSettings={scene}
+              sceneSettings={previewScene}
               animate
               height={138}
               className="block w-full"
@@ -207,7 +232,7 @@ export function SceneTab({
             <LocalizedScenarioPreview
               isEn={isEn}
               scenario={PREVIEW_BOT_SCENARIO}
-              sceneSettings={scene}
+              sceneSettings={previewScene}
               animate
               height={138}
               className="block w-full"
@@ -224,6 +249,7 @@ export function SceneTab({
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
           {SCENE_THEME_PRESETS.map((preset) => {
             const isMatch =
+              !syncSceneWithTheme &&
               scene.floorColor.toUpperCase() === (preset.scene.floorColor ?? '').toUpperCase() &&
               scene.wallColor.toUpperCase() === (preset.scene.wallColor ?? '').toUpperCase() &&
               scene.targetColor.toUpperCase() === (preset.scene.targetColor ?? '').toUpperCase();

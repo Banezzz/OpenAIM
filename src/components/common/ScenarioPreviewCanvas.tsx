@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { DEFAULT_SETTINGS } from '../../core/defaults';
-import type { ScenarioConfig, SceneSettings } from '../../core/types';
+import type { AppLanguage, ScenarioConfig, SceneSettings } from '../../core/types';
 
 export interface ScenarioPreviewCanvasProps {
   scenario: ScenarioConfig;
@@ -8,6 +8,8 @@ export interface ScenarioPreviewCanvasProps {
   animate?: boolean; // true on hover or inside editor
   className?: string;
   height?: number;
+  /** Language of the accessible name; defaults to the language of the document. */
+  lang?: AppLanguage;
 }
 
 interface PreviewSeed {
@@ -1078,7 +1080,11 @@ export function ScenarioPreviewCanvas({
   animate = false,
   className = '',
   height = 124,
+  lang,
 }: ScenarioPreviewCanvasProps): React.ReactElement {
+  const isEn =
+    (lang ?? (typeof document !== 'undefined' ? document.documentElement?.lang : undefined)) ===
+    'en-US';
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -1396,7 +1402,7 @@ export function ScenarioPreviewCanvas({
       ref={canvasRef}
       className={`block w-full rounded-lg ${className}`}
       style={{ height: `${height}px` }}
-      aria-label={`${scenario.name} 场景预览`}
+      aria-label={isEn ? `${scenario.name} scenario preview` : `${scenario.name} 场景预览`}
     />
   );
 }

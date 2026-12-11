@@ -10,14 +10,19 @@ import {
   TrendingUp,
   Trophy,
 } from 'lucide-react';
+import { localizeScenario } from '../../core/catalogI18n';
 import { GAME_PRESETS } from '../../core/defaults';
+import { formatTag } from '../../core/i18n';
 import { formatSens } from '../../core/sensitivity';
-import type { GameId, RunTelemetry, ScenarioConfig } from '../../core/types';
+import type { AppLanguage, GameId, RunTelemetry, ScenarioConfig } from '../../core/types';
 import { ModalShell } from '../common/ModalShell';
 import { ScenarioIcon } from '../common/ScenarioIcon';
+import { CHART_STROKE, CHART_TEXT } from './chartInk';
+import { resolveModalLang } from './modalLocale';
 
 export interface TrendModalProps {
   open: boolean;
+  lang?: AppLanguage;
   scenario: ScenarioConfig | null;
   history: RunTelemetry[];
   onClose: () => void;
@@ -56,14 +61,23 @@ function DualTrendChart({
   runs,
   isTracking,
   pbScore,
+  isEn,
   onInspectRun,
 }: {
   runs: RunTelemetry[];
   isTracking: boolean;
   pbScore: number;
+  isEn: boolean;
   onInspectRun: (run: RunTelemetry) => void;
 }): React.ReactElement {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const rateLabel = isEn
+    ? isTracking
+      ? 'On-Target %'
+      : 'Accuracy %'
+    : isTracking
+      ? '贴靶率 %'
+      : '命中率 %';
 
   const width = 740;
   const height = 216;
@@ -117,24 +131,26 @@ function DualTrendChart({
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-2">
           <span className="font-bold text-[var(--text-primary)]">
-            历史成绩与{isTracking ? '贴靶率' : '命中率'}双轴趋势
+            {isEn
+              ? `Score & ${isTracking ? 'On-Target Rate' : 'Accuracy'} Trend`
+              : `历史成绩与${isTracking ? '贴靶率' : '命中率'}双轴趋势`}
           </span>
-          <span className="text-[10.5px] text-[var(--text-muted)]">点击任意数据点查看当次结算报告</span>
+          <span className="text-[10.5px] text-[var(--text-muted)]">{isEn ? 'Click any point to open that run' : '点击任意数据点查看当次结算报告'}</span>
         </div>
         <div className="flex items-center gap-3 text-[11px]">
           <span className="inline-flex items-center gap-1.5 text-[var(--text-secondary)]">
-            <span className="h-2.5 w-2.5 rounded-full bg-[var(--accent-red)]" />
-            总分
+            <span className="h-2.5 w-2.5 rounded-full" style={{ background: CHART_STROKE.red }} />
+            {isEn ? 'Score' : '总分'}
           </span>
           <span className="inline-flex items-center gap-1.5 text-[var(--text-secondary)]">
-            <span className="h-2.5 w-2.5 rounded-full bg-[var(--accent-teal)]" />
-            {isTracking ? '贴靶率 %' : '命中率 %'}
+            <span className="h-2.5 w-2.5 rounded-full" style={{ background: CHART_STROKE.teal }} />
+            {rateLabel}
           </span>
         </div>
       </div>
 
       <div className="relative">
-        <svg viewBox={`0 0 ${width} ${height}`} className="h-auto w-full select-none" role="img" aria-label="单项目双轴趋势折线图">
+        <svg viewBox={`0 0 ${width} ${height}`} className="h-auto w-full select-none" role="img" aria-label={isEn ? 'Dual-axis score trend for this drill' : '单项目双轴趋势折线图'}>
           <defs>
             <linearGradient id="msTrendScoreGrad" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="var(--accent-red)" stopOpacity={0.25} />
@@ -165,7 +181,7 @@ function DualTrendChart({
                       y={y + 3}
                       textAnchor="end"
                       fontSize={9.5}
-                      fill="var(--accent-red)"
+                      fill={CHART_TEXT.red}
                       className="font-mono-num"
                     >
                       {sVal}
@@ -175,7 +191,7 @@ function DualTrendChart({
                       y={y + 3}
                       textAnchor="start"
                       fontSize={9.5}
-                      fill="var(--accent-teal)"
+                      fill={CHART_TEXT.teal}
                       className="font-mono-num"
                     >
                       {aVal}%
@@ -194,10 +210,9 @@ function DualTrendChart({
                 y1={pbY}
                 x2={width - padR}
                 y2={pbY}
-                stroke="var(--accent-amber)"
-                strokeWidth={1}
+                stroke={CHART_STROKE.amber}
+                strokeWidth={1.2}
                 strokeDasharray="5 3"
-                strokeOpacity={0.75}
               />
               <text
                 x={width - padR - 4}
@@ -205,7 +220,7 @@ function DualTrendChart({
                 textAnchor="end"
                 fontSize={8.5}
                 fontWeight={700}
-                fill="var(--accent-amber)"
+                fill={CHART_TEXT.amber}
                 className="font-mono-num"
               >
                 PB {Math.round(pbScore)}
@@ -220,7 +235,7 @@ function DualTrendChart({
               <polyline
                 points={accPoints}
                 fill="none"
-                stroke="var(--accent-teal)"
+                stroke={CHART_STROKE.teal}
                 strokeWidth={1.8}
                 strokeLinejoin="round"
                 strokeLinecap="round"
@@ -228,7 +243,7 @@ function DualTrendChart({
               <polyline
                 points={scorePoints}
                 fill="none"
-                stroke="var(--accent-red)"
+                stroke={CHART_STROKE.red}
                 strokeWidth={2.2}
                 strokeLinejoin="round"
                 strokeLinecap="round"
@@ -276,7 +291,7 @@ function DualTrendChart({
                   cx={x}
                   cy={ay}
                   r={isHover ? 4.6 : 3}
-                  fill="var(--accent-teal)"
+                  fill={CHART_STROKE.teal}
                   stroke="var(--bg-card)"
                   strokeWidth={1.2}
                 />
@@ -284,7 +299,7 @@ function DualTrendChart({
                   cx={x}
                   cy={sy}
                   r={isHover ? 5.6 : isPbPoint ? 4.5 : 3.4}
-                  fill={isPbPoint ? 'var(--accent-amber)' : 'var(--accent-red)'}
+                  fill={isPbPoint ? CHART_STROKE.amber : CHART_STROKE.red}
                   stroke="var(--bg-card)"
                   strokeWidth={1.4}
                 />
@@ -293,7 +308,7 @@ function DualTrendChart({
           })}
 
           {/* X-axis labels */}
-          <text x={padL} y={height - 6} fontSize={9} fill="var(--text-muted)" className="font-mono-num">
+          <text x={padL} y={height - 6} fontSize={9} fill="var(--text-secondary)" className="font-mono-num">
             #1 ({formatShortTime(runs[0].timestamp)})
           </text>
           {runs.length > 2 && (
@@ -302,7 +317,7 @@ function DualTrendChart({
               y={height - 6}
               textAnchor="middle"
               fontSize={9}
-              fill="var(--text-muted)"
+              fill="var(--text-secondary)"
               className="font-mono-num"
             >
               #{Math.floor(runs.length / 2) + 1}
@@ -314,7 +329,7 @@ function DualTrendChart({
               y={height - 6}
               textAnchor="end"
               fontSize={9}
-              fill="var(--text-muted)"
+              fill="var(--text-secondary)"
               className="font-mono-num"
             >
               #{runs.length} ({formatShortTime(runs[runs.length - 1].timestamp)})
@@ -325,18 +340,19 @@ function DualTrendChart({
         {hovered && hoverIdx !== null && (
           <div className="pointer-events-none absolute top-1 left-14 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-card)]/96 px-3 py-2 text-[11px] shadow-md backdrop-blur-xs">
             <div className="flex items-center gap-2 font-mono-num text-[10px] text-[var(--text-muted)]">
-              <span>第 {hoverIdx + 1} 局</span>
+              <span>{isEn ? `Run ${hoverIdx + 1}` : `第 ${hoverIdx + 1} 局`}</span>
               <span>·</span>
               <span>{formatShortTime(hovered.timestamp)}</span>
               <span>·</span>
-              <span>点击打开结算</span>
+              <span>{isEn ? 'Click to open results' : '点击打开结算'}</span>
             </div>
             <div className="font-mono-num mt-0.5 flex flex-wrap items-center gap-3">
-              <span className="font-extrabold text-[var(--accent-red)]">
-                {Math.round(hovered.score).toLocaleString()} 分
+              <span className="font-extrabold" style={{ color: CHART_TEXT.red }}>
+                {Math.round(hovered.score).toLocaleString()} {isEn ? 'pts' : '分'}
               </span>
-              <span className="font-bold text-[var(--accent-teal)]">
-                {getAcc(hovered).toFixed(1)}% {isTracking ? '贴靶' : '命中'}
+              <span className="font-bold" style={{ color: CHART_TEXT.teal }}>
+                {getAcc(hovered).toFixed(1)}%{' '}
+                {isEn ? (isTracking ? 'on target' : 'accuracy') : isTracking ? '贴靶' : '命中'}
               </span>
               <span className="text-[var(--text-secondary)]">
                 Sens {formatSens(hovered.sensitivity, hovered.gameId)} ({hovered.cm360.toFixed(1)}cm)
@@ -351,6 +367,7 @@ function DualTrendChart({
 
 export function TrendModal({
   open,
+  lang,
   scenario,
   history,
   onClose,
@@ -444,6 +461,10 @@ export function TrendModal({
 
   if (!open || !scenario) return null;
 
+  const effectiveLang = resolveModalLang(lang);
+  const isEn = effectiveLang === 'en-US';
+  const scen = localizeScenario(scenario, effectiveLang);
+  const tagText = scen.tags.map((tag) => formatTag(effectiveLang, tag)).join(' / ');
   const multiGame = new Set(scenarioRuns.map((r) => r.gameId)).size > 1;
   const maxBucketScore = Math.max(1, ...sensBuckets.map((b) => Math.max(b.avgScore, b.bestScore)));
   const bestBucketKey = sensBuckets[0]?.key ?? null;
@@ -455,7 +476,7 @@ export function TrendModal({
         onClick={onClose}
         className="cursor-pointer rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
       >
-        关闭
+        {isEn ? 'Close' : '关闭'}
       </button>
       <button
         type="button"
@@ -463,7 +484,7 @@ export function TrendModal({
         className="ms-btn-primary inline-flex items-center gap-1.5 px-5 py-2 text-xs"
       >
         <Play className="h-3.5 w-3.5 fill-current" />
-        开始训练此项目
+        {isEn ? 'Play This Drill' : '开始训练此项目'}
       </button>
     </div>
   );
@@ -478,9 +499,10 @@ export function TrendModal({
     <ModalShell
       open={open}
       onClose={onClose}
-      eyebrow="SCENARIO TREND · 专项趋势分析"
-      title={scenario.name}
-      subtitle={`${scenario.subtitle} · ${scenario.tags.join(' / ')}`}
+      lang={effectiveLang}
+      eyebrow={isEn ? 'SCENARIO TREND' : 'SCENARIO TREND · 专项趋势分析'}
+      title={scen.name}
+      subtitle={`${scen.subtitle} · ${tagText}`}
       maxWidthClass="max-w-4xl"
       darkHeader
       headerRight={headerRight}
@@ -493,10 +515,12 @@ export function TrendModal({
             <BarChart3 className="h-6 w-6" />
           </div>
           <h3 className="mt-3 text-sm font-bold text-[var(--text-primary)]">
-            「{scenario.name}」暂无历史趋势数据
+            {isEn ? `No runs recorded for "${scen.name}" yet` : `「${scen.name}」暂无历史趋势数据`}
           </h3>
           <p className="mt-1 max-w-md text-xs text-[var(--text-secondary)]">
-            完成至少 1 局训练后，这里会自动生成分数与{isTracking ? '贴靶率' : '命中率'}双轴趋势折线，并按不同灵敏度档位对比你的真实发挥。
+            {isEn
+              ? `Finish at least one run to see your score and ${isTracking ? 'on-target rate' : 'accuracy'} over time, plus how you perform at each sensitivity.`
+              : `完成至少 1 局训练后，这里会自动生成分数与${isTracking ? '贴靶率' : '命中率'}双轴趋势折线，并按不同灵敏度档位对比你的真实发挥。`}
           </p>
           <button
             type="button"
@@ -504,7 +528,7 @@ export function TrendModal({
             className="ms-btn-primary mt-4 inline-flex items-center gap-1.5 px-5 py-2 text-xs"
           >
             <Play className="h-3.5 w-3.5 fill-current" />
-            立即开打第一局
+            {isEn ? 'Play Your First Run' : '立即开打第一局'}
           </button>
         </div>
       ) : (
@@ -513,7 +537,7 @@ export function TrendModal({
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
             <div className="rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] px-3.5 py-2.5 shadow-[var(--shadow-card)]">
               <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)]">
-                <span>最高分 (PB)</span>
+                <span>{isEn ? 'Best Score (PB)' : '最高分 (PB)'}</span>
                 <Trophy className="h-3.5 w-3.5 text-[var(--accent-amber)]" />
               </div>
               <div className="font-mono-num mt-1 text-xl font-black text-[var(--text-primary)]">
@@ -523,7 +547,7 @@ export function TrendModal({
 
             <div className="rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] px-3.5 py-2.5 shadow-[var(--shadow-card)]">
               <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)]">
-                <span>历史平均分</span>
+                <span>{isEn ? 'All-Time Average' : '历史平均分'}</span>
                 <BarChart3 className="h-3.5 w-3.5 text-[var(--text-muted)]" />
               </div>
               <div className="font-mono-num mt-1 text-xl font-extrabold text-[var(--text-primary)]">
@@ -533,7 +557,7 @@ export function TrendModal({
 
             <div className="rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] px-3.5 py-2.5 shadow-[var(--shadow-card)]">
               <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)]">
-                <span>近 5 局均值</span>
+                <span>{isEn ? 'Last 5 Average' : '近 5 局均值'}</span>
                 {metrics.recentDelta >= 0 ? (
                   <TrendingUp className="h-3.5 w-3.5 text-[var(--accent-teal)]" />
                 ) : (
@@ -550,9 +574,9 @@ export function TrendModal({
                     style={{
                       color:
                         metrics.recentDelta > 0.5
-                          ? 'var(--accent-teal)'
+                          ? CHART_TEXT.teal
                           : metrics.recentDelta < -0.5
-                            ? 'var(--accent-red)'
+                            ? CHART_TEXT.red
                             : 'var(--text-muted)',
                     }}
                   >
@@ -568,17 +592,21 @@ export function TrendModal({
 
             <div className="rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] px-3.5 py-2.5 shadow-[var(--shadow-card)]">
               <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)]">
-                <span>平均{isTracking ? '贴靶率' : '命中率'}</span>
+                <span>
+                  {isEn
+                    ? `Average ${isTracking ? 'On-Target' : 'Accuracy'}`
+                    : `平均${isTracking ? '贴靶率' : '命中率'}`}
+                </span>
                 <Crosshair className="h-3.5 w-3.5 text-[var(--accent-teal)]" />
               </div>
-              <div className="font-mono-num mt-1 text-xl font-extrabold text-[var(--accent-teal)]">
+              <div className="font-mono-num mt-1 text-xl font-extrabold" style={{ color: CHART_TEXT.teal }}>
                 {metrics.avgAcc.toFixed(1)}%
               </div>
             </div>
 
             <div className="col-span-2 rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] px-3.5 py-2.5 shadow-[var(--shadow-card)] sm:col-span-1">
               <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)]">
-                <span>累计局数</span>
+                <span>{isEn ? 'Total Runs' : '累计局数'}</span>
                 <Hash className="h-3.5 w-3.5 text-[var(--accent-red)]" />
               </div>
               <div className="font-mono-num mt-1 text-xl font-extrabold text-[var(--text-primary)]">
@@ -592,6 +620,7 @@ export function TrendModal({
             runs={scenarioRuns}
             isTracking={Boolean(isTracking)}
             pbScore={metrics.pbScore}
+            isEn={isEn}
             onInspectRun={onInspectRun}
           />
 
@@ -601,11 +630,13 @@ export function TrendModal({
               <div className="flex items-center gap-2">
                 <Award className="h-4 w-4 text-[var(--accent-teal)]" />
                 <span className="text-xs font-bold text-[var(--text-primary)]">
-                  不同灵敏度实战表现对比（按均分排序）
+                  {isEn ? 'Performance by Sensitivity (Sorted by Average)' : '不同灵敏度实战表现对比（按均分排序）'}
                 </span>
               </div>
               <span className="font-mono-num text-[11px] text-[var(--text-muted)]">
-                共 {sensBuckets.length} 个灵敏度档位
+                {isEn
+                  ? `${sensBuckets.length} ${sensBuckets.length === 1 ? 'sensitivity' : 'sensitivities'}`
+                  : `共 ${sensBuckets.length} 个灵敏度档位`}
               </span>
             </div>
 
@@ -613,15 +644,21 @@ export function TrendModal({
               <table className="w-full min-w-[640px] border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-[var(--border-main)] text-[11px] text-[var(--text-muted)]">
-                    <th className="px-4 py-2 font-medium">灵敏度 / cm360</th>
-                    <th className="px-3 py-2 text-center font-medium">局数</th>
-                    <th className="w-44 px-3 py-2 font-medium">均分表现对比（虚线为最高分）</th>
-                    <th className="px-3 py-2 text-right font-medium">平均分</th>
-                    <th className="px-3 py-2 text-right font-medium">最高分</th>
+                    <th className="px-4 py-2 font-medium">{isEn ? 'Sens / cm360' : '灵敏度 / cm360'}</th>
+                    <th className="px-3 py-2 text-center font-medium">{isEn ? 'Runs' : '局数'}</th>
+                    <th className="w-44 px-3 py-2 font-medium">{isEn ? 'Average (marker = best)' : '均分表现对比（虚线为最高分）'}</th>
+                    <th className="px-3 py-2 text-right font-medium">{isEn ? 'Average' : '平均分'}</th>
+                    <th className="px-3 py-2 text-right font-medium">{isEn ? 'Best' : '最高分'}</th>
                     <th className="px-3 py-2 text-right font-medium">
-                      平均{isTracking ? '贴靶' : '命中'}
+                      {isEn
+                        ? isTracking
+                          ? 'On-Target'
+                          : 'Accuracy'
+                        : isTracking
+                          ? '平均贴靶'
+                          : '平均命中'}
                     </th>
-                    <th className="px-4 py-2 text-right font-medium">过冲 / 欠冲</th>
+                    <th className="px-4 py-2 text-right font-medium">{isEn ? 'Over / Under' : '过冲 / 欠冲'}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-main)]">
@@ -646,8 +683,8 @@ export function TrendModal({
                               {b.sensLabel}
                             </span>
                             {isBest && (
-                              <span className="rounded-full bg-[var(--accent-teal)] px-1.5 py-0.5 text-[9px] font-bold text-white">
-                                最佳均分
+                              <span className="rounded-full border border-current bg-[var(--bg-card)] px-1.5 py-0.5 text-[9px] font-bold" style={{ color: CHART_TEXT.teal }}>
+                                {isEn ? 'Best Avg' : '最佳均分'}
                               </span>
                             )}
                           </div>
@@ -664,32 +701,34 @@ export function TrendModal({
                               className="h-full rounded-full transition-all duration-300"
                               style={{
                                 width: `${avgPct}%`,
-                                background: isBest ? 'var(--accent-teal)' : 'var(--accent-red)',
-                                opacity: isBest ? 0.95 : 0.78,
+                                background: isBest ? CHART_STROKE.teal : CHART_STROKE.red,
                               }}
                             />
                             <div
-                              className="absolute top-0 bottom-0 w-[2px] bg-[var(--accent-amber)]"
-                              style={{ left: `calc(${bestPct}% - 1px)` }}
-                              title={`最高分 ${Math.round(b.bestScore)}`}
+                              className="absolute top-0 bottom-0 w-[2px]"
+                              style={{
+                                left: `calc(${bestPct}% - 1px)`,
+                                background: CHART_STROKE.amber,
+                              }}
+                              title={`${isEn ? 'Best' : '最高分'} ${Math.round(b.bestScore)}`}
                             />
                           </div>
                         </td>
                         <td className="font-mono-num px-3 py-2.5 text-right font-extrabold text-[var(--text-primary)]">
                           {Math.round(b.avgScore).toLocaleString()}
                         </td>
-                        <td className="font-mono-num px-3 py-2.5 text-right font-semibold text-[var(--accent-amber)]">
+                        <td className="font-mono-num px-3 py-2.5 text-right font-semibold" style={{ color: CHART_TEXT.amber }}>
                           {Math.round(b.bestScore).toLocaleString()}
                         </td>
-                        <td className="font-mono-num px-3 py-2.5 text-right font-bold text-[var(--accent-teal)]">
+                        <td className="font-mono-num px-3 py-2.5 text-right font-bold" style={{ color: CHART_TEXT.teal }}>
                           {b.avgAcc.toFixed(1)}%
                         </td>
                         <td className="font-mono-num whitespace-nowrap px-4 py-2.5 text-right">
-                          <span className="text-[var(--accent-red)]">
+                          <span style={{ color: CHART_TEXT.red }}>
                             {(b.avgOvershoot * 100).toFixed(0)}%
                           </span>
                           <span className="mx-1 text-[var(--text-muted)]">/</span>
-                          <span className="text-[var(--accent-amber)]">
+                          <span style={{ color: CHART_TEXT.amber }}>
                             {(b.avgUndershoot * 100).toFixed(0)}%
                           </span>
                         </td>

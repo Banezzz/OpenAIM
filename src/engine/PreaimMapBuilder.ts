@@ -20,7 +20,7 @@ import {
   type PreaimMapRoute,
   type PreaimRampSpec,
   type PreaimSurfaceKind,
-} from '../core/preaimMaps';
+} from '../core/preaimTypes';
 import type { AppLanguage, SceneSettings } from '../core/types';
 
 export interface PreaimTeachingStateOptions {

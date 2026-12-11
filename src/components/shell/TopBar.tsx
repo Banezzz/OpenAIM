@@ -1,7 +1,21 @@
 import React from 'react';
-import { ArrowLeftRight, Award, BookOpen, Download, History, Settings } from 'lucide-react';
-import { BRAND_NAME, tr, type I18nKey } from '../../core/i18n';
+import {
+  ArrowLeftRight,
+  Award,
+  BookOpen,
+  Download,
+  History,
+  Maximize2,
+  Minimize2,
+  Search,
+  Settings,
+} from 'lucide-react';
+import { BRAND_NAME, tr } from '../../core/i18n';
+import { PREAIM_ROUTE_CATALOG } from '../../core/preaimCatalog';
+import { BUILTIN_SCENARIOS } from '../../core/scenarios';
+import { IMMERSION_SHORTCUT_LABEL } from '../../core/shellShortcuts';
 import { MAX_HISTORY_RUNS } from '../../core/storage';
+import { getUiThemePreset, UI_THEME_IDS } from '../../core/themes';
 import type { AppLanguage, DisplaySettings } from '../../core/types';
 
 export interface TopBarProps {
@@ -18,13 +32,15 @@ export interface TopBarProps {
   onOpenRankCard?: () => void;
   canInstallPwa?: boolean;
   onInstallPwa?: () => void;
+  immersionMode?: boolean;
+  onToggleImmersion?: () => void;
+  onOpenCommandPalette?: () => void;
+  /** Without it the theme pill steps through `UI_THEME_IDS` via `onCycleTheme`. */
+  onOpenThemeStudio?: () => void;
 }
 
-const THEME_OPTIONS: Array<{ id: DisplaySettings['uiTheme']; labelKey: I18nKey }> = [
-  { id: 'cute', labelKey: 'nav.themeCute' },
-  { id: 'dark', labelKey: 'nav.themeDark' },
-  { id: 'light', labelKey: 'nav.themeLight' },
-];
+/** Secondary labels collapse to icons below 1536px so that the whole bar fits at 1280px. */
+const WIDE_LABEL = 'hidden 2xl:inline';
 
 export const TopBar = React.memo(function TopBar({
   theme,
@@ -40,32 +56,54 @@ export const TopBar = React.memo(function TopBar({
   onOpenRankCard,
   canInstallPwa,
   onInstallPwa,
+  immersionMode = false,
+  onToggleImmersion,
+  onOpenCommandPalette,
+  onOpenThemeStudio,
 }: TopBarProps): React.ReactElement {
+  const isEn = lang === 'en-US';
+  const preset = getUiThemePreset(theme);
+  const themeName = isEn ? preset.nameEn : preset.nameZh;
+  const [shellHex, , primaryHex, secondaryHex] = preset.swatches;
+
+  const handleThemePill = (): void => {
+    if (onOpenThemeStudio) {
+      onOpenThemeStudio();
+      return;
+    }
+    onCycleTheme(UI_THEME_IDS[(UI_THEME_IDS.indexOf(theme) + 1) % UI_THEME_IDS.length]);
+  };
+  const themePillHint = onOpenThemeStudio
+    ? tr(lang, 'themeStudio.open')
+    : isEn
+      ? 'Next theme'
+      : '切换到下一个主题';
+
   return (
     <header
-      className="flex h-[56px] w-full shrink-0 items-center justify-between gap-3 border-b px-4 sm:px-5"
+      className="flex h-[56px] w-full shrink-0 items-center justify-between gap-3 border-b px-4"
       style={{
         backgroundColor: 'var(--bg-panel)',
         borderColor: 'var(--border-main)',
       }}
     >
-      {/* Left brand mark */}
+      {/* Brand */}
       <button
         type="button"
         onClick={onGoHome}
         className="group flex shrink-0 cursor-pointer items-center gap-2.5 text-left transition-opacity hover:opacity-90"
-        title={lang === 'en-US' ? 'Back to home' : '返回主靶场'}
+        title={isEn ? 'Back to home' : '返回主靶场'}
       >
         <span
-          className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] shadow-sm"
-          style={{ backgroundColor: '#0B0F14' }}
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px]"
+          style={{ backgroundColor: 'var(--bg-dark)', boxShadow: '0 0 0 1px var(--border-glow)' }}
           aria-hidden="true"
         >
           <svg viewBox="0 0 36 36" className="h-full w-full" fill="none">
-            <circle cx="18" cy="18" r="11" stroke="#FF4655" strokeWidth="1.6" />
+            <circle cx="18" cy="18" r="11" stroke="var(--hud-accent)" strokeWidth="1.6" />
             <path
               d="M18 3.5v5M18 27.5v5M3.5 18h5M27.5 18h5"
-              stroke="#2DD4BF"
+              stroke={secondaryHex}
               strokeWidth="1.8"
               strokeLinecap="round"
             />
@@ -99,136 +137,134 @@ export const TopBar = React.memo(function TopBar({
         </span>
       </button>
 
+      {/* Command search */}
+      {onOpenCommandPalette && (
+        <button
+          type="button"
+          onClick={onOpenCommandPalette}
+          data-testid="topbar-command-search"
+          title={tr(lang, 'palette.shortcutHint')}
+          className="oa-pill min-w-0 max-w-[460px] flex-1 px-3 text-xs font-medium"
+          style={{ color: 'var(--text-secondary)' }}
+        >
+          <Search className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-red)' }} />
+          <span className="min-w-0 truncate">
+            {isEn
+              ? 'Search Drills, Maps & Themes'
+              : `搜索 ${BUILTIN_SCENARIOS.length} 科目 / ${PREAIM_ROUTE_CATALOG.length} 路线 / 主题`}
+          </span>
+          <kbd
+            className="font-mono-num ml-auto shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-semibold leading-none"
+            style={{
+              backgroundColor: 'var(--bg-subtle)',
+              borderColor: 'var(--border-strong)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            ⌘K
+          </kbd>
+        </button>
+      )}
+
       {/* Right controls */}
-      <nav className="flex min-w-0 items-center gap-2 overflow-x-auto py-1">
+      <nav className="ms-scroll flex min-w-0 shrink-0 items-center gap-1.5 overflow-x-auto py-1">
         {canInstallPwa && onInstallPwa && (
           <button
             type="button"
             onClick={onInstallPwa}
-            className="flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg border px-2 text-[11px] font-medium whitespace-nowrap transition-colors hover:brightness-[0.98]"
-            style={{
-              backgroundColor: 'transparent',
-              borderColor: 'var(--accent-teal)',
-              color: 'var(--accent-teal)',
-            }}
+            title={tr(lang, 'nav.installPwa')}
+            aria-label={tr(lang, 'nav.installPwa')}
+            className="oa-pill px-2.5 text-xs font-medium"
+            style={{ borderColor: 'var(--accent-teal)', color: 'var(--accent-teal)' }}
           >
             <Download className="h-3.5 w-3.5" />
-            <span>{tr(lang, 'nav.installPwa')}</span>
+            <span className={WIDE_LABEL}>{tr(lang, 'nav.installPwa')}</span>
           </button>
         )}
 
-        {/* Theme segmented selector */}
-        <div
-          className="flex shrink-0 items-center rounded-lg border p-0.5"
-          style={{
-            backgroundColor: 'var(--bg-subtle)',
-            borderColor: 'var(--border-main)',
-          }}
-          role="group"
-          aria-label={lang === 'en-US' ? 'Theme' : '界面主题切换'}
+        {/* Theme Studio */}
+        <button
+          type="button"
+          onClick={handleThemePill}
+          data-testid="topbar-theme-pill"
+          title={themePillHint}
+          aria-label={isEn ? `${themePillHint}: ${themeName}` : `${themePillHint}：${themeName}`}
+          className="oa-pill px-2.5 text-xs font-semibold"
         >
-          {THEME_OPTIONS.map((opt) => {
-            const active = theme === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => onCycleTheme(opt.id)}
-                className="cursor-pointer rounded-[6px] px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-all"
-                style={
-                  active
-                    ? {
-                        backgroundColor: 'var(--bg-card)',
-                        color: opt.id === 'cute' ? 'var(--accent-red)' : 'var(--text-primary)',
-                        boxShadow: '0 1px 3px rgba(0, 0, 0, 0.08)',
-                      }
-                    : {
-                        color: 'var(--text-secondary)',
-                      }
-                }
-              >
-                {tr(lang, opt.labelKey)}
-              </button>
-            );
-          })}
-        </div>
+          <span className="flex items-center" aria-hidden="true">
+            {[shellHex, primaryHex, secondaryHex].map((hex, idx) => (
+              <span
+                key={hex}
+                className="h-3.5 w-3.5 rounded-full border"
+                style={{
+                  backgroundColor: hex,
+                  borderColor: 'var(--border-strong)',
+                  marginLeft: idx === 0 ? 0 : -4,
+                }}
+              />
+            ))}
+          </span>
+          <span>{themeName}</span>
+        </button>
 
-        {onOpenRankCard && (
+        {/* Immersion theatre */}
+        {onToggleImmersion && (
           <button
             type="button"
-            onClick={onOpenRankCard}
-            className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold whitespace-nowrap transition-colors hover:brightness-[0.98]"
-            style={{
-              backgroundColor: 'var(--accent-red-soft)',
-              borderColor: 'var(--accent-red)',
-              color: 'var(--accent-red)',
-            }}
+            onClick={onToggleImmersion}
+            aria-pressed={immersionMode}
+            data-testid="topbar-immersion-toggle"
+            title={`${tr(lang, immersionMode ? 'immersion.exit' : 'immersion.enter')} (${IMMERSION_SHORTCUT_LABEL})`}
+            className="oa-pill px-2.5 text-xs font-semibold"
           >
-            <Award className="h-3.5 w-3.5" />
-            <span>{tr(lang, 'nav.rankCard')}</span>
+            {immersionMode ? (
+              <Minimize2 className="h-3.5 w-3.5" />
+            ) : (
+              <Maximize2 className="h-3.5 w-3.5" />
+            )}
+            <span>
+              {immersionMode ? (isEn ? 'Cockpit' : '驾驶舱') : isEn ? 'Immersion' : '沉浸态'}
+            </span>
           </button>
         )}
 
-        {/* Converter */}
-        <button
-          type="button"
-          onClick={onOpenConverter}
-          className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-medium whitespace-nowrap transition-colors hover:brightness-[0.98]"
-          style={{
-            backgroundColor: 'var(--bg-card)',
-            borderColor: 'var(--border-main)',
-            color: 'var(--text-primary)',
-          }}
-        >
-          <ArrowLeftRight className="h-3.5 w-3.5 opacity-70" />
-          <span>{tr(lang, 'nav.converter')}</span>
-        </button>
+        <span
+          className="mx-0.5 h-5 w-px shrink-0"
+          style={{ backgroundColor: 'var(--border-main)' }}
+          aria-hidden="true"
+        />
 
-        {/* Settings (teal-tinted border matching mslab.gg) */}
-        <button
-          type="button"
-          onClick={onOpenSettings}
-          className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold whitespace-nowrap transition-colors"
-          style={{
-            backgroundColor: 'var(--accent-teal-soft)',
-            borderColor: 'var(--accent-teal)',
-            color: 'var(--accent-teal)',
-          }}
-        >
-          <Settings className="h-3.5 w-3.5" />
-          <span>{tr(lang, 'nav.settings')}</span>
-        </button>
+        {[
+          ...(onOpenRankCard
+            ? [{ label: tr(lang, 'nav.rankCard'), icon: Award, onClick: onOpenRankCard }]
+            : []),
+          { label: tr(lang, 'nav.converter'), icon: ArrowLeftRight, onClick: onOpenConverter },
+          { label: tr(lang, 'nav.metrics'), icon: BookOpen, onClick: onOpenMetricsInfo },
+        ].map(({ label, icon: Icon, onClick }) => (
+          <button
+            key={label}
+            type="button"
+            onClick={onClick}
+            title={label}
+            aria-label={label}
+            className="oa-pill px-2.5 text-xs font-medium"
+          >
+            <Icon className="h-3.5 w-3.5" style={{ color: 'var(--text-secondary)' }} />
+            <span className={WIDE_LABEL}>{label}</span>
+          </button>
+        ))}
 
-        {/* Metrics info */}
-        <button
-          type="button"
-          onClick={onOpenMetricsInfo}
-          className="hidden h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-medium whitespace-nowrap transition-colors sm:flex"
-          style={{
-            backgroundColor: 'var(--bg-card)',
-            borderColor: 'var(--border-main)',
-            color: 'var(--text-primary)',
-          }}
-        >
-          <BookOpen className="h-3.5 w-3.5 opacity-70" />
-          <span>{tr(lang, 'nav.metrics')}</span>
-        </button>
-
-        {/* Test history with coral badge */}
+        {/* Test history with run count */}
         <button
           type="button"
           onClick={onOpenHistory}
-          className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-medium whitespace-nowrap transition-colors"
-          style={{
-            backgroundColor: 'var(--bg-card)',
-            borderColor: 'var(--border-main)',
-            color: 'var(--text-primary)',
-          }}
+          title={tr(lang, 'nav.history')}
+          className="oa-pill px-2.5 text-xs font-medium"
         >
-          <History className="h-3.5 w-3.5 opacity-70" />
-          <span>{tr(lang, 'nav.history')}</span>
+          <History className="h-3.5 w-3.5" style={{ color: 'var(--text-secondary)' }} />
+          <span className="sr-only 2xl:not-sr-only">{tr(lang, 'nav.history')}</span>
           <span
-            className="font-mono-num rounded px-1.5 py-0.5 text-[11px] font-bold leading-none"
+            className="font-mono-num rounded px-1.5 py-0.5 text-[10.5px] font-bold leading-none"
             style={{
               backgroundColor: 'var(--accent-red-soft)',
               color: 'var(--accent-red)',
@@ -236,6 +272,15 @@ export const TopBar = React.memo(function TopBar({
           >
             {historyCount}/{MAX_HISTORY_RUNS}
           </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          className="oa-pill px-2.5 text-xs font-semibold"
+        >
+          <Settings className="h-3.5 w-3.5" style={{ color: 'var(--accent-teal)' }} />
+          <span>{tr(lang, 'nav.settings')}</span>
         </button>
 
         {onToggleLang && (
@@ -247,10 +292,10 @@ export const TopBar = React.memo(function TopBar({
               backgroundColor: 'var(--bg-subtle)',
               borderColor: 'var(--border-main)',
             }}
-            aria-label="Language / 语言"
+            aria-label={isEn ? 'Switch to Chinese' : '切换为英文界面'}
           >
             {(['zh-CN', 'en-US'] as const).map((code) => {
-              const active = (lang === 'en-US' ? 'en-US' : 'zh-CN') === code;
+              const active = isEn === (code === 'en-US');
               return (
                 <span
                   key={code}
@@ -260,12 +305,12 @@ export const TopBar = React.memo(function TopBar({
                       ? {
                           backgroundColor: 'var(--bg-card)',
                           color: 'var(--text-primary)',
-                          boxShadow: '0 1px 3px rgba(0, 0, 0, 0.08)',
+                          boxShadow: '0 1px 3px rgba(0, 0, 0, 0.16)',
                         }
                       : { color: 'var(--text-muted)' }
                   }
                 >
-                  {code === 'zh-CN' ? '中' : 'EN'}
+                  {code === 'en-US' ? 'EN' : isEn ? 'ZH' : '中'}
                 </span>
               );
             })}

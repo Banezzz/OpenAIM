@@ -23,20 +23,22 @@ import {
 } from 'lucide-react';
 import { tr } from '../../core/i18n';
 import {
+  getPreaimCatalogMap,
+  getPreaimCatalogRoute,
+  getPreaimCatalogRoutesForMap,
+  PREAIM_MAP_CATALOG,
+} from '../../core/preaimCatalog';
+import { getPreaimRandomSlotCount } from '../../core/preaimRouteStore';
+import {
   formatPreaimSideLabel,
-  getPreaimMapById,
-  getPreaimRandomSlotCount,
-  getPreaimRoutesForMap,
-  PREAIM_MAPS,
   PREAIM_THREAT_REACTION_MS,
-  resolveEffectivePreaimRoute,
+  type CustomPreaimAngleInput,
   type PreaimMapId,
   type PreaimRouteId,
   type PreaimSide,
   type PreaimSpawnMode,
   type PreaimThreatLevel,
-} from '../../core/preaimMaps';
-import type { CustomPreaimAngleInput } from '../../core/preaimTypes';
+} from '../../core/preaimTypes';
 import {
   buildSeedChallengeUrl,
   generateRandomSeedCode,
@@ -58,6 +60,7 @@ import type {
   RunTelemetry,
   ScenarioConfig,
 } from '../../core/types';
+import { resolvePreaimAngleLabels } from '../common/PreaimRouteBar';
 
 export interface RightSidebarProps {
   activeScenario: ScenarioConfig;
@@ -75,10 +78,13 @@ export interface RightSidebarProps {
   onExportBackup: () => void;
   onExportCsv: () => void;
   onImportBackup: (file: File) => void;
+  /** Route and modes in effect. A playlist step overrides the player's settings, the fallback here. */
+  activePreaimRouteId?: PreaimRouteId;
+  activePreaimSpawnMode?: PreaimSpawnMode;
+  threatLevel?: PreaimThreatLevel;
   onSelectPreaimRoute?: (routeId: PreaimRouteId) => void;
   onTogglePreaimTeaching?: (teachingMode: boolean) => void;
   onTogglePreaimSpawnMode?: (spawnMode: PreaimSpawnMode) => void;
-  threatLevel?: PreaimThreatLevel;
   onChangePreaimThreatLevel?: (level: PreaimThreatLevel) => void;
   preaimCheckpointIndex?: number | null;
   preaimFocusAngleIds?: readonly string[] | null;
@@ -117,10 +123,12 @@ export const RightSidebar = React.memo(function RightSidebar({
   onExportBackup,
   onExportCsv,
   onImportBackup,
+  activePreaimRouteId,
+  activePreaimSpawnMode,
+  threatLevel,
   onSelectPreaimRoute,
   onTogglePreaimTeaching,
   onTogglePreaimSpawnMode,
-  threatLevel,
   onChangePreaimThreatLevel,
   preaimCheckpointIndex = null,
   preaimFocusAngleIds = null,
@@ -181,20 +189,24 @@ export const RightSidebar = React.memo(function RightSidebar({
   };
 
   const isPreaimCorridor = activeScenario.arena === 'preaim_corridor';
-  const preaimRoute = resolveEffectivePreaimRoute(
-    settings.training.preaimRouteId,
-    customPreaimAngles,
+  const preaimRouteId = activePreaimRouteId ?? settings.training.preaimRouteId;
+  const preaimRoute = getPreaimCatalogRoute(preaimRouteId);
+  const preaimAngles = useMemo(
+    () => resolvePreaimAngleLabels(preaimRouteId, customPreaimAngles),
+    [preaimRouteId, customPreaimAngles],
   );
-  const preaimMap = getPreaimMapById(preaimRoute.mapId);
-  const preaimSideRoutes = getPreaimRoutesForMap(preaimMap.id, preaimRoute.side);
+  const preaimMap = getPreaimCatalogMap(preaimRoute.mapId);
+  const preaimSideRoutes = getPreaimCatalogRoutesForMap(preaimMap.id, preaimRoute.side);
   const preaimMapRoutes =
-    preaimSideRoutes.length > 0 ? preaimSideRoutes : getPreaimRoutesForMap(preaimMap.id);
+    preaimSideRoutes.length > 0 ? preaimSideRoutes : getPreaimCatalogRoutesForMap(preaimMap.id);
   const preaimTeaching = Boolean(settings.training.preaimTeachingMode);
   const preaimSpawnMode: PreaimSpawnMode =
-    settings.training.preaimSpawnMode === 'random' ? 'random' : 'full';
+    activePreaimSpawnMode ??
+    (settings.training.preaimSpawnMode === 'random' ? 'random' : 'full');
+  const preaimRandomSlotCount = getPreaimRandomSlotCount(preaimAngles.length);
   const checkpointOptionList = useMemo(() => {
     if (preaimFocusAngleIds && preaimFocusAngleIds.length > 0) {
-      const focused = preaimRoute.angles.filter((a) => preaimFocusAngleIds.includes(a.id));
+      const focused = preaimAngles.filter((a) => preaimFocusAngleIds.includes(a.id));
       if (focused.length > 0) {
         return focused.map((a, idx) => ({
           idx,
@@ -202,18 +214,17 @@ export const RightSidebar = React.memo(function RightSidebar({
         }));
       }
     }
-    if (preaimSpawnMode === 'random' && preaimRoute.angles.length > 6) {
-      const slotCount = getPreaimRandomSlotCount(preaimRoute.angles.length);
-      return Array.from({ length: slotCount }, (_, idx) => ({
+    if (preaimSpawnMode === 'random' && preaimAngles.length > 6) {
+      return Array.from({ length: preaimRandomSlotCount }, (_, idx) => ({
         idx,
         label: isEn ? `Active Slot #${idx + 1} (Random)` : `随机布防第 #${idx + 1} 点`,
       }));
     }
-    return preaimRoute.angles.map((a, idx) => ({
+    return preaimAngles.map((a, idx) => ({
       idx,
       label: `#${idx + 1} ${isEn ? a.calloutEn : a.calloutZh}`,
     }));
-  }, [isEn, preaimFocusAngleIds, preaimRoute.angles, preaimSpawnMode]);
+  }, [isEn, preaimFocusAngleIds, preaimAngles, preaimSpawnMode, preaimRandomSlotCount]);
   const effectiveCheckpointIdx =
     typeof preaimCheckpointIndex === 'number' &&
     preaimCheckpointIndex >= 0 &&
@@ -225,8 +236,8 @@ export const RightSidebar = React.memo(function RightSidebar({
 
   const handleSelectSidebarMap = (nextMapId: PreaimMapId): void => {
     if (!onSelectPreaimRoute || nextMapId === preaimMap.id) return;
-    const sameSide = getPreaimRoutesForMap(nextMapId, preaimRoute.side);
-    const candidates = sameSide.length > 0 ? sameSide : getPreaimRoutesForMap(nextMapId);
+    const sameSide = getPreaimCatalogRoutesForMap(nextMapId, preaimRoute.side);
+    const candidates = sameSide.length > 0 ? sameSide : getPreaimCatalogRoutesForMap(nextMapId);
     if (candidates.length > 0) {
       onSelectPreaimRoute(candidates[0].id);
     }
@@ -234,29 +245,16 @@ export const RightSidebar = React.memo(function RightSidebar({
 
   const handleSelectSidebarSide = (nextSide: PreaimSide): void => {
     if (!onSelectPreaimRoute || nextSide === preaimRoute.side) return;
-    const candidates = getPreaimRoutesForMap(preaimMap.id, nextSide);
+    const candidates = getPreaimCatalogRoutesForMap(preaimMap.id, nextSide);
     if (candidates.length > 0) {
       onSelectPreaimRoute(candidates[0].id);
     }
   };
 
   return (
-    <aside
-      className="ms-scroll flex h-full w-full shrink-0 flex-col gap-3 overflow-y-auto rounded-2xl border p-3 lg:w-[272px]"
-      style={{
-        backgroundColor: 'var(--bg-panel)',
-        borderColor: 'var(--border-main)',
-        boxShadow: 'var(--shadow-card)',
-      }}
-    >
-      {/* LOCAL LEADERBOARD card matching mslab.gg obsidian header band */}
-      <section
-        className="overflow-hidden rounded-xl border"
-        style={{
-          backgroundColor: 'var(--bg-card)',
-          borderColor: 'var(--border-main)',
-        }}
-      >
+    <aside className="oa-cockpit-panel ms-scroll flex h-full w-full shrink-0 flex-col gap-3 overflow-y-auto p-3 lg:w-[272px]">
+      {/* LOCAL LEADERBOARD card with a dark header band */}
+      <section className="oa-chamfer-card shrink-0 overflow-hidden">
         <div className="flex items-start justify-between gap-2 px-3.5 pb-2.5 pt-3">
           <div className="min-w-0">
             <div
@@ -382,13 +380,7 @@ export const RightSidebar = React.memo(function RightSidebar({
 
       {/* VALORANT TACTICAL PRE-AIM ROUTE SELECTOR (shown when arena === 'preaim_corridor') */}
       {isPreaimCorridor && (
-        <section
-          className="flex flex-col gap-2 rounded-xl border p-3"
-          style={{
-            backgroundColor: 'var(--bg-card)',
-            borderColor: 'var(--border-main)',
-          }}
-        >
+        <section className="oa-chamfer-card flex flex-col gap-2 p-3">
           <div className="flex items-center justify-between gap-2">
             <div>
               <div
@@ -414,11 +406,11 @@ export const RightSidebar = React.memo(function RightSidebar({
             >
               {preaimSpawnMode === 'random'
                 ? isEn
-                  ? `${Math.max(3, Math.round(preaimRoute.angles.length * 0.6))}/${preaimRoute.angles.length} ANGLES`
-                  : `${Math.max(3, Math.round(preaimRoute.angles.length * 0.6))}/${preaimRoute.angles.length} 架点`
+                  ? `${preaimRandomSlotCount}/${preaimAngles.length} ANGLES`
+                  : `${preaimRandomSlotCount}/${preaimAngles.length} 架点`
                 : isEn
-                  ? `${preaimRoute.angles.length} ANGLES`
-                  : `${preaimRoute.angles.length} 架点`}
+                  ? `${preaimAngles.length} ANGLES`
+                  : `${preaimAngles.length} 架点`}
             </span>
           </div>
 
@@ -438,7 +430,7 @@ export const RightSidebar = React.memo(function RightSidebar({
                 color: 'var(--text-primary)',
               }}
             >
-              {PREAIM_MAPS.map((m) => (
+              {PREAIM_MAP_CATALOG.map((m) => (
                 <option key={m.id} value={m.id}>
                   {isEn ? `${m.nameEn} (${m.regionEn})` : `${m.nameZh} · ${m.nameEn}`}
                 </option>
@@ -502,6 +494,7 @@ export const RightSidebar = React.memo(function RightSidebar({
                   key={r.id}
                   type="button"
                   onClick={() => onSelectPreaimRoute?.(r.id)}
+                  title={preaimTeaching ? (isEn ? r.descEn : r.descZh) : undefined}
                   className="flex w-full cursor-pointer flex-col items-start gap-0.5 rounded-lg border px-2.5 py-1.5 text-left transition-colors"
                   style={
                     selected
@@ -521,15 +514,15 @@ export const RightSidebar = React.memo(function RightSidebar({
                     <span className="truncate">{isEn ? r.nameEn : r.nameZh}</span>
                     <span className="font-mono-num shrink-0 text-[9.5px] opacity-80">
                       {preaimSpawnMode === 'random'
-                        ? `${Math.max(3, Math.round(r.angles.length * 0.6))}/${r.angles.length}`
-                        : r.angles.length}
+                        ? `${Math.max(3, Math.round(r.angleCount * 0.6))}/${r.angleCount}`
+                        : r.angleCount}
                     </span>
                   </div>
                   <div
                     className="w-full truncate text-[9.5px]"
                     style={{ color: 'var(--text-muted)' }}
                   >
-                    {isEn ? r.calloutEn : r.calloutZh}
+                    {r.angles.map((a) => (isEn ? a.calloutEn : a.calloutZh)).join(' → ')}
                   </div>
                 </button>
               );
@@ -778,13 +771,7 @@ export const RightSidebar = React.memo(function RightSidebar({
       )}
 
       {/* QUICK TWEAK card */}
-      <section
-        className="flex flex-col gap-2.5 rounded-xl border p-3"
-        style={{
-          backgroundColor: 'var(--bg-card)',
-          borderColor: 'var(--border-main)',
-        }}
-      >
+      <section className="oa-chamfer-card flex flex-col gap-2.5 p-3">
         <div className="flex items-center justify-between gap-2">
           <div>
             <div
@@ -1108,7 +1095,7 @@ export const RightSidebar = React.memo(function RightSidebar({
                   ? {
                       backgroundColor: 'var(--accent-red)',
                       borderColor: 'var(--accent-red)',
-                      color: '#FFFFFF',
+                      color: 'var(--on-accent)',
                     }
                   : {
                       backgroundColor: 'var(--bg-card)',
@@ -1251,13 +1238,7 @@ export const RightSidebar = React.memo(function RightSidebar({
       </section>
 
       {/* PERIPHERALS profile card */}
-      <section
-        className="flex flex-col gap-2 rounded-xl border p-3"
-        style={{
-          backgroundColor: 'var(--bg-card)',
-          borderColor: 'var(--border-main)',
-        }}
-      >
+      <section className="oa-chamfer-card flex flex-col gap-2 p-3">
         <div className="flex items-baseline justify-between gap-2">
           <div className="flex items-baseline gap-1.5">
             <span
@@ -1351,13 +1332,7 @@ export const RightSidebar = React.memo(function RightSidebar({
       </section>
 
       {/* Local data & backup compact footer card */}
-      <section
-        className="mt-auto flex flex-col gap-2 rounded-xl border p-3"
-        style={{
-          backgroundColor: 'var(--bg-card)',
-          borderColor: 'var(--border-main)',
-        }}
-      >
+      <section className="oa-chamfer-card mt-auto flex flex-col gap-2 p-3">
         <div className="text-[11px] font-bold" style={{ color: 'var(--text-primary)' }}>
           {tr(lang, 'right.dataBackup')}
         </div>

@@ -1,17 +1,29 @@
-import { DEFAULT_SETTINGS } from './defaults';
+import { DEFAULT_SETTINGS, WEAPON_SPECS } from './defaults';
+import { normalizeAppLanguage } from './keyLabels';
+import { BUILTIN_PLAYLISTS } from './playlists';
 import {
   DEFAULT_PREAIM_ROUTE_ID,
-  isPreaimRouteId,
+  isValidPreaimRouteId,
+  type CustomPreaimAngleInput,
   type CustomPreaimRouteOverlay,
   type PreaimRouteId,
-} from './preaimMaps';
+  type PreaimStance,
+  type PreaimThreatLevel,
+} from './preaimTypes';
+import { BUILTIN_SCENARIOS } from './scenarios';
+import { sanitizeSharedScenario } from './share';
+import { isUiThemeId, type UiThemeScenePreset } from './themes';
 import type {
   AppSettings,
+  CombatScenarioMechanic,
   CustomAudioMap,
+  PlaylistItem,
+  PlaylistTier,
   QuickTweak,
   RunTelemetry,
   ScenarioConfig,
   TrainingPlaylist,
+  WeaponId,
 } from './types';
 
 const KEYS = {
@@ -125,15 +137,79 @@ export function compactHistoryRuns(
   });
 }
 
+/** Every range color a theme drives. Toggles and outline thickness stay user-owned under any theme. */
+const SCENE_COLOR_KEYS: ReadonlyArray<keyof UiThemeScenePreset> = [
+  'floorColor',
+  'wallColor',
+  'skyColor',
+  'gridColor',
+  'crossLineColor',
+  'targetColor',
+  'targetHitColor',
+  'botOutlineColor',
+];
+
+/** True when a persisted scene holds at least one range color that differs from the defaults. */
+function hasCustomizedScene(rawScene: unknown): boolean {
+  if (!isPlainObject(rawScene)) return false;
+  return SCENE_COLOR_KEYS.some((key) => {
+    const value = rawScene[key];
+    // `deepMerge` discards values of another type, so they never reached the user's range.
+    if (typeof value !== 'string') return false;
+    return value.toLowerCase() !== DEFAULT_SETTINGS.scene[key].toLowerCase();
+  });
+}
+
+/**
+ * One-time v6 -> v7 theme migration. `raw` is the persisted JSON before defaults are merged in;
+ * afterwards a missing field can no longer be told apart from a saved one.
+ *
+ * v6 persisted `uiTheme: 'light'` for everybody on first mount, so it is not a deliberate choice,
+ * unless the user also tuned the range colors to go with it.
+ * Once `themeSchemaVersion` is stamped, an explicit switch back to `'light'` is respected.
+ */
+function migrateThemeSettings(raw: unknown, merged: AppSettings): void {
+  if (!isPlainObject(raw)) return;
+  const rawDisplay = isPlainObject(raw.display) ? raw.display : {};
+  if (rawDisplay.themeSchemaVersion === DEFAULT_SETTINGS.display.themeSchemaVersion) return;
+
+  const customizedColors = hasCustomizedScene(raw.scene);
+  merged.display.syncSceneWithTheme = !customizedColors;
+  if (
+    rawDisplay.uiTheme === undefined ||
+    (rawDisplay.uiTheme === 'light' && !customizedColors)
+  ) {
+    merged.display.uiTheme = DEFAULT_SETTINGS.display.uiTheme;
+  }
+  merged.display.themeSchemaVersion = DEFAULT_SETTINGS.display.themeSchemaVersion;
+}
+
+/** Turns untrusted persisted or imported settings JSON into complete, valid v7 settings. */
+function hydrateSettings(raw: unknown): AppSettings {
+  const merged = deepMerge(
+    DEFAULT_SETTINGS as unknown as Record<string, unknown>,
+    raw,
+  ) as unknown as AppSettings;
+  migrateThemeSettings(raw, merged);
+  return sanitizeMergedSettings(merged);
+}
+
+function isPreaimThreatLevel(value: unknown): value is PreaimThreatLevel {
+  return value === 'off' || value === 'normal' || value === 'hard' || value === 'radiant';
+}
+
 function sanitizeMergedSettings(settings: AppSettings): AppSettings {
-  if (!isPreaimRouteId(settings.training.preaimRouteId)) {
+  settings.display.language = normalizeAppLanguage(settings.display.language);
+  if (!isUiThemeId(settings.display.uiTheme)) {
+    settings.display.uiTheme = DEFAULT_SETTINGS.display.uiTheme;
+  }
+  if (!isValidPreaimRouteId(settings.training.preaimRouteId)) {
     settings.training.preaimRouteId = DEFAULT_PREAIM_ROUTE_ID;
   }
   if (settings.training.preaimSpawnMode !== 'full' && settings.training.preaimSpawnMode !== 'random') {
     settings.training.preaimSpawnMode = 'full';
   }
-  const threat = settings.training.preaimThreatLevel;
-  if (threat !== 'off' && threat !== 'normal' && threat !== 'hard' && threat !== 'radiant') {
+  if (!isPreaimThreatLevel(settings.training.preaimThreatLevel)) {
     settings.training.preaimThreatLevel = 'off';
   }
   const ads = settings.controls.adsMode;
@@ -144,12 +220,7 @@ function sanitizeMergedSettings(settings: AppSettings): AppSettings {
 }
 
 export function loadSettings(): AppSettings {
-  const saved = readJson<unknown>(KEYS.settings, null);
-  const merged = deepMerge(
-    DEFAULT_SETTINGS as unknown as Record<string, unknown>,
-    saved,
-  ) as unknown as AppSettings;
-  return sanitizeMergedSettings(merged);
+  return hydrateSettings(readJson<unknown>(KEYS.settings, null));
 }
 
 export function saveSettings(settings: AppSettings): StorageWriteResult {
@@ -206,33 +277,181 @@ export function saveHistory(runs: RunTelemetry[]): StorageWriteResult {
   return first;
 }
 
+const COMBAT_MECHANICS: Record<CombatScenarioMechanic, true> = {
+  entry_dash: true,
+  spray_transfer: true,
+  double_swing: true,
+  audio_hold: true,
+  smoke_edge: true,
+};
+
+/**
+ * Returns a function that gives every custom entry of `list` an id of its own. Lookups search the
+ * built-in catalog first, so an entry that reuses a built-in id could be listed but never launched.
+ * Only the colliding entry is renamed, always to the same id for the same list, and never to an id
+ * that another entry of the list already carries.
+ */
+function createUniqueIds(
+  builtIns: ReadonlyArray<{ id: string }>,
+  list: readonly unknown[],
+): (id: string) => string {
+  const reservedIds = new Set(builtIns.map((entry) => entry.id));
+  const listedIds = new Set(list.map((raw) => (isPlainObject(raw) ? raw.id : undefined)));
+  return (id) => {
+    let uniqueId = id;
+    if (reservedIds.has(id)) {
+      uniqueId = `custom-${id}`;
+      for (let suffix = 2; reservedIds.has(uniqueId) || listedIds.has(uniqueId); suffix++) {
+        uniqueId = `custom-${id}-${suffix}`;
+      }
+    }
+    reservedIds.add(uniqueId);
+    return uniqueId;
+  };
+}
+
+/**
+ * Turns untrusted persisted or imported drills into complete ones. Gameplay fields go through the
+ * share-code validator, whose ranges cover everything the editor can produce. What that validator
+ * drops or shortens for links is restored, so a saved drill survives the round trip unchanged.
+ */
+function sanitizeCustomScenarios(list: readonly unknown[]): ScenarioConfig[] {
+  const uniqueId = createUniqueIds(BUILTIN_SCENARIOS, list);
+  const scenarios: ScenarioConfig[] = [];
+  for (const raw of list) {
+    if (!isPlainObject(raw) || !isNonEmptyText(raw.id) || !isNonEmptyText(raw.name)) continue;
+    const valid = sanitizeSharedScenario(raw);
+    if (!valid) continue;
+    const scenario: ScenarioConfig = {
+      ...valid,
+      id: uniqueId(raw.id),
+      name: raw.name,
+      subtitle: typeof raw.subtitle === 'string' ? raw.subtitle : '',
+      description: typeof raw.description === 'string' ? raw.description : '',
+      // Copies of `al-detection` keep its 0.4 m wide spawn area, which links round up to 1 m.
+      spawnWidth: clampFinite(raw.spawnWidth, 0, 28, valid.spawnWidth),
+      builtIn: false,
+    };
+    if (isKeyOf(COMBAT_MECHANICS, raw.combatMechanic)) scenario.combatMechanic = raw.combatMechanic;
+    scenarios.push(scenario);
+  }
+  return scenarios;
+}
+
 export function loadCustomScenarios(): ScenarioConfig[] {
   const list = readJson<unknown>(KEYS.customScenarios, []);
-  if (!Array.isArray(list)) return [];
-  return list
-    .filter(
-      (s): s is ScenarioConfig =>
-        isPlainObject(s) && typeof s.id === 'string' && typeof s.name === 'string',
-    )
-    .map((s) => ({ ...s, builtIn: false }));
+  return Array.isArray(list) ? sanitizeCustomScenarios(list) : [];
 }
 
 export function saveCustomScenarios(scenarios: ScenarioConfig[]): StorageWriteResult {
   return writeJson(KEYS.customScenarios, scenarios);
 }
 
+function clampFinite(value: unknown, min: number, max: number, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.max(min, Math.min(max, value));
+}
+
+function isNonEmptyText(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() !== '';
+}
+
+/** Own keys only, so `constructor` and other `Object.prototype` members are rejected. */
+function isKeyOf<K extends string>(record: Readonly<Record<K, unknown>>, value: unknown): value is K {
+  return typeof value === 'string' && Object.hasOwn(record, value);
+}
+
+function isPositiveInteger(value: unknown): value is number {
+  return Number.isInteger(value) && (value as number) >= 1;
+}
+
+/** Copies known, valid fields one by one; an invalid optional field falls back to "not set". */
+function sanitizePlaylistItems(rawItems: readonly unknown[]): PlaylistItem[] {
+  const items: PlaylistItem[] = [];
+  for (const raw of rawItems) {
+    if (!isPlainObject(raw)) continue;
+    if (!isNonEmptyText(raw.scenarioId)) continue;
+    const item: PlaylistItem = {
+      scenarioId: raw.scenarioId,
+      durationSec: clampFinite(raw.durationSec, 5, 600, 45),
+      reps: Math.round(clampFinite(raw.reps, 1, 20, 1)),
+    };
+    // An unknown route has no map pack to load; the step then uses the player's current route.
+    if (isValidPreaimRouteId(raw.preaimRouteId)) item.preaimRouteId = raw.preaimRouteId;
+    if (raw.preaimSpawnMode === 'full' || raw.preaimSpawnMode === 'random') {
+      item.preaimSpawnMode = raw.preaimSpawnMode;
+    }
+    if (isPreaimThreatLevel(raw.preaimThreatLevel)) item.preaimThreatLevel = raw.preaimThreatLevel;
+    if (isKeyOf<WeaponId>(WEAPON_SPECS, raw.weaponOverride)) {
+      item.weaponOverride = raw.weaponOverride;
+    }
+    if (typeof raw.flashEnabledOverride === 'boolean') {
+      item.flashEnabledOverride = raw.flashEnabledOverride;
+    }
+    if (isPositiveInteger(raw.goalReps)) item.goalReps = raw.goalReps;
+    if (isPositiveInteger(raw.goalKills)) item.goalKills = raw.goalKills;
+    if (typeof raw.noteZh === 'string') item.noteZh = raw.noteZh;
+    if (typeof raw.noteEn === 'string') item.noteEn = raw.noteEn;
+    items.push(item);
+  }
+  return items;
+}
+
+const PLAYLIST_TIERS: Record<PlaylistTier, true> = {
+  beginner: true,
+  intermediate: true,
+  advanced: true,
+  aimlab: true,
+  specialty: true,
+};
+
+const PLAYLIST_ILLUSTRATIONS: Record<TrainingPlaylist['illustration'], true> = {
+  comprehensive: true,
+  numbers: true,
+  warmup: true,
+  precision: true,
+  switching: true,
+  reaction: true,
+  strafe: true,
+  tracking: true,
+  sniper: true,
+  headshot: true,
+  iso: true,
+};
+
+/**
+ * Turns untrusted playlists from storage, a backup or a shared file into complete ones. Drops
+ * malformed items, and playlists left without any playable item.
+ */
+export function sanitizeCustomPlaylists(list: readonly unknown[]): TrainingPlaylist[] {
+  const uniqueId = createUniqueIds(BUILTIN_PLAYLISTS, list);
+  const playlists: TrainingPlaylist[] = [];
+  for (const raw of list) {
+    if (!isPlainObject(raw) || !isNonEmptyText(raw.id) || !isNonEmptyText(raw.name)) continue;
+    if (!Array.isArray(raw.items)) continue;
+    const items = sanitizePlaylistItems(raw.items);
+    if (items.length === 0) continue;
+    const playlist: TrainingPlaylist = {
+      id: uniqueId(raw.id),
+      name: raw.name,
+      subtitle: typeof raw.subtitle === 'string' ? raw.subtitle : '',
+      description: typeof raw.description === 'string' ? raw.description : '',
+      illustration: isKeyOf(PLAYLIST_ILLUSTRATIONS, raw.illustration)
+        ? raw.illustration
+        : 'comprehensive',
+      builtIn: false,
+      items,
+    };
+    if (isKeyOf(PLAYLIST_TIERS, raw.tier)) playlist.tier = raw.tier;
+    if (typeof raw.rankHint === 'string') playlist.rankHint = raw.rankHint;
+    playlists.push(playlist);
+  }
+  return playlists;
+}
+
 export function loadCustomPlaylists(): TrainingPlaylist[] {
   const list = readJson<unknown>(KEYS.customPlaylists, []);
-  if (!Array.isArray(list)) return [];
-  return list
-    .filter(
-      (p): p is TrainingPlaylist =>
-        isPlainObject(p) &&
-        typeof p.id === 'string' &&
-        typeof p.name === 'string' &&
-        Array.isArray(p.items),
-    )
-    .map((p) => ({ ...p, builtIn: false }));
+  return Array.isArray(list) ? sanitizeCustomPlaylists(list) : [];
 }
 
 export function saveCustomPlaylists(playlists: TrainingPlaylist[]): StorageWriteResult {
@@ -398,43 +617,23 @@ export function validateAndParseFullBackup(raw: string): BackupParseResult {
     : [];
 
   const safeScenarios = Array.isArray(parsed.customScenarios)
-    ? parsed.customScenarios
-        .filter(
-          (s): s is ScenarioConfig =>
-            isPlainObject(s) && typeof s.id === 'string' && typeof s.name === 'string',
-        )
-        .map((s) => ({ ...s, builtIn: false }))
+    ? sanitizeCustomScenarios(parsed.customScenarios)
     : [];
 
   const safePlaylists = Array.isArray(parsed.customPlaylists)
-    ? parsed.customPlaylists
-        .filter(
-          (p): p is TrainingPlaylist =>
-            isPlainObject(p) &&
-            typeof p.id === 'string' &&
-            typeof p.name === 'string' &&
-            Array.isArray(p.items),
-        )
-        .map((p) => ({ ...p, builtIn: false }))
+    ? sanitizeCustomPlaylists(parsed.customPlaylists)
     : [];
 
   const safeFavorites = Array.isArray(parsed.favorites)
     ? parsed.favorites.filter((x): x is string => typeof x === 'string')
     : [];
 
-  const mergedSettings = sanitizeMergedSettings(
-    deepMerge(
-      DEFAULT_SETTINGS as unknown as Record<string, unknown>,
-      parsed.settings,
-    ) as unknown as AppSettings,
-  );
-
   return {
     bundle: {
       version: 1,
       exportedAt:
         typeof parsed.exportedAt === 'string' ? parsed.exportedAt : new Date().toISOString(),
-      settings: mergedSettings,
+      settings: hydrateSettings(parsed.settings),
       history: safeHistory,
       customScenarios: safeScenarios,
       customPlaylists: safePlaylists,
@@ -447,14 +646,58 @@ export function parseFullBackup(raw: string): FullBackupBundle | null {
   return validateAndParseFullBackup(raw).bundle;
 }
 
+function toFiniteVec3(value: unknown): [number, number, number] | null {
+  if (!Array.isArray(value) || value.length !== 3) return null;
+  const [x, y, z] = value as unknown[];
+  return Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)
+    ? [x as number, y as number, z as number]
+    : null;
+}
+
+function isPreaimStance(value: unknown): value is PreaimStance {
+  return value === 'standing' || value === 'crouch' || value === 'head_glitch';
+}
+
+function nonEmptyText(value: unknown, fallback: string): string {
+  return (typeof value === 'string' && value.trim()) || fallback;
+}
+
+/** Keeps only angles that can be turned into route geometry without throwing. */
+function sanitizeCustomPreaimAngles(rawAngles: readonly unknown[]): CustomPreaimAngleInput[] {
+  const angles: CustomPreaimAngleInput[] = [];
+  for (const raw of rawAngles) {
+    if (!isPlainObject(raw) || !isPreaimStance(raw.stance)) continue;
+    const position = toFiniteVec3(raw.position);
+    const safePos = toFiniteVec3(raw.safePos);
+    const peekPos = toFiniteVec3(raw.peekPos);
+    if (!position || !safePos || !peekPos) continue;
+    const order = angles.length + 1;
+    angles.push({
+      calloutZh: nonEmptyText(raw.calloutZh, `自定义架点 ${order}`),
+      calloutEn: nonEmptyText(raw.calloutEn, `Custom Hold ${order}`),
+      stance: raw.stance,
+      position,
+      safePos,
+      peekPos,
+    });
+  }
+  return angles;
+}
+
 export function loadCustomPreaimOverlays(): Partial<Record<PreaimRouteId, CustomPreaimRouteOverlay>> {
   const raw = readJson<unknown>(KEYS.customPreaim, {});
   if (!isPlainObject(raw)) return {};
   const out: Partial<Record<PreaimRouteId, CustomPreaimRouteOverlay>> = {};
   for (const [k, v] of Object.entries(raw)) {
-    if (!isPreaimRouteId(k) || !isPlainObject(v) || !Array.isArray(v.angles)) continue;
-    if (v.angles.length === 0) continue;
-    out[k] = v as unknown as CustomPreaimRouteOverlay;
+    if (!isValidPreaimRouteId(k) || !isPlainObject(v) || !Array.isArray(v.angles)) continue;
+    const angles = sanitizeCustomPreaimAngles(v.angles);
+    if (angles.length === 0) continue;
+    out[k] = {
+      routeId: k,
+      name: nonEmptyText(v.name, `${k} Custom`),
+      angles,
+      updatedAt: clampFinite(v.updatedAt, 0, Number.MAX_SAFE_INTEGER, 0),
+    };
   }
   return out;
 }

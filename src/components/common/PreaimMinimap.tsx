@@ -7,7 +7,7 @@ import {
   PREAIM_STEP_UP_HEIGHT,
   type PreaimDefenderAngle,
   type PreaimMapRoute,
-} from '../../core/preaimMaps';
+} from '../../core/preaimTypes';
 import type { AppLanguage, LivePreaimHudState } from '../../core/types';
 
 export interface MinimapProps {
@@ -413,7 +413,45 @@ export function drawPreaimMinimap(
   dot(x, y, 2.8, '#5EEAD4');
 }
 
-export function PreaimMinimap({
+export interface PreaimMinimapProps extends Omit<MinimapProps, 'route'> {
+  /** `null` while the map pack that owns the selected route is still downloading. */
+  route: PreaimMapRoute | null;
+  /** The pack failed to load; replaces the loading shimmer. */
+  loadFailed?: boolean;
+}
+
+/** Same footprint as the canvas, so the HUD column does not jump when the geometry arrives. */
+const FRAME_CLASS =
+  'size-[148px] shrink-0 rounded-lg border border-white/20 bg-[#0D1520] shadow-lg xl:size-[176px]';
+
+export function PreaimMinimap({ route, loadFailed = false, ...props }: PreaimMinimapProps) {
+  if (route) return <MinimapCanvas route={route} {...props} />;
+  const isEn = props.lang === 'en-US';
+  return (
+    <div
+      role="status"
+      data-testid="preaim-minimap-loading"
+      className={`${FRAME_CLASS} flex flex-col items-center justify-center gap-2 px-3 text-center`}
+    >
+      <span
+        className={`size-12 rounded-full border border-dashed border-teal-300/50 ${
+          loadFailed ? 'opacity-40' : 'animate-pulse'
+        }`}
+      />
+      <span className="text-[10.5px] font-semibold text-slate-300">
+        {loadFailed
+          ? isEn
+            ? '3D sector unavailable'
+            : '3D 扇区加载失败'
+          : isEn
+            ? 'Loading 3D Sector...'
+            : '正在加载 3D 扇区...'}
+      </span>
+    </div>
+  );
+}
+
+function MinimapCanvas({
   route,
   lang,
   teachingMode,
@@ -456,7 +494,7 @@ export function PreaimMinimap({
             : '点击小地图编号圆点直接从该架点定点起练'
           : undefined
       }
-      className={`block size-[148px] shrink-0 rounded-lg border border-white/20 bg-[#101923]/85 shadow-lg backdrop-blur-sm xl:size-[176px] ${
+      className={`block ${FRAME_CLASS} ${
         onSelectCheckpoint ? 'pointer-events-auto cursor-pointer' : ''
       }`}
     >

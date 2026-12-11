@@ -844,8 +844,8 @@ function RankCardModalInner({
       <button
         type="button"
         onClick={() => downloadShareCard(lang, profile, meta)}
-        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold text-white transition-opacity hover:opacity-90"
-        style={{ backgroundColor: 'var(--accent-red)' }}
+        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition-opacity hover:opacity-90"
+        style={{ backgroundColor: 'var(--accent-red)', color: 'var(--on-accent)' }}
       >
         <Download className="h-3.5 w-3.5" />
         {tr(lang, 'rank.exportPng')}

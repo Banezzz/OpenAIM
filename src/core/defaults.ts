@@ -405,7 +405,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   },
   display: {
     language: 'zh-CN',
-    uiTheme: 'light',
+    uiTheme: 'protocol_v',
+    syncSceneWithTheme: true,
+    immersionMode: false,
+    themeSchemaVersion: 2,
     leftHanded: false,
     showViewmodel: true,
     weaponStyle: 'tactical',

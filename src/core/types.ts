@@ -7,6 +7,7 @@ import type {
   PreaimThreatLevel,
 } from './preaimTypes';
 import type { ScopeInputMode } from './sniperScope';
+import type { UiThemeId } from './themes';
 
 export type GameId = 'valorant' | 'cs2' | 'apex' | 'delta' | 'ow2' | 'custom';
 
@@ -207,7 +208,13 @@ export type AppLanguage = 'zh-CN' | 'en-US';
 
 export interface DisplaySettings {
   language: AppLanguage;
-  uiTheme: 'light' | 'dark' | 'cute';
+  uiTheme: UiThemeId;
+  /** Render the range with the active theme's palette instead of `AppSettings.scene`. */
+  syncSceneWithTheme: boolean;
+  /** Hide the surrounding shell so the range fills the window. */
+  immersionMode: boolean;
+  /** Version of the theme fields above; drives the one-time v6 -> v7 settings migration. */
+  themeSchemaVersion: number;
   leftHanded: boolean;
   showViewmodel: boolean;
   weaponStyle: WeaponVisualStyle;
@@ -511,6 +518,11 @@ export interface EngineRunOverrides {
   flashEnabledOverride?: boolean | null;
   goalReps?: number | null;
   goalKills?: number | null;
+  /**
+   * Blocks the custom angle recorder while the run plays the official angles: its list would start
+   * empty and replace the angles the player saved for the route.
+   */
+  disableCustomPreaimRecorder?: boolean;
 }
 
 export interface PreaimRecorderDraftState {
@@ -596,6 +608,9 @@ export interface LiveHudSnapshot {
   schulteNext?: number;
   preaimLastErrorDeg?: number | null;
   preaimState?: LivePreaimHudState | null;
+  /** True while the selected route's map pack is being imported. */
+  preaimRouteLoading?: boolean;
+  preaimRouteLoadError?: string | null;
   offscreenDir?: 'left' | 'right' | 'behind' | null;
   decisionCueHex?: string | null;
   detectionWaiting?: boolean;
@@ -737,4 +752,6 @@ export type ActiveModal =
   | 'rank_card'
   | 'run_result'
   | 'comprehensive_result'
-  | 'playlist_result';
+  | 'playlist_result'
+  | 'command_palette'
+  | 'theme_studio';

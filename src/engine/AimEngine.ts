@@ -16,11 +16,8 @@ import {
   evaluateOverPeekExposure,
   getDefenderHeadPosition,
   getFloorElevationAt,
-  getPreaimRandomSlotCount,
   getPreaimSupportElevationAt,
-  getPreaimRouteById,
   getPreaimFloorSurface,
-  resolveEffectivePreaimRoute,
   PREAIM_STEP_UP_HEIGHT,
   localCoverBounds,
   minWalkableFloorY,
@@ -29,18 +26,21 @@ import {
   PREAIM_BIOMES,
   PREAIM_PLAYER_RADIUS,
   hasLineOfSight,
-  type PreaimDefenderAngle,
-  type PreaimErrorDecomposition,
-  type PreaimMapRoute,
-  type PreaimSpawnMode,
-} from '../core/preaimMaps';
-import {
   PREAIM_THREAT_REACTION_MS,
   type CustomPreaimAngleInput,
   type PreaimAngleTelemetry,
+  type PreaimDefenderAngle,
+  type PreaimErrorDecomposition,
+  type PreaimMapRoute,
   type PreaimRouteId,
+  type PreaimSpawnMode,
   type PreaimThreatLevel,
 } from '../core/preaimTypes';
+import {
+  getLoadedPreaimRoute,
+  getPreaimRandomSlotCount,
+  resolveEffectiveLoadedPreaimRoute,
+} from '../core/preaimRouteStore';
 import {
   ADAPTIVE_SCALE_DEFAULT,
   createSeededRng,
@@ -74,6 +74,7 @@ import type {
   QuickTweak,
   RunTelemetry,
   ScenarioConfig,
+  SceneSettings,
   SpawnStyle,
   WeaponId,
   WeaponSpec,
@@ -255,6 +256,16 @@ const DEG_TO_RAD = Math.PI / 180;
 const STAND_EYE_Y = 1.58;
 const CROUCH_EYE_Y = 1.08;
 const MAX_PITCH_RAD = 86 * DEG_TO_RAD;
+
+/** English counterparts of `FlashAgentSpec.shortName`. */
+const FLASH_SHORT_NAME_EN: Readonly<Record<FlashAgentType, string>> = {
+  phoenix: 'Phoenix Curveball',
+  breach: 'Breach Flashpoint',
+  yoru: 'Yoru Blindside',
+  skye: 'Skye Guiding Light',
+  kayo: 'KAY/O FLASH/drive',
+  cs2: 'CS2 Flashbang',
+};
 const COUNTER_STRAFE_THRESHOLD = 0.75; // m/s horizontal
 const HUD_EMIT_INTERVAL_MS = 33; // ~30 Hz steady-state updates
 const PLAYER_RADIUS = PREAIM_PLAYER_RADIUS;
@@ -316,10 +327,18 @@ export class AimEngine {
   private readonly webglAvailable: boolean = false;
   private currentAntiAliasing = false;
   private pendingAaRebuild = false;
+  // Drawing buffer dimensions last applied to `renderer`; zero forces the next viewport update to apply
+  private lastViewportW = 0;
+  private lastViewportH = 0;
+  private lastPixelRatio = 0;
   private readonly raycaster = new THREE.Raycaster();
   private resizeObserver: ResizeObserver | null = null;
 
   private settings: AppSettings;
+  /** Scene palette being rendered: `settings.scene`, or a transient Theme Studio hover preview. */
+  private renderScene: SceneSettings;
+  private readonly skyColor = new THREE.Color();
+  private readonly skyFog = new THREE.Fog('#000000', 26, 76);
   private scenario: ScenarioConfig;
   private quickTweak: QuickTweak;
 
@@ -336,9 +355,12 @@ export class AimEngine {
   private preaimCheckpointIndex: number | null = null;
   private preaimFocusAngleIds: string[] | null = null;
   private customPreaimAngles: CustomPreaimAngleInput[] | null = null;
+  private preaimRouteLoading = false;
+  private preaimRouteLoadError: string | null = null;
   private flashEnabledOverride: boolean | null = null;
   private goalRepsOverride: number | null = null;
   private goalKillsOverride: number | null = null;
+  private customPreaimRecorderDisabled = false;
 
   // Cached rendered projection FOV
   private actualHfovDeg = 103;
@@ -375,6 +397,11 @@ export class AimEngine {
   private radPerCountX = 0;
   private radPerCountY = 0;
   private pressedKeys = new Set<string>();
+  /**
+   * Modifier keys that are physically down: `e.ctrlKey` and its siblings do not tell left from right.
+   * Unlike `pressedKeys` this survives a restart, because the player may keep holding crouch.
+   */
+  private heldModifierCodes = new Set<string>();
   private lmbDown = false;
   private rmbDown = false;
   private crouchToggled = false;
@@ -565,6 +592,7 @@ export class AimEngine {
   ) {
     this.container = container;
     this.settings = structuredClone(settings);
+    this.renderScene = this.settings.scene;
     this.scenario = structuredClone(scenario);
     this.quickTweak = normalizeQuickTweak(quickTweak);
     this.callbacks = callbacks;
@@ -583,6 +611,8 @@ export class AimEngine {
     this.tracker = new TrajectoryTracker();
 
     this.scene = new THREE.Scene();
+    this.scene.background = this.skyColor;
+    this.scene.fog = this.skyFog;
     this.camera = new THREE.PerspectiveCamera(70.53, 16 / 9, 0.05, 280);
     this.camera.rotation.order = 'YXZ';
     this.camera.add(this.viewmodel.root);
@@ -720,8 +750,9 @@ export class AimEngine {
     const prevPreaimSpawnMode = this.getEffectivePreaimSpawnMode();
     const prevPreaimThreat = this.getEffectivePreaimThreatLevel();
     this.settings = structuredClone(settings);
+    this.renderScene = this.settings.scene;
     this.audio.updateSettings(this.settings.audio);
-    this.sceneBuilder.updateColors(this.settings.scene);
+    this.sceneBuilder.updateColors(this.renderScene);
 
     if (this.fallbackEl && this.settings.display.language !== prevLanguage) {
       this.fallbackEl.textContent =
@@ -730,6 +761,7 @@ export class AimEngine {
           : '当前环境未启用 WebGL 3D 渲染';
     }
 
+    this.clearPreaimLoadStateOnRouteChange(prevPreaimRouteId);
     if (this.isPreaimCorridorMode()) {
       const nextRouteId = this.getEffectivePreaimRouteId();
       const nextTeaching = Boolean(this.settings.training.preaimTeachingMode);
@@ -760,13 +792,7 @@ export class AimEngine {
     }
 
     this.updateSkyColor();
-
-    for (const t of this.targets) {
-      t.handle.updateSceneStyle(this.settings.scene);
-      if (t.colorOverrideHex !== null) {
-        t.handle.setColorOverride?.(t.colorOverrideHex);
-      }
-    }
+    this.applySceneStyleToTargets();
 
     if (this.settings.display.fpsCap !== prevFpsCap) {
       this.nextRenderTs = 0;
@@ -803,6 +829,37 @@ export class AimEngine {
   }
 
   /**
+   * Live hover preview for Theme Studio. Recolors the arena, sky and current targets only; the next
+   * `updateSettings` (or a preview of the saved palette) ends it.
+   */
+  public previewSceneColors(scene: SceneSettings): void {
+    if (this.disposed) return;
+    this.renderScene = { ...scene };
+    this.sceneBuilder.updateColors(this.renderScene);
+    this.updateSkyColor();
+    this.applySceneStyleToTargets();
+  }
+
+  /** Reports map pack import progress for the selected Pre-Aim route to the HUD. */
+  public setPreaimRouteLoadingState(loading: boolean, error: string | null = null): void {
+    if (this.disposed) return;
+    this.preaimRouteLoading = loading;
+    this.preaimRouteLoadError = error;
+    this.emitHud(true);
+  }
+
+  /** Call once `routeId` is registered in `preaimRouteStore` to swap the waiting shell for its map. */
+  public notifyPreaimRouteLoaded(routeId: PreaimRouteId): void {
+    if (this.disposed) return;
+    this.preaimRouteLoading = false;
+    this.preaimRouteLoadError = null;
+    if (this.isPreaimCorridorMode() && this.getEffectivePreaimRouteId() === routeId) {
+      this.ensurePreaimRouteReady();
+    }
+    this.emitHud(true);
+  }
+
+  /**
    * Updates localized display metadata (`name`, `subtitle`, `description`, `tags`)
    * without resetting the active arena, score, targets, or run overrides.
    */
@@ -822,12 +879,7 @@ export class AimEngine {
     this.quickTweak = normalizeQuickTweak(quickTweak);
 
     if (!this.isPreaimCorridorMode() && this.preaimRecorderDraft.active) {
-      this.preaimRecorderDraft = {
-        active: false,
-        stance: 'standing',
-        botPos: null,
-        safePos: null,
-      };
+      this.resetPreaimRecorderDraft();
     }
 
     if (
@@ -879,6 +931,7 @@ export class AimEngine {
       this.flashEnabledOverride = null;
       this.goalRepsOverride = null;
       this.goalKillsOverride = null;
+      this.customPreaimRecorderDisabled = false;
     } else {
       this.baseSensOverride =
         typeof overrides.baseSens === 'number' && Number.isFinite(overrides.baseSens)
@@ -935,12 +988,15 @@ export class AimEngine {
         overrides.goalKills > 0
           ? Math.floor(overrides.goalKills)
           : null;
+      this.customPreaimRecorderDisabled = Boolean(overrides.disableCustomPreaimRecorder);
     }
+    if (this.customPreaimRecorderDisabled) this.resetPreaimRecorderDraft();
 
     if (this.getEffectivePreaimThreatLevel() === 'off') {
       this.preaimMaxThreatRatio = 0;
     }
 
+    this.clearPreaimLoadStateOnRouteChange(prevRouteId);
     if (this.isPreaimCorridorMode()) {
       const nextRouteId = this.getEffectivePreaimRouteId();
       const nextSpawnMode = this.getEffectivePreaimSpawnMode();
@@ -1016,6 +1072,7 @@ export class AimEngine {
       flashEnabledOverride: this.flashEnabledOverride,
       goalReps: this.goalRepsOverride,
       goalKills: this.goalKillsOverride,
+      disableCustomPreaimRecorder: this.customPreaimRecorderDisabled,
     });
   }
 
@@ -1073,9 +1130,13 @@ export class AimEngine {
 
   public recordCustomPreaimStep(step: 'bot' | 'safe' | 'peek'): CustomPreaimAngleInput | null {
     if (this.disposed || !this.isPreaimCorridorMode()) return null;
+    if (this.customPreaimRecorderDisabled) return null;
     if (this.phase !== 'idle' && this.phase !== 'paused' && this.phase !== 'running') {
       return null;
     }
+    // Poses taken inside the waiting shell have no meaning on the real map
+    const route = this.getActivePreaimRoute();
+    if (!route) return null;
 
     const pos: [number, number, number] = [
       round2(this.playerPos.x),
@@ -1106,8 +1167,7 @@ export class AimEngine {
     }
 
     // step === 'peek': finalize custom angle with sensible fallbacks if botPos or safePos was skipped
-    const baseRoute = getPreaimRouteById(this.getEffectivePreaimRouteId());
-    const bounds = baseRoute.arenaBounds;
+    const bounds = route.arenaBounds;
     const clampX = (x: number) =>
       round2(clamp(x, bounds.xMin + PLAYER_RADIUS, bounds.xMax - PLAYER_RADIUS));
     const clampZ = (z: number) =>
@@ -1118,7 +1178,7 @@ export class AimEngine {
     if (!botPos) {
       const bx = clampX(peekPos[0] - Math.sin(this.yawRad) * 7.5);
       const bz = clampZ(peekPos[2] - Math.cos(this.yawRad) * 7.5);
-      const by = round2(getFloorElevationAt(baseRoute, bx, bz, peekPos[1]));
+      const by = round2(getFloorElevationAt(route, bx, bz, peekPos[1]));
       botPos = [bx, by, bz];
     }
 
@@ -1131,7 +1191,7 @@ export class AimEngine {
       const latZ = len > 1e-4 ? toBotX / len : -Math.sin(this.yawRad);
       const sx = clampX(peekPos[0] - latX * 1.15);
       const sz = clampZ(peekPos[2] - latZ * 1.15);
-      const sy = round2(getFloorElevationAt(baseRoute, sx, sz, peekPos[1]));
+      const sy = round2(getFloorElevationAt(route, sx, sz, peekPos[1]));
       safePos = [sx, sy, sz];
     }
 
@@ -1162,8 +1222,17 @@ export class AimEngine {
     return created;
   }
 
+  private resetPreaimRecorderDraft(): void {
+    this.preaimRecorderDraft = {
+      active: false,
+      stance: 'standing',
+      botPos: null,
+      safePos: null,
+    };
+  }
+
   public togglePreaimRecorder(active?: boolean): void {
-    if (this.disposed) return;
+    if (this.disposed || this.customPreaimRecorderDisabled) return;
     const next = typeof active === 'boolean' ? active : !this.preaimRecorderDraft.active;
     this.preaimRecorderDraft = {
       active: next,
@@ -1285,6 +1354,7 @@ export class AimEngine {
 
   public start(): void {
     if (this.disposed) return;
+    if (this.isPreaimCorridorMode() && !this.ensurePreaimRouteReady()) return;
     this.audio.unlock();
     this.beginNewRun();
     this.requestPointerLock();
@@ -1317,6 +1387,7 @@ export class AimEngine {
 
   public restart(): void {
     if (this.disposed) return;
+    if (this.isPreaimCorridorMode() && !this.ensurePreaimRouteReady()) return;
     this.audio.unlock();
     this.beginNewRun();
     this.requestPointerLock();
@@ -1324,6 +1395,7 @@ export class AimEngine {
 
   public stopToIdle(): void {
     if (this.disposed) return;
+    this.heldModifierCodes.clear();
     this.exitPointerLockSafely();
     this.enterIdlePreview();
   }
@@ -1357,6 +1429,8 @@ export class AimEngine {
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.pressedKeys.clear();
+    this.heldModifierCodes.clear();
 
     if (this.rafId !== null) {
       window.cancelAnimationFrame(this.rafId);
@@ -1471,6 +1545,9 @@ export class AimEngine {
     this.canvas = nextRenderer.domElement;
     this.currentAntiAliasing = nextAA;
     this.pendingAaRebuild = false;
+    this.lastViewportW = 0;
+    this.lastViewportH = 0;
+    this.lastPixelRatio = 0;
 
     if (this.fallbackEl && this.fallbackEl.parentElement === this.container) {
       this.container.insertBefore(this.canvas, this.fallbackEl);
@@ -1787,7 +1864,8 @@ export class AimEngine {
     return this.scenario.arena === 'preaim_corridor';
   }
 
-  private getActivePreaimRoute(): PreaimMapRoute {
+  /** Geometry being played; null while the selected route's map pack is not loaded. */
+  private getActivePreaimRoute(): PreaimMapRoute | null {
     return this.sceneBuilder.getActivePreaimRoute();
   }
 
@@ -1806,14 +1884,38 @@ export class AimEngine {
     return 'off';
   }
 
-  private buildEffectivePreaimRoute(): PreaimMapRoute {
-    return resolveEffectivePreaimRoute(
+  private buildEffectivePreaimRoute(): PreaimMapRoute | null {
+    return resolveEffectiveLoadedPreaimRoute(
       this.getEffectivePreaimRouteId(),
       this.customPreaimAngles,
     );
   }
 
+  /** Load progress describes one route, so it must not outlive a switch to another. */
+  private clearPreaimLoadStateOnRouteChange(previousRouteId: PreaimRouteId): void {
+    if (this.getEffectivePreaimRouteId() === previousRouteId) return;
+    this.preaimRouteLoading = false;
+    this.preaimRouteLoadError = null;
+  }
+
+  /**
+   * Returns false while the selected route is not loaded. Builds its map when the pack arrived after
+   * the waiting shell was shown, including through a background prefetch that nobody announced.
+   */
+  private ensurePreaimRouteReady(): boolean {
+    const routeId = this.getEffectivePreaimRouteId();
+    if (getLoadedPreaimRoute(routeId) === null) return false;
+    if (this.getActivePreaimRoute()?.id !== routeId) {
+      this.refreshPreaimRouteAndTargets(
+        this.phase === 'idle',
+        this.preaimRecorderDraft?.active ?? false,
+      );
+    }
+    return true;
+  }
+
   private refreshPreaimRouteAndTargets(forIdle: boolean, preservePlayer: boolean): void {
+    const previousRouteId = this.getActivePreaimRoute()?.id;
     const nextRoute = this.buildEffectivePreaimRoute();
     this.preaimActiveAngles = [];
     this.preaimClearedAngleIds.clear();
@@ -1828,13 +1930,21 @@ export class AimEngine {
     this.preaimMaxThreatRatio = 0;
     this.sceneBuilder.setPreaimRoute(
       nextRoute,
-      this.settings.scene,
-      this.buildPreaimTeachingOptions(nextRoute),
+      this.renderScene,
+      nextRoute ? this.buildPreaimTeachingOptions(nextRoute) : undefined,
     );
-    if (!preservePlayer) {
+    this.updateSkyColor();
+    if (!nextRoute && this.phase !== 'idle' && this.phase !== 'finished') {
+      // A run cannot continue, or be scored, without the geometry of its route
+      this.stopToIdle();
+      return;
+    }
+    // A pose is only meaningful on the map it was taken on
+    const keepPlayer = preservePlayer && nextRoute !== null && nextRoute.id === previousRouteId;
+    if (!keepPlayer) {
       this.resetPlayerTransform(forIdle);
     }
-    this.spawnPreaimRouteTargets(forIdle, preservePlayer);
+    this.spawnPreaimRouteTargets(forIdle, keepPlayer);
     this.applyCameraTransform(forIdle && !this.preaimRecorderDraft.active ? this.idleTimeSec : 0);
   }
 
@@ -1905,8 +2015,9 @@ export class AimEngine {
   }
 
   private getActivePreaimAngles(
-    route: PreaimMapRoute = this.getActivePreaimRoute(),
+    route: PreaimMapRoute | null = this.getActivePreaimRoute(),
   ): readonly PreaimDefenderAngle[] {
+    if (!route) return [];
     if (
       this.preaimActiveAngles.length > 0 &&
       route.angles.some((a) => a.id === this.preaimActiveAngles[0].id)
@@ -1916,7 +2027,7 @@ export class AimEngine {
     return route.angles;
   }
 
-  private buildPreaimTeachingOptions(route: PreaimMapRoute = this.getActivePreaimRoute()): {
+  private buildPreaimTeachingOptions(route: PreaimMapRoute): {
     teachingMode: boolean;
     activeWaypointIdx: number;
     nextAngleId: string | null;
@@ -1940,8 +2051,9 @@ export class AimEngine {
   }
 
   private syncPreaimTeachingState(): void {
-    if (!this.isPreaimCorridorMode()) return;
-    this.sceneBuilder.updatePreaimTeachingState(this.buildPreaimTeachingOptions());
+    const route = this.isPreaimCorridorMode() ? this.getActivePreaimRoute() : null;
+    if (!route) return;
+    this.sceneBuilder.updatePreaimTeachingState(this.buildPreaimTeachingOptions(route));
   }
 
   private recordPreaimDecomposition(
@@ -1979,11 +2091,14 @@ export class AimEngine {
       this.preaimClearedAngleIds.clear();
       this.preaimActiveWaypointIdx = 0;
       this.preaimReachedWaypointIdx = 0;
-      this.sceneBuilder.configurePreaimRoute(route, this.buildPreaimTeachingOptions(route));
+      this.sceneBuilder.configurePreaimRoute(
+        route,
+        route ? this.buildPreaimTeachingOptions(route) : undefined,
+      );
     }
     this.sceneBuilder.setArena(
       this.scenario.arena,
-      this.settings.scene,
+      this.renderScene,
       this.scenario.combatMechanic,
     );
     this.updateIsoShieldForIdle();
@@ -1991,13 +2106,26 @@ export class AimEngine {
   }
 
   private updateSkyColor(): void {
-    const skyHex = this.sceneBuilder.getSkyColorHex(this.settings.scene);
-    const skyColor = new THREE.Color(skyHex);
-    this.scene.background = skyColor;
+    // Mutate in place: a new Fog object makes three.js re-resolve the program of every fogged material
+    this.skyColor.set(this.sceneBuilder.getSkyColorHex(this.renderScene));
     // Subtle distance fog adds spatial depth without reducing target contrast
-    const biome = this.isPreaimCorridorMode() ? PREAIM_BIOMES[this.sceneBuilder.getActivePreaimRoute().mapId] : null;
-    this.scene.fog = new THREE.Fog(biome?.fogHex ?? skyColor, biome?.fogNear ?? 26,
-      biome?.fogFar ?? (this.scenario.arena === 'iso_duel' ? 62 : 76));
+    const route = this.isPreaimCorridorMode() ? this.getActivePreaimRoute() : null;
+    const biome = route ? PREAIM_BIOMES[route.mapId] : null;
+    this.skyFog.color.set(biome?.fogHex ?? this.skyColor);
+    this.skyFog.near = biome?.fogNear ?? 26;
+    this.skyFog.far = biome?.fogFar ?? (this.scenario.arena === 'iso_duel' ? 62 : 76);
+  }
+
+  private applySceneStyleToTargets(): void {
+    const hitColor = this.getEffectiveHitColor();
+    for (const t of this.targets) {
+      t.handle.updateSceneStyle(this.renderScene);
+      if (t.colorOverrideHex !== null) {
+        t.handle.setColorOverride?.(t.colorOverrideHex);
+      } else if (t.hitFlash > 0) {
+        t.handle.setHitFlash(t.hitFlash, hitColor, this.renderScene.targetColor);
+      }
+    }
   }
 
   private updateIsoShieldForIdle(): void {
@@ -2028,8 +2156,8 @@ export class AimEngine {
 
   private resetPlayerTransform(forIdlePreview: boolean): void {
     const spawnStyle = this.getEffectiveSpawnStyle();
-    if (this.isPreaimCorridorMode()) {
-      const route = this.getActivePreaimRoute();
+    const route = this.isPreaimCorridorMode() ? this.getActivePreaimRoute() : null;
+    if (route) {
       const [sx, sy, sz, syawRad] = route.playerSpawn;
       const floorY = getFloorElevationAt(route, sx, sz, sy);
       this.playerPos.set(sx, floorY, sz);
@@ -2648,8 +2776,23 @@ export class AimEngine {
     this.switchWeaponSlot(next);
   }
 
+  private trackHeldModifiers(e: KeyboardEvent): void {
+    // A key released while another window had the focus never reports its keyup here.
+    for (const [family, held] of [
+      ['Control', e.ctrlKey],
+      ['Alt', e.altKey],
+      ['Meta', e.metaKey],
+    ] as const) {
+      if (held) continue;
+      this.heldModifierCodes.delete(`${family}Left`);
+      this.heldModifierCodes.delete(`${family}Right`);
+    }
+    if (/^(?:Control|Alt|Meta)(?:Left|Right)$/.test(e.code)) this.heldModifierCodes.add(e.code);
+  }
+
   private handleKeyDown(e: KeyboardEvent): void {
     if (this.disposed) return;
+    this.trackHeldModifiers(e);
     if (isEditableTarget(e.target)) return;
 
     const binds = this.settings.controls.keybinds;
@@ -2657,8 +2800,45 @@ export class AimEngine {
     const dialogOpen =
       typeof document !== 'undefined' && Boolean(document.querySelector('[role="dialog"]'));
 
+    const recorderFreeRoam =
+      this.phase === 'idle' && this.isPreaimCorridorMode() && this.preaimRecorderDraft.active;
+    const inLiveInputPhase =
+      this.phase === 'running' || this.phase === 'countdown' || recorderFreeRoam;
+
+    // Ctrl is the default crouch key, so Ctrl+R in a live run must never reload the page: neither
+    // while it auto-repeats nor when Restart is bound to another key.
+    if (
+      (this.phase === 'running' || this.phase === 'countdown') &&
+      code === 'KeyR' &&
+      (e.ctrlKey || e.metaKey)
+    ) {
+      e.preventDefault();
+    }
+
+    // Ctrl/Cmd/Alt chords belong to the shell and the browser. A held modifier is gameplay input only
+    // when it is the pressed bind itself or, while the player can move, one of the movement binds.
+    // Only that exact physical key counts: crouching with the left Ctrl does not free the right one.
+    const movementBinds = inLiveInputPhase
+      ? [binds.forward, binds.backward, binds.left, binds.right, binds.walk, binds.crouch, binds.jump]
+      : [];
+    const isExternalChord = (bind = ''): boolean => {
+      const isExternal = (held: boolean, modifier: 'Control' | 'Meta' | 'Alt'): boolean => {
+        if (!held) return false;
+        const codes = [`${modifier}Left`, `${modifier}Right`].filter((c) =>
+          this.heldModifierCodes.has(c),
+        );
+        // No known key: it went down while the engine was not listening, so it is not crouching either.
+        return codes.length === 0 || codes.some((c) => c !== bind && !movementBinds.includes(c));
+      };
+      return (
+        isExternal(e.ctrlKey, 'Control') ||
+        isExternal(e.metaKey, 'Meta') ||
+        isExternal(e.altKey, 'Alt')
+      );
+    };
+
     // Quick restart shortcut (R)
-    if (code === binds.restart && !e.repeat) {
+    if (code === binds.restart && !e.repeat && !isExternalChord(binds.restart)) {
       if (
         this.phase === 'running' ||
         this.phase === 'countdown' ||
@@ -2673,6 +2853,8 @@ export class AimEngine {
     // Custom Pre-Aim Recorder shortcuts ([B] bot -> [N] safe -> [M] peek) in idle / paused / running
     if (
       this.isPreaimCorridorMode() &&
+      !this.customPreaimRecorderDisabled &&
+      !isExternalChord() &&
       !e.repeat &&
       !dialogOpen &&
       (this.phase === 'idle' || this.phase === 'paused' || this.phase === 'running')
@@ -2694,11 +2876,15 @@ export class AimEngine {
       }
     }
 
-    const recorderFreeRoam =
-      this.phase === 'idle' && this.isPreaimCorridorMode() && this.preaimRecorderDraft.active;
-    if (this.phase !== 'running' && this.phase !== 'countdown' && !recorderFreeRoam) return;
+    if (!inLiveInputPhase) return;
 
-    if (this.phase === 'countdown' && this.clickToStartWaiting && code === 'Space' && !e.repeat) {
+    if (
+      this.phase === 'countdown' &&
+      this.clickToStartWaiting &&
+      code === 'Space' &&
+      !e.repeat &&
+      !isExternalChord('Space')
+    ) {
       e.preventDefault();
       this.clearClickToStartOrb();
       this.enterRunningPhase();
@@ -2726,7 +2912,7 @@ export class AimEngine {
         this.walkToggled = !this.walkToggled;
       }
 
-      if (this.phase === 'running') {
+      if (this.phase === 'running' && !isExternalChord(code)) {
         if (code === binds.primary) {
           this.switchWeaponSlot('primary');
         } else if (code === binds.secondary) {
@@ -2747,10 +2933,12 @@ export class AimEngine {
   }
 
   private handleKeyUp(e: KeyboardEvent): void {
+    this.heldModifierCodes.delete(e.code);
     this.pressedKeys.delete(e.code);
   }
 
   private handleWindowBlur(): void {
+    this.heldModifierCodes.clear();
     this.clearTransientInputs();
   }
 
@@ -2826,10 +3014,19 @@ export class AimEngine {
     this.canvas.style.height = `${cssH}px`;
 
     if (this.renderer) {
-      this.renderer.setPixelRatio(dpr * renderScale);
-      const bufW = stretched ? Math.max(1, Math.round(cssH * targetAspect)) : cssW;
-      const bufH = cssH;
-      this.renderer.setSize(bufW, bufH, false);
+      // Both setters reallocate and clear the drawing buffer, so skip them when nothing changed
+      const targetPixelRatio = dpr * renderScale;
+      if (Math.abs(targetPixelRatio - this.lastPixelRatio) > 1e-4) {
+        this.renderer.setPixelRatio(targetPixelRatio);
+        this.lastPixelRatio = targetPixelRatio;
+      }
+      const w = stretched ? Math.max(1, Math.round(cssH * targetAspect)) : cssW;
+      const h = cssH;
+      if (w !== this.lastViewportW || h !== this.lastViewportH) {
+        this.renderer.setSize(w, h, false);
+        this.lastViewportW = w;
+        this.lastViewportH = h;
+      }
     }
 
     this.camera.aspect = Math.max(0.5, camAspect);
@@ -3228,10 +3425,11 @@ export class AimEngine {
     const targetEyeY = crouched ? CROUCH_EYE_Y : STAND_EYE_Y;
     this.currentEyeY += (targetEyeY - this.currentEyeY) * (1 - Math.exp(-15 * dt));
 
+    const preaimRoute = this.isPreaimCorridorMode() ? this.getActivePreaimRoute() : null;
     if (!moveAllowed) {
       this.playerVel.set(0, 0, 0);
-      this.playerPos.y = this.isPreaimCorridorMode()
-        ? getFloorElevationAt(this.getActivePreaimRoute(), this.playerPos.x, this.playerPos.z, this.playerPos.y)
+      this.playerPos.y = preaimRoute
+        ? getFloorElevationAt(preaimRoute, this.playerPos.x, this.playerPos.z, this.playerPos.y)
         : 0;
       this.playerGrounded = true;
       return 0;
@@ -3307,7 +3505,6 @@ export class AimEngine {
       }
     }
 
-    const preaimRoute = this.isPreaimCorridorMode() ? this.getActivePreaimRoute() : null;
     if (preaimRoute && this.playerPos.y < minWalkableFloorY(preaimRoute) - 2.5) {
       const [x, y, z] = preaimRoute.waypoints[this.preaimReachedWaypointIdx]?.position ?? preaimRoute.playerSpawn;
       this.playerPos.set(x, y, z);
@@ -3553,9 +3750,10 @@ export class AimEngine {
       if (liveMoveErr > 0.18) {
         const excessHoriz = Math.max(0, horizSpeed - COUNTER_STRAFE_THRESHOLD);
         const horizMs = (excessHoriz / 56) * 1000;
-        const supportFloorY = this.isPreaimCorridorMode()
+        const preaimRoute = this.isPreaimCorridorMode() ? this.getActivePreaimRoute() : null;
+        const supportFloorY = preaimRoute
           ? getPreaimSupportElevationAt(
-              this.getActivePreaimRoute(),
+              preaimRoute,
               this.playerPos.x,
               this.playerPos.z,
               this.playerPos.y,
@@ -4235,8 +4433,7 @@ export class AimEngine {
           return;
         }
 
-        const route = this.getActivePreaimRoute();
-        const activeAngles = this.getActivePreaimAngles(route);
+        const activeAngles = this.getActivePreaimAngles();
         if (this.targets.length === 0 || this.preaimClearedAngleIds.size >= activeAngles.length) {
           this.preaimRepsCompleted += 1;
           this.score += 150;
@@ -4746,7 +4943,7 @@ export class AimEngine {
         shape: 'bot',
         radius: effRadius,
         maxHp,
-        sceneSettings: this.settings.scene,
+        sceneSettings: this.renderScene,
         tacticalArmor: true,
       });
       const initialGroupScale = handle.group.scale.x || 1;
@@ -4865,7 +5062,7 @@ export class AimEngine {
         shape: 'bot',
         radius: effRadius,
         maxHp,
-        sceneSettings: this.settings.scene,
+        sceneSettings: this.renderScene,
         tacticalArmor: true,
       });
       const initialGroupScale = handle.group.scale.x || 1;
@@ -4978,7 +5175,7 @@ export class AimEngine {
       shape: 'bot',
       radius: effRadius,
       maxHp,
-      sceneSettings: this.settings.scene,
+      sceneSettings: this.renderScene,
       tacticalArmor: true,
     });
     const initialGroupScale = handle.group.scale.x || 1;
@@ -5111,7 +5308,7 @@ export class AimEngine {
       shape: 'bot',
       radius: effRadius,
       maxHp,
-      sceneSettings: this.settings.scene,
+      sceneSettings: this.renderScene,
       crouched: isCrouch,
       tacticalArmor: true,
     });
@@ -5202,6 +5399,10 @@ export class AimEngine {
     this.preaimOverPeekSoundPlayed = false;
     this.preaimOverPeekAngleIds = [];
     this.preaimMaxThreatRatio = 0;
+    if (!route) {
+      this.preaimActiveAngles = [];
+      return;
+    }
 
     const orderedAngles = [...route.angles].sort((a, b) => a.order - b.order);
     let selectedAngles = orderedAngles;
@@ -5285,7 +5486,7 @@ export class AimEngine {
         shape: 'bot',
         radius: 1.0,
         maxHp,
-        sceneSettings: this.settings.scene,
+        sceneSettings: this.renderScene,
         crouched: isCrouch,
         tacticalArmor: true,
       });
@@ -5371,6 +5572,7 @@ export class AimEngine {
 
   private updatePreaimCorridorFrame(dt: number, now: number): void {
     const route = this.getActivePreaimRoute();
+    if (!route) return;
 
     // Advance active floor waypoint chevron as player moves through staging circles or clears angles
     let nextWpIdx = this.preaimActiveWaypointIdx;
@@ -5592,7 +5794,7 @@ export class AimEngine {
       shape: 'sphere',
       radius: effRadius,
       maxHp: 1,
-      sceneSettings: this.settings.scene,
+      sceneSettings: this.renderScene,
     });
     handle.setColorOverride?.(colorHex);
     handle.group.position.set(x, y, z);
@@ -5696,7 +5898,7 @@ export class AimEngine {
         shape: 'grid_number',
         radius: scale,
         maxHp: 1,
-        sceneSettings: this.settings.scene,
+        sceneSettings: this.renderScene,
         gridNumber,
       });
       handle.group.position.set(x, y, z);
@@ -5781,7 +5983,7 @@ export class AimEngine {
       shape: this.scenario.targetShape,
       radius: effRadius,
       maxHp,
-      sceneSettings: this.settings.scene,
+      sceneSettings: this.renderScene,
     });
     const initialGroupScale = handle.group.scale.x || 1;
 
@@ -6390,7 +6592,7 @@ export class AimEngine {
     const halfH = Math.max(0.2, this.scenario.spawnHeight * 0.5);
     const speedMult = clamp(this.quickTweak.speedMultiplier || 1, QUICK_MULT_MIN, QUICK_MULT_MAX);
     const hitColor = this.getEffectiveHitColor();
-    const baseColor = this.settings.scene.targetColor;
+    const baseColor = this.renderScene.targetColor;
     const eye = this.getEyePosition(this.tmpEye);
     const runNow = this.runClockMs;
     const botCounterStrafePause = Boolean(this.scenario.botCounterStrafePause);
@@ -7441,6 +7643,8 @@ export class AimEngine {
     group.add(coreMesh, haloMesh);
     this.flashGroup.add(group);
 
+    const warningLabel =
+      this.settings.display.language === 'en-US' ? FLASH_SHORT_NAME_EN[agent] : spec.shortName;
     this.activeFlash = {
       agent,
       spawnKind: spec.spawnKind,
@@ -7456,13 +7660,13 @@ export class AimEngine {
       elapsed: 0,
       fuseSec,
       bouncePlayed: false,
-      warningLabel: spec.shortName,
+      warningLabel,
       warningColorHex: spec.orbColorHex,
       blindTintHex: spec.blindTintHex,
     };
 
     this.flashWarningDir = this.computeFlashWarningDir(endPos);
-    this.flashWarningLabel = spec.shortName;
+    this.flashWarningLabel = warningLabel;
     this.flashWarningColorHex = spec.orbColorHex;
     const eye = this.getEyePosition(this.tmpEye);
     const throwPan = computeStereoPan(eye, this.yawRad, startPos);
@@ -7584,9 +7788,9 @@ export class AimEngine {
   }
 
   private getEffectiveHitColor(): string {
-    return this.settings.scene.autoComplementaryHit
-      ? computeComplementaryHex(this.settings.scene.targetColor)
-      : this.settings.scene.targetHitColor;
+    return this.renderScene.autoComplementaryHit
+      ? computeComplementaryHex(this.renderScene.targetColor)
+      : this.renderScene.targetHitColor;
   }
 
   private buildHudSnapshot(): LiveHudSnapshot {
@@ -7705,6 +7909,10 @@ export class AimEngine {
       preaimLastErrorDeg:
         this.scenario.measurePreaim || preaimRoute !== null ? this.preaimLastErrorDeg : undefined,
       preaimState,
+      preaimRouteLoading:
+        this.preaimRouteLoading ||
+        (this.isPreaimCorridorMode() && preaimRoute === null && this.preaimRouteLoadError === null),
+      preaimRouteLoadError: this.preaimRouteLoadError,
       offscreenDir:
         this.getEffectiveSpawnStyle() === 'ring_360' ? this.computeRing360OffscreenDir() : null,
       decisionCueHex:

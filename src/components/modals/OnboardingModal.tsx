@@ -4,6 +4,7 @@ import { ArrowRight, Crosshair, Gauge, Mouse } from 'lucide-react';
 import { GAME_PRESETS } from '../../core/defaults';
 import { calcCmPer360, calcEdpi, calcInPer360, getYawForGame } from '../../core/sensitivity';
 import type { AppSettings, GameId } from '../../core/types';
+import { formatGameBadge, formatGameName } from './modalLocale';
 
 export interface OnboardingModalProps {
   open: boolean;
@@ -14,17 +15,29 @@ export interface OnboardingModalProps {
 const GAME_ORDER: GameId[] = ['valorant', 'cs2', 'apex', 'delta', 'ow2', 'custom'];
 const DPI_QUICK_VALUES = [400, 800, 1600, 3200];
 
-function describeCmBand(cm360: number): { label: string; toneClass: string } {
+function describeCmBand(cm360: number, isEn: boolean): { label: string; toneClass: string } {
   if (cm360 >= 55) {
-    return { label: '低敏稳控', toneClass: 'text-[#00B9AA] bg-[var(--accent-teal-soft)]' };
+    return {
+      label: isEn ? 'Low Sens · Stable' : '低敏稳控',
+      toneClass: 'text-[#00B9AA] bg-[var(--accent-teal-soft)]',
+    };
   }
   if (cm360 >= 30) {
-    return { label: '均衡区间', toneClass: 'text-[#00B9AA] bg-[var(--accent-teal-soft)]' };
+    return {
+      label: isEn ? 'Balanced Range' : '均衡区间',
+      toneClass: 'text-[#00B9AA] bg-[var(--accent-teal-soft)]',
+    };
   }
   if (cm360 >= 18) {
-    return { label: '中高敏灵活', toneClass: 'text-[var(--accent-amber)] bg-amber-500/10' };
+    return {
+      label: isEn ? 'Medium-High Sens · Agile' : '中高敏灵活',
+      toneClass: 'text-[var(--accent-amber)] bg-amber-500/10',
+    };
   }
-  return { label: '极高敏', toneClass: 'text-[var(--accent-red)] bg-[var(--accent-red-soft)]' };
+  return {
+    label: isEn ? 'Very High Sens' : '极高敏',
+    toneClass: 'text-[var(--accent-red)] bg-[var(--accent-red-soft)]',
+  };
 }
 
 export function OnboardingModal({
@@ -71,7 +84,7 @@ export function OnboardingModal({
   const cm360 = calcCmPer360(validSens, validDpi, yaw);
   const in360 = calcInPer360(validSens, validDpi, yaw);
   const edpi = calcEdpi(validSens, validDpi);
-  const band = describeCmBand(cm360);
+  const band = describeCmBand(cm360, isEn);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -83,7 +96,7 @@ export function OnboardingModal({
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
-      aria-label="初始化游戏与灵敏度"
+      aria-label={isEn ? 'Game and sensitivity setup' : '初始化游戏与灵敏度'}
     >
       <form
         onSubmit={handleSubmit}
@@ -121,7 +134,7 @@ export function OnboardingModal({
           {/* 2x3 Game Picker Grid */}
           <div className="space-y-2">
             <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-              <span className="font-medium">目标游戏预设</span>
+              <span className="font-medium">{isEn ? 'Target game preset' : '目标游戏预设'}</span>
               <span className="font-mono-num text-[11px] text-[var(--text-muted)]">
                 YAW {yaw.toFixed(4)}°/count · HFOV {selectedGame === 'custom' ? settings.game.customHfov : preset.baseHfov}°
               </span>
@@ -129,6 +142,7 @@ export function OnboardingModal({
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
               {GAME_ORDER.map((id) => {
                 const g = GAME_PRESETS[id];
+                const badge = formatGameBadge(id, isEn);
                 const isActive = selectedGame === id;
                 return (
                   <button
@@ -149,7 +163,7 @@ export function OnboardingModal({
                       >
                         {g.shortName}
                       </span>
-                      {g.badge ? (
+                      {badge ? (
                         <span
                           className={`text-[9px] font-semibold px-1.5 py-0.5 rounded ${
                             isActive
@@ -157,19 +171,19 @@ export function OnboardingModal({
                               : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
                           }`}
                         >
-                          {g.badge}
+                          {badge}
                         </span>
                       ) : isActive ? (
                         <span className="w-2 h-2 rounded-full bg-[#00B9AA] shadow-[0_0_8px_#00B9AA]" />
                       ) : null}
                     </div>
-                    <div className="mt-1 text-sm font-bold leading-snug">{g.name}</div>
+                    <div className="mt-1 text-sm font-bold leading-snug">{formatGameName(id, isEn)}</div>
                     <div
                       className={`mt-1 text-[10px] font-mono-num ${
                         isActive ? 'text-white/60' : 'text-[var(--text-muted)]'
                       }`}
                     >
-                      默认 {g.defaultSens}
+                      {isEn ? 'Default' : '默认'} {g.defaultSens}
                     </div>
                   </button>
                 );
@@ -186,7 +200,9 @@ export function OnboardingModal({
               >
                 <span className="inline-flex items-center gap-1.5">
                   <Gauge className="w-3.5 h-3.5 text-[var(--accent-red)]" />
-                  游戏内灵敏度（{preset.name}）
+                  {isEn
+                    ? `In-game sensitivity (${formatGameName(selectedGame, true)})`
+                    : `游戏内灵敏度（${preset.name}）`}
                 </span>
                 <button
                   type="button"
@@ -198,7 +214,7 @@ export function OnboardingModal({
                   }
                   className="text-[11px] font-normal text-[var(--text-muted)] hover:text-[var(--accent-red)] cursor-pointer"
                 >
-                  重置 {preset.defaultSens}
+                  {isEn ? 'Reset to' : '重置'} {preset.defaultSens}
                 </button>
               </label>
               <input
@@ -217,7 +233,9 @@ export function OnboardingModal({
                 className="w-full px-3 py-2.5 text-2xl font-bold font-mono-num rounded-lg bg-[var(--bg-panel)] border border-[var(--border-strong)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-red)] focus:ring-2 focus:ring-[var(--accent-red-soft)]"
               />
               <p className="text-[11px] text-[var(--text-muted)]">
-                支持最多 3 位小数，不确定可在进入后使用盲测调试器。
+                {isEn
+                  ? 'Up to 3 decimals. Not sure? Use the blind tuner once you are in.'
+                  : '支持最多 3 位小数，不确定可在进入后使用盲测调试器。'}
               </p>
             </div>
 
@@ -228,9 +246,11 @@ export function OnboardingModal({
               >
                 <span className="inline-flex items-center gap-1.5">
                   <Mouse className="w-3.5 h-3.5 text-[var(--accent-teal)]" />
-                  鼠标 DPI
+                  {isEn ? 'Mouse DPI' : '鼠标 DPI'}
                 </span>
-                <span className="text-[11px] font-normal text-[var(--text-muted)]">用于计算 cm/360°</span>
+                <span className="text-[11px] font-normal text-[var(--text-muted)]">
+                  {isEn ? 'Used for cm/360°' : '用于计算 cm/360°'}
+                </span>
               </label>
               <input
                 id="onboarding-dpi-input"
