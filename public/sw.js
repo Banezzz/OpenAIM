@@ -1,4 +1,4 @@
-const CACHE_NAME = 'openaim-static-v1';
+const CACHE_NAME = 'openaim-shell-v7';
 const APP_SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -10,6 +10,7 @@ self.addEventListener('install', (event) => {
   );
 });
 
+// Evicts every older cache: previous `openaim-shell-*` versions and the pre-v7 `openaim-static-v1`
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
@@ -21,6 +22,40 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+function isHtml(res) {
+  return (res.headers.get('content-type') || '').includes('text/html');
+}
+
+// Hashed Vite bundles never change, so a cached copy is always valid. A missing chunk must reach the
+// page as the network's own answer: an SPA fallback document or an error is passed through, not kept.
+async function respondWithAsset(event) {
+  const cache = await caches.open(CACHE_NAME);
+  const cached = await cache.match(event.request);
+  if (cached && !isHtml(cached)) return cached;
+
+  const res = await fetch(event.request);
+  if (res.status === 200 && !isHtml(res)) {
+    event.waitUntil(cache.put(event.request, res.clone()));
+  }
+  return res;
+}
+
+// HTML navigation / shell: network-first with offline fallback
+async function respondWithShell(event) {
+  try {
+    const res = await fetch(event.request);
+    if (res.status === 200 && isHtml(res)) {
+      const clone = res.clone();
+      event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', clone)));
+    }
+    return res;
+  } catch (err) {
+    const cached = await caches.match('/index.html');
+    if (cached) return cached;
+    throw err;
+  }
+}
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
@@ -28,35 +63,12 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname === '/healthz') return;
 
-  // Immutable hashed Vite bundles: cache-first
   if (url.pathname.startsWith('/assets/')) {
-    event.respondWith(
-      caches.match(req).then((cached) => {
-        if (cached) return cached;
-        return fetch(req).then((res) => {
-          if (res.ok) {
-            const clone = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
-          }
-          return res;
-        });
-      }),
-    );
+    event.respondWith(respondWithAsset(event));
     return;
   }
 
-  // HTML navigation / shell: network-first with offline fallback
   if (req.mode === 'navigate' || url.pathname === '/' || url.pathname === '/index.html') {
-    event.respondWith(
-      fetch(req)
-        .then((res) => {
-          if (res.ok) {
-            const clone = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', clone));
-          }
-          return res;
-        })
-        .catch(() => caches.match('/index.html')),
-    );
+    event.respondWith(respondWithShell(event));
   }
 });

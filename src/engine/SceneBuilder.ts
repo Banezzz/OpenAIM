@@ -1,11 +1,10 @@
 import * as THREE from 'three';
 import {
-  DEFAULT_PREAIM_ROUTE_ID,
   PREAIM_BIOMES,
   PREAIM_STANDARD_GREYBOX,
-  getPreaimRouteById,
+  type PreaimBiomeProfile,
   type PreaimMapRoute,
-} from '../core/preaimMaps';
+} from '../core/preaimTypes';
 import type { ArenaLayout, CombatScenarioMechanic, SceneSettings } from '../core/types';
 import {
   buildPreaimMapScene,
@@ -13,6 +12,11 @@ import {
   type PreaimMapSceneHandle,
   type PreaimTeachingStateOptions,
 } from './PreaimMapBuilder';
+
+type PreaimPalette = Pick<
+  PreaimBiomeProfile,
+  'skyHex' | 'sunHex' | 'sunIntensity' | 'hemiSkyHex' | 'hemiGroundHex'
+>;
 
 export const FIVE_WINDOW_XS = [-6.4, -3.2, 0, 3.2, 6.4] as const;
 export const HEAD_GLITCH_WALL_Y = 1.40;
@@ -74,7 +78,8 @@ export class SceneBuilder {
 
   // Multi-map tactical pre-aim greybox route handle
   private preaimMapHandle: PreaimMapSceneHandle | null = null;
-  private activePreaimRoute: PreaimMapRoute = getPreaimRouteById(DEFAULT_PREAIM_ROUTE_ID);
+  /** Single owner of the Pre-Aim geometry in play; null until the selected route's pack is loaded. */
+  private activePreaimRoute: PreaimMapRoute | null = null;
   private preaimTeachingOptions: PreaimTeachingStateOptions = {
     teachingMode: true,
     activeWaypointIdx: 0,
@@ -128,12 +133,12 @@ export class SceneBuilder {
     return this.currentCombatMechanic;
   }
 
-  public getActivePreaimRoute(): PreaimMapRoute {
+  public getActivePreaimRoute(): PreaimMapRoute | null {
     return this.activePreaimRoute;
   }
 
   public configurePreaimRoute(
-    route: PreaimMapRoute,
+    route: PreaimMapRoute | null,
     teachingOptions?: PreaimTeachingStateOptions,
   ): void {
     this.activePreaimRoute = route;
@@ -142,8 +147,9 @@ export class SceneBuilder {
     }
   }
 
+  /** Rebuilds the corridor for `route`; null swaps in the neutral waiting shell. */
   public setPreaimRoute(
-    route: PreaimMapRoute,
+    route: PreaimMapRoute | null,
     sceneSettings: SceneSettings,
     teachingOptions?: PreaimTeachingStateOptions,
   ): void {
@@ -218,7 +224,7 @@ export class SceneBuilder {
       if (this.gridMat) this.gridMat.color.set('#6E49B8');
       if (this.crossLineMat) this.crossLineMat.color.set('#B77BFF');
     } else if (this.currentLayout === 'preaim_corridor') {
-      const biome = PREAIM_BIOMES[this.activePreaimRoute.mapId] ?? PREAIM_STANDARD_GREYBOX;
+      const biome = this.getPreaimPalette();
       this.hemiLight.color.set(biome.hemiSkyHex);
       this.hemiLight.groundColor.set(biome.hemiGroundHex);
       this.hemiLight.intensity = 1;
@@ -271,7 +277,7 @@ export class SceneBuilder {
   public getSkyColorHex(sceneSettings: SceneSettings): string {
     if (this.currentLayout === 'iso_duel') return '#0F091C';
     if (this.currentLayout === 'preaim_corridor') {
-      return (PREAIM_BIOMES[this.activePreaimRoute.mapId] ?? PREAIM_STANDARD_GREYBOX).skyHex;
+      return this.getPreaimPalette().skyHex;
     }
     return sceneSettings.skyColor;
   }
@@ -1075,7 +1081,33 @@ export class SceneBuilder {
     this.isoPlayerShieldHeightFactor = this.isoPlayerShieldTarget;
   }
 
+  private getPreaimPalette(): PreaimPalette {
+    const biome = this.activePreaimRoute ? PREAIM_BIOMES[this.activePreaimRoute.mapId] : null;
+    return biome ?? PREAIM_STANDARD_GREYBOX;
+  }
+
+  /** Neutral floor shown while the selected route's map pack is still loading. */
+  private buildPreaimWaitingArena(): void {
+    const size = 240;
+    const floorMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: PREAIM_STANDARD_GREYBOX.floorHex,
+        roughness: 0.9,
+        metalness: 0.04,
+      }),
+    );
+    const floor = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(size, size)), floorMat);
+    floor.name = 'preaim-waiting-floor';
+    floor.rotation.x = -Math.PI / 2;
+    this.arenaGroup.add(floor);
+    this.envMeshes.push(floor);
+  }
+
   private buildPreaimMapRouteArena(sceneSettings: SceneSettings): void {
+    if (!this.activePreaimRoute) {
+      this.buildPreaimWaitingArena();
+      return;
+    }
     const handle = buildPreaimMapScene(
       this.activePreaimRoute,
       sceneSettings,
