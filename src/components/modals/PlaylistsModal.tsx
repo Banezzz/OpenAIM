@@ -26,6 +26,7 @@ import { resolvePlaylistLocale } from '../../core/playlists';
 import { PREAIM_ROUTE_CATALOG } from '../../core/preaimCatalog';
 import type { PreaimRouteId, PreaimSpawnMode, PreaimThreatLevel } from '../../core/preaimTypes';
 import { buildWeaknessPrescription } from '../../core/prescription';
+import { sanitizeCustomPlaylists } from '../../core/storage';
 import type {
   AppLanguage,
   PlaylistItem,
@@ -155,8 +156,6 @@ const ILLUSTRATION_OPTIONS: Array<{ kind: IllustrationKind; label: string; label
   { kind: 'iso', label: '决斗', labelEn: 'Duel' },
 ];
 
-const VALID_ILLUSTRATIONS = new Set<string>(ILLUSTRATION_OPTIONS.map((o) => o.kind));
-
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
@@ -237,6 +236,49 @@ function downloadJsonFile(filename: string, payload: unknown): void {
 
 function createPlaylistId(): string {
   return `pl-custom-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+/**
+ * Reads one playlist or an array of them from a parsed JSON file. The fields are validated by the
+ * same code as stored playlists and backups; on top of that, drills missing from the library are
+ * dropped and numbers are limited to what the builder offers. Unusable entries are left out.
+ */
+export function parseImportedPlaylists(
+  raw: unknown,
+  knownScenarioIds: ReadonlySet<string>,
+  isEn: boolean,
+): TrainingPlaylist[] {
+  const imported: TrainingPlaylist[] = [];
+  for (const entry of Array.isArray(raw) ? (raw as unknown[]) : [raw]) {
+    if (!entry || typeof entry !== 'object') continue;
+    // The file's own id may belong to another playlist, and hand-written files have none.
+    const [valid] = sanitizeCustomPlaylists([{ ...entry, id: createPlaylistId() }]);
+    if (!valid) continue;
+    const items = valid.items
+      .filter((it) => knownScenarioIds.size === 0 || knownScenarioIds.has(it.scenarioId))
+      .map((it) => sanitizePlaylistItem(it));
+    if (items.length === 0) continue;
+
+    const { drillCount, totalSec } = getPlaylistTotals(items);
+    imported.push({
+      id: valid.id,
+      name: valid.name.trim().slice(0, 48),
+      subtitle:
+        valid.subtitle.trim().slice(0, 64) ||
+        (isEn
+          ? `${drillCount} Drills · ${formatEstimatedMinutes(totalSec, true)}`
+          : `${drillCount} 项训练 · ${formatEstimatedMinutes(totalSec, false)}`),
+      description:
+        valid.description.trim().slice(0, 240) ||
+        (isEn
+          ? `Imported custom playlist (${drillCount} drills).`
+          : `导入的自定义训练清单（${drillCount} 项）。`),
+      illustration: valid.illustration,
+      builtIn: false,
+      items,
+    });
+  }
+  return imported;
 }
 
 interface BuilderDraft {
@@ -554,55 +596,9 @@ export function PlaylistsModal({
     try {
       const text = await file.text();
       const raw = JSON.parse(text) as unknown;
-      const list = Array.isArray(raw) ? raw : [raw];
-      let importedCount = 0;
-      let lastImported: TrainingPlaylist | null = null;
+      const imported = parseImportedPlaylists(raw, new Set(scenarioMap.keys()), isEn);
 
-      for (const entry of list) {
-        if (!entry || typeof entry !== 'object') continue;
-        const obj = entry as Partial<TrainingPlaylist>;
-        if (typeof obj.name !== 'string' || !obj.name.trim() || !Array.isArray(obj.items)) continue;
-        const validItems: PlaylistItem[] = [];
-        for (const it of obj.items) {
-          if (!it || typeof it !== 'object') continue;
-          const sid = (it as Partial<PlaylistItem>).scenarioId;
-          if (typeof sid !== 'string' || !sid.trim()) continue;
-          if (!scenarioMap.has(sid) && scenarios.length > 0) continue;
-          validItems.push(sanitizePlaylistItem(it as PlaylistItem));
-        }
-        if (validItems.length === 0) continue;
-
-        const totals = getPlaylistTotals(validItems);
-        const illustration: IllustrationKind =
-          typeof obj.illustration === 'string' && VALID_ILLUSTRATIONS.has(obj.illustration)
-            ? (obj.illustration as IllustrationKind)
-            : 'comprehensive';
-
-        const imported: TrainingPlaylist = {
-          id: createPlaylistId(),
-          name: obj.name.trim().slice(0, 48),
-          subtitle:
-            typeof obj.subtitle === 'string' && obj.subtitle.trim()
-              ? obj.subtitle.trim().slice(0, 64)
-              : isEn
-                ? `${totals.drillCount} Drills · ${formatEstimatedMinutes(totals.totalSec, true)}`
-                : `${totals.drillCount} 项训练 · ${formatEstimatedMinutes(totals.totalSec, false)}`,
-          description:
-            typeof obj.description === 'string' && obj.description.trim()
-              ? obj.description.trim().slice(0, 240)
-              : isEn
-                ? `Imported custom playlist (${totals.drillCount} drills).`
-                : `导入的自定义训练清单（${totals.drillCount} 项）。`,
-          illustration,
-          builtIn: false,
-          items: validItems,
-        };
-        onSaveCustomPlaylist(imported);
-        importedCount += 1;
-        lastImported = imported;
-      }
-
-      if (importedCount === 0) {
+      if (imported.length === 0) {
         setNotice({
           kind: 'err',
           text: isEn
@@ -612,18 +608,17 @@ export function PlaylistsModal({
         return;
       }
 
-      if (lastImported) {
-        if (tierFilter !== 'all' && tierFilter !== 'custom') {
-          setTierFilter('custom');
-        }
-        setSelectedId(lastImported.id);
+      for (const playlist of imported) onSaveCustomPlaylist(playlist);
+      if (tierFilter !== 'all' && tierFilter !== 'custom') {
+        setTierFilter('custom');
       }
+      setSelectedId(imported[imported.length - 1].id);
       setBuilderOpen(false);
       setNotice({
         kind: 'ok',
         text: isEn
-          ? `Imported ${importedCount} playlist${importedCount > 1 ? 's' : ''}.`
-          : `成功导入 ${importedCount} 个训练清单。`,
+          ? `Imported ${imported.length} playlist${imported.length > 1 ? 's' : ''}.`
+          : `成功导入 ${imported.length} 个训练清单。`,
       });
     } catch {
       setNotice({

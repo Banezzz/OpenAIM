@@ -23,7 +23,7 @@ import { LibraryModal } from '../../components/modals/LibraryModal';
 import { MetricsInfoModal } from '../../components/modals/MetricsInfoModal';
 import { OnboardingModal } from '../../components/modals/OnboardingModal';
 import { PlaylistResultModal } from '../../components/modals/PlaylistResultModal';
-import { PlaylistsModal } from '../../components/modals/PlaylistsModal';
+import { PlaylistsModal, parseImportedPlaylists } from '../../components/modals/PlaylistsModal';
 import { RankCardModal } from '../../components/modals/RankCardModal';
 import { RunResultModal } from '../../components/modals/RunResultModal';
 import { ScenarioEditorModal } from '../../components/modals/ScenarioEditorModal';
@@ -56,6 +56,7 @@ import {
   localizeScenario,
   resolveEffectiveLoadedPreaimRoute,
   resolveEffectiveScene,
+  sanitizeSharedScenario,
   saveCustomPlaylists,
   saveCustomPreaimOverlays,
   saveCustomScenarios,
@@ -576,6 +577,80 @@ describe('v6 -> v7 storage migration', () => {
   });
 });
 
+describe('untrusted values', () => {
+  it('turns any stored or imported language into one that the app has copy for', () => {
+    for (const [value, expected] of [
+      ['en', 'en-US'],
+      ['EN-gb', 'en-US'],
+      ['en-US', 'en-US'],
+      ['zh-TW', 'zh-CN'],
+      ['constructor', 'zh-CN'],
+    ]) {
+      const raw = { display: { language: value } };
+      storage.set('mslab_local_settings_v1', JSON.stringify(raw));
+      expect(loadSettings().display.language, value).toBe(expected);
+      const { bundle } = validateAndParseFullBackup(JSON.stringify({ version: 1, settings: raw }));
+      expect(bundle?.settings.display.language, value).toBe(expected);
+      expect(formatKeyCode('Space', value as 'en-US')).toBe(expected === 'en-US' ? 'Space' : '空格');
+      expect(formatKeyCode('KeyR', value as 'en-US')).toBe('R');
+    }
+
+    storage.set(
+      'mslab_local_settings_v1',
+      JSON.stringify({ onboardingDone: true, display: { language: 'en' } }),
+    );
+    const html = renderToStaticMarkup(React.createElement(App));
+    expect(html).toContain('data-testid="hud-start-cta"');
+    expect(firstCjk(html)).toBeNull();
+  });
+
+  it('validates an imported playlist file like a stored playlist', () => {
+    const known = new Set(BUILTIN_SCENARIOS.map((s) => s.id));
+    const file = {
+      name: ' Shared ',
+      illustration: 'toString',
+      items: [
+        {
+          scenarioId: 'preaim-peek',
+          durationSec: 900,
+          reps: 1,
+          preaimRouteId: 'retired-route',
+          noteEn: { old: 'note' },
+          noteZh: '保留',
+          weaponOverride: 'bazooka',
+        },
+        { scenarioId: 'preaim-peek', durationSec: 60, reps: 1, preaimRouteId: 'split-a-attack' },
+        { scenarioId: 'drill-of-another-user', durationSec: 60, reps: 1 },
+        null,
+      ],
+    };
+    const [playlist, ...rest] = parseImportedPlaylists(file, known, true);
+    expect(rest).toEqual([]);
+    expect(playlist).toMatchObject({
+      name: 'Shared',
+      subtitle: expect.stringContaining('2 Drills'),
+      illustration: 'comprehensive',
+      builtIn: false,
+      items: [
+        { scenarioId: 'preaim-peek', durationSec: 300, reps: 1, noteZh: '保留' },
+        { scenarioId: 'preaim-peek', durationSec: 60, reps: 1, preaimRouteId: 'split-a-attack' },
+      ],
+    });
+    expect(Object.keys(playlist.items[0]).sort()).toEqual(
+      ['durationSec', 'noteZh', 'reps', 'scenarioId'].sort(),
+    );
+
+    // An id of the file may belong to a playlist that exists already.
+    const twice = parseImportedPlaylists([{ ...file, id: 'pl-warmup' }, file], known, true);
+    expect(new Set([...twice.map((p) => p.id), 'pl-warmup']).size).toBe(3);
+    for (const bad of [null, 'x', [], {}, { name: 'x' }, { name: 'x', items: [{ scenarioId: '?' }] }]) {
+      expect(parseImportedPlaylists(bad, known, true)).toEqual([]);
+    }
+    // The file picker goes through this function only.
+    expect(readSource('components/modals/PlaylistsModal.tsx').match(/JSON\.parse/g)).toHaveLength(1);
+  });
+});
+
 describe('global shell shortcuts', () => {
   const PHASES: Record<LiveHudSnapshot['phase'], true> = {
     idle: true,
@@ -719,9 +794,12 @@ describe('application entry graph', () => {
     expect([...runtimeGraph('core/index.ts')].filter(isForbidden)).toHaveLength(7);
   });
 
-  it('loads the palette eagerly and every other modal lazily', () => {
+  it('loads the palette and onboarding eagerly and every other modal lazily', () => {
     const modals = [...runtimeGraph('App.tsx')].filter((p) => /Modal\.tsx$/.test(p));
-    expect(modals).toEqual(['components/modals/CommandPaletteModal.tsx']);
+    expect(modals.sort()).toEqual([
+      'components/modals/CommandPaletteModal.tsx',
+      'components/modals/OnboardingModal.tsx',
+    ]);
     expect(readSource('App.tsx')).toContain("import('./components/modals/ThemeStudioModal')");
   });
 
@@ -1572,6 +1650,43 @@ describe('en-US surfaces', () => {
     expect(selectedThreat(standalone)).toEqual(['Off']);
   });
 
+  it('shows imported drills without copy of their own in English', () => {
+    const imported = sanitizeSharedScenario({ name: 'Practice' })!;
+    const localized = localizeScenario(imported, 'en-US');
+    expect(localized).toEqual({
+      ...imported,
+      subtitle: 'Custom Scenario',
+      description: 'Custom player-created training scenario.',
+    });
+    expect(localizeScenario(imported, 'zh-CN')).toBe(imported);
+    const own = { ...imported, subtitle: '我的副标题', description: 'constructor' };
+    expect(localizeScenario(own, 'en-US')).toBe(own);
+
+    // Both surfaces get the drill as it is stored.
+    const html = renderToStaticMarkup(libraryModal([imported]));
+    expect(html).toContain('Custom Scenario');
+    expect(firstCjk(html)).toBeNull();
+    const entry = buildPaletteEntries({ ...paletteData, scenarios: [imported] }).find(
+      (e) => e.id === `drill-${imported.id}`,
+    )!;
+    expect(entry).toMatchObject({ title: 'Practice', subtitle: 'Custom Scenario' });
+    expect(firstCjk(`${entry.title} ${entry.subtitle} ${entry.badge}`)).toBeNull();
+
+    // The stored copy stays neutral, so switching back to Chinese shows the Chinese default.
+    saveCustomScenarios([imported]);
+    saveSettings(makeSettings((d) => void (d.onboardingDone = true)));
+    expect(firstCjk(renderToStaticMarkup(React.createElement(App)))).toBeNull();
+    expect(loadCustomScenarios()[0].subtitle).toBe(imported.subtitle);
+  });
+
+  it('opens the first-run setup without loading another chunk', () => {
+    saveSettings(makeSettings((d) => void (d.onboardingDone = false)));
+    // A lazy modal would render nothing here, just as it does while the app is offline.
+    expect(renderToStaticMarkup(React.createElement(App))).toContain(
+      'aria-label="Game and sensitivity setup"',
+    );
+  });
+
   it('names keys in the requested language, or in the language of the document', () => {
     expect(formatKeyCode('Space', 'en-US')).toBe('Space');
     expect(formatKeyCode('ControlLeft', 'en-US')).toBe('Left Ctrl');
@@ -1741,6 +1856,294 @@ describe('en-US surfaces', () => {
   });
 });
 
+describe('playlist session in the mounted app', () => {
+  type Props = Record<string, (arg?: unknown) => void>;
+
+  /** As much of a DOM node as react-dom, the modals and the engine touch. */
+  class FakeNode {
+    childNodes: FakeNode[] = [];
+    parentNode: FakeNode | null = null;
+    attributes = new Map<string, string>();
+    style = { setProperty: noop };
+    dataset = {};
+    options = [];
+    nodeValue = '';
+    namespaceURI = 'http://www.w3.org/1999/xhtml';
+    clientWidth = 1280;
+    clientHeight = 720;
+    addEventListener = noop;
+    removeEventListener = noop;
+    focus = noop;
+    scrollTo = noop;
+    contains = (): boolean => false;
+    closest = (): null => null;
+    querySelector = (): FakeNode | null => null;
+    querySelectorAll = (): FakeNode[] => [];
+    /** A 2D context whose methods all do nothing; WebGL is unavailable. */
+    getContext = (id: string): unknown =>
+      id === '2d'
+        ? new Proxy({}, { get: () => () => ({ addColorStop: noop, width: 40 }), set: () => true })
+        : null;
+    getBoundingClientRect = () => ({ left: 0, top: 0, right: 1280, bottom: 720, width: 1280, height: 720 });
+
+    constructor(
+      public nodeType: number,
+      public nodeName: string,
+      public ownerDocument: FakeNode | null,
+    ) {}
+    get tagName(): string {
+      return this.nodeName;
+    }
+    get parentElement(): FakeNode | null {
+      return this.parentNode;
+    }
+    get firstChild(): FakeNode | null {
+      return this.childNodes[0] ?? null;
+    }
+    get lastChild(): FakeNode | null {
+      return this.childNodes.at(-1) ?? null;
+    }
+    get nextSibling(): FakeNode | null {
+      const siblings = this.parentNode?.childNodes ?? [];
+      return siblings[siblings.indexOf(this) + 1] ?? null;
+    }
+    get textContent(): string {
+      return this.nodeValue + this.childNodes.map((c) => c.textContent).join('');
+    }
+    set textContent(text: string) {
+      this.nodeValue = text;
+      this.childNodes = [];
+    }
+    appendChild(child: FakeNode): FakeNode {
+      return this.insertBefore(child, null);
+    }
+    insertBefore(child: FakeNode, next: FakeNode | null): FakeNode {
+      child.parentNode?.removeChild(child);
+      this.childNodes.splice(next ? this.childNodes.indexOf(next) : this.childNodes.length, 0, child);
+      child.parentNode = this;
+      return child;
+    }
+    removeChild(child: FakeNode): FakeNode {
+      this.childNodes = this.childNodes.filter((c) => c !== child);
+      child.parentNode = null;
+      return child;
+    }
+    setAttribute(name: string, value: unknown): void {
+      this.attributes.set(name, String(value));
+    }
+    removeAttribute(name: string): void {
+      this.attributes.delete(name);
+    }
+    getAttribute(name: string): string | null {
+      return this.attributes.get(name) ?? null;
+    }
+    tree(): FakeNode[] {
+      return [this as FakeNode, ...this.childNodes.flatMap((c) => c.tree())];
+    }
+    /** Handlers that React attached to this element. */
+    get props(): Props {
+      const key = Object.keys(this).find((k) => k.startsWith('__reactProps$'));
+      return key ? (this as unknown as Record<string, Props>)[key] : {};
+    }
+  }
+
+  /** Runs the real `App` with the real engine; only the browser around them is replaced. */
+  async function mountApp() {
+    const doc = new FakeNode(9, '#document', null);
+    const element = (tag: string): FakeNode => new FakeNode(1, tag.toUpperCase(), doc);
+    const dialog = (): FakeNode | null =>
+      doc.tree().find((n) => n.getAttribute('role') === 'dialog') ?? null;
+    const body = element('body');
+    let clockMs = 1_000;
+    let frames: Array<(ts: number) => void> = [];
+    const keydown = new Set<(e: unknown) => void>();
+    const events = { addEventListener: noop, removeEventListener: noop };
+    const browser = {
+      document: Object.assign(doc, {
+        ...events,
+        body,
+        documentElement: element('html'),
+        activeElement: body,
+        pointerLockElement: null,
+        fullscreenElement: null,
+        exitPointerLock: noop,
+        createElement: element,
+        createElementNS: (_ns: string, tag: string) => element(tag),
+        createTextNode: (text: string) =>
+          Object.assign(new FakeNode(3, '#text', doc), { nodeValue: text }),
+        querySelector: (selector: string) => (selector === '[role="dialog"]' ? dialog() : null),
+      }),
+      HTMLElement: FakeNode,
+      HTMLInputElement: class {},
+      HTMLTextAreaElement: class {},
+      HTMLIFrameElement: class {},
+      ResizeObserver: class {
+        observe = noop;
+        disconnect = noop;
+      },
+      navigator: { webdriver: true, userAgent: 'HeadlessTest' },
+      getComputedStyle: () => ({ position: 'relative' }),
+      requestAnimationFrame: (cb: (ts: number) => void) => frames.push(cb),
+      cancelAnimationFrame: noop,
+    };
+    doc.appendChild(browser.document.documentElement).appendChild(body);
+    for (const [name, value] of Object.entries(browser)) vi.stubGlobal(name, value);
+    vi.stubGlobal('window', {
+      ...browser,
+      devicePixelRatio: 1,
+      location: { hash: '', pathname: '/', search: '' },
+      setTimeout,
+      clearTimeout,
+      addEventListener: (type: string, fn: (e: unknown) => void) =>
+        void (type === 'keydown' && keydown.add(fn)),
+      removeEventListener: (_type: string, fn: (e: unknown) => void) => void keydown.delete(fn),
+    });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => clockMs);
+
+    // react-dom looks for a DOM while it is being imported.
+    const { createRoot } = await import('react-dom/client');
+    const root = createRoot(body.appendChild(element('div')) as unknown as Element);
+    await React.act(async () => root.render(React.createElement(App)));
+
+    /** Lazy modals arrive some time after the click that opens them. */
+    const find = async (what: string, get: () => FakeNode | null | undefined): Promise<FakeNode> => {
+      for (let i = 0; i < 200; i++) {
+        const node = get();
+        if (node) return node;
+        await React.act(async () => void (await new Promise((resolve) => setTimeout(resolve, 10))));
+      }
+      throw new Error(`No ${what} in: ${body.textContent.slice(0, 400)}`);
+    };
+    return {
+      body,
+      dialog,
+      find,
+      /** Clicks the last, i.e. innermost, clickable element with this text or label. */
+      click: async (label: string): Promise<void> => {
+        const target = await find(label, () =>
+          doc
+            .tree()
+            .filter(
+              (n) =>
+                n.props.onClick &&
+                (n.textContent.includes(label) || n.getAttribute('aria-label') === label),
+            )
+            .at(-1),
+        );
+        await React.act(async () => target.props.onClick({ stopPropagation: noop }));
+      },
+      press: (code: string): Promise<void> =>
+        React.act(async () => {
+          const event = { code, target: null, preventDefault: noop, stopImmediatePropagation: noop };
+          for (const fn of [...keydown]) fn(event);
+        }),
+      play: async (seconds: number): Promise<void> => {
+        for (let i = 0; i < seconds * 60; i++) {
+          clockMs += 1000 / 60;
+          await React.act(async () => {
+            for (const frame of frames.splice(0)) frame(clockMs);
+          });
+        }
+      },
+      unmount: async (): Promise<void> => {
+        await React.act(async () => root.unmount());
+        frames = [];
+        clock.mockRestore();
+      },
+    };
+  }
+
+  const savedAngles = (): Record<string, string[]> =>
+    Object.fromEntries(
+      Object.entries(loadCustomPreaimOverlays()).map(([id, o]) => [id, o!.angles.map((a) => a.calloutEn)]),
+    );
+
+  it.each([
+    ['the summary', []],
+    ['a run inspected from the summary', ['Tactical Map Pre-Aim']],
+  ])('plays official angles only and returns to the own route after closing %s', async (_name, path) => {
+    const overlay = (routeId: 'ascent-a-main' | 'split-a-attack') => ({
+      routeId,
+      name: 'Mine',
+      updatedAt: 1,
+      angles: ['Alpha', 'Bravo'].map((calloutEn): CustomPreaimAngleInput => ({
+        calloutZh: calloutEn,
+        calloutEn,
+        stance: 'standing',
+        position: [1, 0, -5],
+        safePos: [0, 0, 0],
+        peekPos: [1, 0, 0],
+      })),
+    });
+    saveCustomPreaimOverlays({
+      'ascent-a-main': overlay('ascent-a-main'),
+      'split-a-attack': overlay('split-a-attack'),
+    });
+    saveCustomPlaylists([
+      {
+        id: 'pl-mine',
+        name: 'My Split List',
+        subtitle: '',
+        description: '',
+        illustration: 'warmup',
+        builtIn: false,
+        items: [
+          { scenarioId: 'preaim-peek', durationSec: 5, reps: 1, preaimRouteId: 'split-a-attack' },
+        ],
+      },
+    ]);
+    saveSettings(
+      makeSettings((d) => {
+        d.onboardingDone = true;
+        d.training.countdownSec = 0;
+        expect(d.training.preaimRouteId).toBe('ascent-a-main');
+      }),
+    );
+
+    const app = await mountApp();
+    try {
+      // A checkpoint of the single drill must not show up as if it applied to the playlist step.
+      await app.click('Tactical Map Pre-Aim');
+      const checkpoint = await app.find('checkpoint selector', () =>
+        app.body
+          .tree()
+          .find((n) => n.nodeName === 'SELECT' && n.textContent.startsWith('Full Pass (#1)')),
+      );
+      await React.act(async () => checkpoint.props.onChange({ target: { value: '1' } }));
+      expect(app.body.textContent).toContain('Checkpoint #2');
+
+      await app.click('Playlists');
+      await app.click('My Split List');
+      await app.click('Start Playlist');
+      await app.play(1);
+      expect(app.dialog()).toBeNull();
+      expect(app.body.textContent).not.toContain('Checkpoint #2');
+      for (const code of ['KeyB', 'KeyN', 'KeyM']) await app.press(code);
+      const untouched = ['Alpha', 'Bravo'];
+      expect(savedAngles()).toEqual({ 'ascent-a-main': untouched, 'split-a-attack': untouched });
+
+      await app.play(5);
+      await app.find('summary', () =>
+        app.dialog()?.textContent.includes('Training Playlist Completed') ? app.dialog() : null,
+      );
+      for (const label of path) await app.click(label);
+      await app.click('Close dialog');
+      expect(app.dialog()).toBeNull();
+      expect(app.body.textContent).toContain('Checkpoint #2');
+
+      // The engine is on the player's route again and extends the angles saved for it.
+      await app.press('KeyM');
+      expect(savedAngles()).toEqual({
+        'ascent-a-main': [...untouched, 'Custom Hold #3'],
+        'split-a-attack': untouched,
+      });
+    } finally {
+      await app.unmount();
+    }
+  });
+});
+
 describe('service worker', () => {
   const ORIGIN = 'https://openaim.test';
   const ENTRY_ASSETS = [
@@ -1773,10 +2176,13 @@ describe('service worker', () => {
       };
     };
     const state = { online: true, skippedWaiting: false, html: INDEX_HTML, fetched: [] as string[] };
+    /** Responses of these paths are held back until their promise resolves. */
+    const gates = new Map<string, Promise<void>>();
     const fetchStub = async (req: string | { url: string }): Promise<Response> => {
       if (!state.online) throw new TypeError('Failed to fetch');
       const path = pathOf(req);
       state.fetched.push(path);
+      await gates.get(path);
       if (missing.includes(path)) return new Response('', { status: 404 });
       const isDocument = path === '/' || path === '/index.html';
       return new Response(isDocument ? state.html : `body of ${path}`, {
@@ -1833,7 +2239,7 @@ describe('service worker', () => {
     };
     /** Waits for the cache updates that outlive their response. Fails if one of them rejects. */
     const idle = async (): Promise<void> => void (await Promise.all(background.splice(0)));
-    return { state, stores, open, lifecycle, request, idle };
+    return { state, stores, gates, background, open, lifecycle, request, idle };
   }
 
   it('can start the new release offline right after an upgrade', async () => {
@@ -1891,6 +2297,52 @@ describe('service worker', () => {
     expect(state.fetched).toEqual(['/', nextEntry]);
   });
 
+  it.each([
+    ['a maintenance page', '<!doctype html><title>Maintenance</title>'],
+    ['a portal with assets of its own', '<script src="/assets/portal.js"></script><p>Log in</p>'],
+    ['an app shell without bundles', '<!doctype html><div id="root"></div>'],
+  ])('never keeps %s as the offline document', async (_name, html) => {
+    const { state, lifecycle, request, idle } = bootWorker();
+    await lifecycle('install');
+    await lifecycle('activate');
+    state.html = html;
+    expect(await (await request('/', 'navigate')).text()).toBe(html);
+    await idle();
+    state.online = false;
+    expect(await (await request('/', 'navigate')).text()).toBe(INDEX_HTML);
+
+    const fresh = bootWorker();
+    fresh.state.html = html;
+    await expect(fresh.lifecycle('install')).rejects.toThrow('Invalid OpenAim shell document');
+    expect(fresh.state.skippedWaiting).toBe(false);
+  });
+
+  it('never lets a slow older navigation replace a newer document', async () => {
+    const { state, gates, background, lifecycle, request, idle } = bootWorker();
+    await lifecycle('install');
+    await lifecycle('activate');
+    const [entryB, entryC] = ['/assets/index-BBBBBBBB.js', '/assets/index-CCCCCCCC.js'];
+    let releaseB = noop;
+    gates.set(entryB, new Promise((resolve) => (releaseB = resolve)));
+
+    state.html = INDEX_HTML.replace(ENTRY_ASSETS[0], entryB);
+    await request('/', 'navigate');
+    const documentC = (state.html = INDEX_HTML.replace(ENTRY_ASSETS[0], entryC));
+    await request('/', 'navigate');
+    expect(background).toHaveLength(2);
+    await background[1];
+    const offlineDocument = async (): Promise<string> => {
+      state.online = false;
+      const html = await (await request('/', 'navigate')).text();
+      state.online = true;
+      return html;
+    };
+    releaseB();
+    await idle();
+    expect(state.fetched).toEqual(expect.arrayContaining([entryB, entryC]));
+    expect(await offlineDocument()).toBe(documentC);
+  });
+
   it('does not take over with an incomplete release', async () => {
     const { state, stores, lifecycle } = bootWorker([ENTRY_ASSETS[2]]);
     await expect(lifecycle('install')).rejects.toThrow(ENTRY_ASSETS[2]);
@@ -1920,13 +2372,15 @@ describe('deploy script', () => {
       'bin/docker',
       `#!/bin/sh
 n=$(($(cat ../calls 2>/dev/null || echo 0) + 1)); echo "$n" > ../calls
-if [ -f ../docker-down ]; then echo "Cannot connect to the Docker daemon" >&2; exit 1; fi
+if [ -f ../docker-down ] || [ "$n" = "$(cat ../docker-fails-on 2>/dev/null)" ]; then echo "Cannot connect to the Docker daemon" >&2; exit 1; fi
 ls -di dist | awk '{print $1}' > ../mounted
 `,
     );
     write(
       'bin/curl',
       `#!/bin/sh
+# nginx workers are not root: without world access to the mounted directory they answer 403.
+case "$(ls -ld dist)" in d??????r-x*) ;; *) echo "403 Forbidden" >&2; exit 22 ;; esac
 if grep -q broken dist/index.html; then exit 22; fi
 echo '<div id="root"></div>'
 `,
@@ -2003,6 +2457,116 @@ echo '<div id="root"></div>'
     expectReleaseA(before);
     expect(read('calls').trim()).toBe('2');
     expect(Number(read('mounted'))).toBe(before);
+  });
+
+  it('keeps the mounted release and the backup when the rollback cannot recreate the container', () => {
+    const before = inode('srv/dist');
+    stage('broken candidate');
+    write('docker-fails-on', '2');
+    const { ok, stderr } = deploy();
+    expect(ok).toBe(false);
+    expect(stderr).toContain('Could not recreate the container for the previous release');
+    expect(stderr).toContain('It still serves dist.failed.run');
+    expect(read('calls').trim()).toBe('2');
+
+    // The container still runs on the candidate, whose files must not vanish under it.
+    expect(Number(read('mounted'))).toBe(inode('srv/dist.failed.run'));
+    expect(read('srv/dist.failed.run/index.html')).toBe('broken candidate');
+    expect(read('srv/dist.failed.run/assets/index-B.js')).toBe('B');
+    // The next start of a container uses the previous release again.
+    expect(inode('srv/dist')).toBe(before);
+    expect(read('srv/dist/index.html')).toBe('release A');
+    for (const root of ['srv', 'srv/.config.old.run']) {
+      expect(read(`${root}/nginx.conf`), root).toBe('nginx A');
+      expect(read(`${root}/docker-compose.yml`), root).toBe('compose A');
+      expect(read(`${root}/release-assets.txt`), root).toBe('index-A.js\n');
+    }
+    expect(entries()).toEqual([
+      '.config.old.run',
+      'dist',
+      'dist.failed.run',
+      'docker-compose.yml',
+      'nginx.conf',
+      'release-assets.txt',
+    ]);
+  });
+
+  const mode = (path: string): number => fs.statSync(`${dir}/${path}`).mode & 0o777;
+
+  it('publishes a private upload so that nginx workers can read it', () => {
+    fs.chmodSync(`${dir}/srv/.dist.stage.run`, 0o700);
+    fs.chmodSync(`${dir}/srv/.dist.stage.run/index.html`, 0o600);
+    fs.chmodSync(`${dir}/srv/.dist.stage.run/assets`, 0o700);
+    fs.chmodSync(`${dir}/srv/dist/assets/index-A.js`, 0o600);
+    expect(deploy()).toEqual({ ok: true, stderr: '' });
+    expect(mode('srv/dist')).toBe(0o755);
+    expect(mode('srv/dist/assets')).toBe(0o755);
+    expect(mode('srv/dist/index.html')).toBe(0o644);
+    expect(mode('srv/dist/assets/index-A.js')).toBe(0o644);
+  });
+
+  it.each([
+    ['', 0o700, 'release root is not world-readable'],
+    ['/index.html', 0o600, 'index.html is not world-readable'],
+  ])('rejects a release whose "%s" stays private', (path, privateMode, message) => {
+    const before = inode('srv/dist');
+    fs.chmodSync(`${dir}/srv/.dist.stage.run${path}`, privateMode);
+    write('bin/chmod', '#!/bin/sh\n');
+    expect(deploy().stderr).toContain(message);
+    expectReleaseA(before);
+    expect(fs.existsSync(`${dir}/calls`)).toBe(false);
+  });
+
+  it('carries a build from its private temporary directory to a readable live release', () => {
+    // The whole script, with stand-ins for the build tools and for the connection to the server.
+    write('repo/deploy/deploy.sh', readSource('../deploy/deploy.sh'));
+    write('repo/deploy/nginx.conf', 'nginx B');
+    write('repo/deploy/docker-compose.yml', 'compose B');
+    write('repo/node_modules/.bin/tsc', '#!/bin/sh\n');
+    write(
+      'repo/node_modules/.bin/vite',
+      `#!/bin/sh
+umask 077
+ls -ld "$3" > "${dir}/build-root"
+mkdir "$3/assets"
+echo '<script src="/assets/index-B.js"></script>' > "$3/index.html"
+for name in index-B.js ${PACKS.join(' ')}; do echo B > "$3/assets/$name"; done
+`,
+    );
+    write('bin/ssh', '#!/bin/sh\nshift\nexec sh -c "$*"\n');
+    write('bin/scp', '#!/bin/sh\ncp "$2" "$3" "${4#*:}"\n');
+    // Like GNU tar as root: restores the archived modes, including the one of the root directory.
+    write(
+      'bin/tar',
+      `#!/bin/sh
+for arg do
+  shift
+  case "$arg" in --warning=*) ;; *) set -- "$@" "$arg" ;; esac
+done
+exec /usr/bin/tar -p "$@"
+`,
+    );
+    write('tmp/.keep', '');
+    fs.rmSync(`${dir}/srv/.dist.stage.run`, { recursive: true });
+    const output: string = execFileSync('bash', [`${dir}/repo/deploy/deploy.sh`], {
+      encoding: 'utf8',
+      env: {
+        PATH: `${dir}/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
+        TMPDIR: `${dir}/tmp`,
+        DEPLOY_HOST: 'server',
+        DEPLOY_DIR: `${dir}/srv`,
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    expect(output).toContain('Deployed to server:');
+    expect(read('build-root')).toMatch(/^drwxr-xr-x/);
+    expect(mode('srv/dist')).toBe(0o755);
+    expect(mode('srv/dist/assets')).toBe(0o755);
+    expect(mode('srv/dist/index.html')).toBe(0o644);
+    expect(mode(`srv/dist/assets/${PACKS[4]}`)).toBe(0o644);
+    expect(read('srv/nginx.conf')).toBe('nginx B');
+    expect(entries()).toEqual(['dist', 'docker-compose.yml', 'nginx.conf', 'release-assets.txt']);
+    expect(fs.readdirSync(`${dir}/tmp`)).toEqual(['.keep']);
   });
 
   it.each(PACKS)('rejects an upload without %s before touching the live release', (pack) => {

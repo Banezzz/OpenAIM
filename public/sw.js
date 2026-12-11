@@ -4,9 +4,19 @@ const APP_SHELL = ['/manifest.webmanifest', '/icon.svg'];
 // Stores a document only after everything it needs to start, so a cached document always has its
 // bundles next to it. `index.html` names the hashed entry bundles; the lazy map packs are not among
 // them. Any failure rejects before the cached document changes, which keeps the previous release.
-async function cacheHtmlWithEntryAssets(cache, htmlResponse, extraPaths = []) {
+// `canCommit` is asked once the bundles are stored, because a newer document may be cached by then.
+async function cacheHtmlWithEntryAssets(
+  cache,
+  htmlResponse,
+  extraPaths = [],
+  canCommit = () => true,
+) {
   const html = await htmlResponse.clone().text();
   const assets = html.match(/\/assets\/[^"'\s>]+/g) ?? [];
+  // Maintenance pages and captive portals also answer 200 with HTML, but cannot start the app.
+  if (assets.length === 0 || !html.includes('id="root"')) {
+    throw new Error('Invalid OpenAim shell document');
+  }
 
   await Promise.all(
     [...new Set([...extraPaths, ...assets])].map(async (path) => {
@@ -21,6 +31,7 @@ async function cacheHtmlWithEntryAssets(cache, htmlResponse, extraPaths = []) {
       await cache.put(path, res);
     }),
   );
+  if (!canCommit()) return;
   await cache.put('/', htmlResponse.clone());
   await cache.put('/index.html', htmlResponse);
 }
@@ -68,8 +79,12 @@ async function respondWithAsset(event) {
   return res;
 }
 
+// Overlapping navigations finish caching in any order; only the latest one may replace the document.
+let latestShellNavSeq = 0;
+
 // HTML navigation / shell: network-first with offline fallback
 async function respondWithShell(event) {
+  const seq = ++latestShellNavSeq;
   try {
     const res = await fetch(event.request);
     if (res.status === 200 && isHtml(res)) {
@@ -77,7 +92,9 @@ async function respondWithShell(event) {
       event.waitUntil(
         caches
           .open(CACHE_NAME)
-          .then((cache) => cacheHtmlWithEntryAssets(cache, clone))
+          .then((cache) =>
+            cacheHtmlWithEntryAssets(cache, clone, [], () => seq === latestShellNavSeq),
+          )
           .catch(() => {}),
       );
     }

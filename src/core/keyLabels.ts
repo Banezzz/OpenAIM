@@ -25,13 +25,16 @@ const SPECIAL_LABELS: Record<AppLanguage, Readonly<Record<string, string>>> = {
   },
 };
 
+/** Maps any language value, e.g. `en` from an edited backup, to one that the app has copy for. */
+export function normalizeAppLanguage(value: unknown): AppLanguage {
+  return typeof value === 'string' && value.toLowerCase().startsWith('en') ? 'en-US' : 'zh-CN';
+}
+
 /** An explicit `lang` wins; otherwise follow the language the app wrote on `<html lang>`. */
 export function formatKeyCode(code: string, lang?: AppLanguage): string {
-  const effectiveLang: AppLanguage =
-    lang ??
-    (typeof document !== 'undefined' && document.documentElement?.lang === 'en-US'
-      ? 'en-US'
-      : 'zh-CN');
+  const effectiveLang = normalizeAppLanguage(
+    lang ?? (typeof document !== 'undefined' ? document.documentElement?.lang : undefined),
+  );
   if (!code) return effectiveLang === 'en-US' ? 'Unbound' : '未绑定';
   const special = SPECIAL_LABELS[effectiveLang][code];
   if (special) return special;

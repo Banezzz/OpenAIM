@@ -584,11 +584,31 @@ const PLAYLIST_EN: Record<string, PlaylistLocaleCopy> = {
   },
 };
 
+/** Copy that a custom drill gets when its author or its imported file leaves the field out. */
+const DEFAULT_CUSTOM_COPY_EN: ReadonlyMap<string, string> = new Map([
+  ['自定义参数训练', 'Custom Scenario'],
+  ['由玩家自定义创建的训练项目。', 'Custom player-created training scenario.'],
+  [
+    '通过内置项目编辑器创建的专属训练场景，可随时调整尺寸、速度、距离与移动模式。',
+    'Custom player-created training scenario.',
+  ],
+]);
+
 export function localizeScenario(
   scenario: ScenarioConfig,
   lang: AppLanguage | undefined,
 ): ScenarioConfig {
-  if (lang !== 'en-US' || !scenario.builtIn) return scenario;
+  if (lang !== 'en-US') return scenario;
+  if (!scenario.builtIn) {
+    const subtitle = DEFAULT_CUSTOM_COPY_EN.get(scenario.subtitle);
+    const description = DEFAULT_CUSTOM_COPY_EN.get(scenario.description);
+    if (subtitle === undefined && description === undefined) return scenario;
+    return {
+      ...scenario,
+      subtitle: subtitle ?? scenario.subtitle,
+      description: description ?? scenario.description,
+    };
+  }
 
   const direct = SCENARIO_EN[scenario.id];
   if (direct) {

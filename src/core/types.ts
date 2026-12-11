@@ -518,6 +518,11 @@ export interface EngineRunOverrides {
   flashEnabledOverride?: boolean | null;
   goalReps?: number | null;
   goalKills?: number | null;
+  /**
+   * Blocks the custom angle recorder while the run plays the official angles: its list would start
+   * empty and replace the angles the player saved for the route.
+   */
+  disableCustomPreaimRecorder?: boolean;
 }
 
 export interface PreaimRecorderDraftState {

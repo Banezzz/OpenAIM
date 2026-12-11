@@ -94,6 +94,8 @@ import { ChunkErrorBoundary } from './components/common/ChunkErrorBoundary';
 import { CommandPaletteModal } from './components/modals/CommandPaletteModal';
 import type { PaletteToolAction } from './components/modals/commandPaletteIndex';
 import { formatGameName } from './components/modals/modalLocale';
+// Eager: the first launch of the installed app may be offline, and only entry bundles are precached.
+import { OnboardingModal } from './components/modals/OnboardingModal';
 import {
   LeftSidebar,
   RightSidebar,
@@ -104,9 +106,6 @@ import {
 import type { SidebarFilter } from './components/shell';
 
 // Code-split every other modal dialog so the initial 3D shooting range loads fast
-const OnboardingModal = lazy(() =>
-  import('./components/modals/OnboardingModal').then((m) => ({ default: m.OnboardingModal })),
-);
 const SettingsModal = lazy(() =>
   import('./components/modals/settings/SettingsModal').then((m) => ({ default: m.SettingsModal })),
 );
@@ -296,7 +295,7 @@ export default function App(): React.ReactElement {
 
   const lang = settings.display.language;
   const allScenarios = useMemo(
-    () => [...BUILTIN_SCENARIOS.map((s) => localizeScenario(s, lang)), ...customScenarios],
+    () => [...BUILTIN_SCENARIOS, ...customScenarios].map((s) => localizeScenario(s, lang)),
     [customScenarios, lang],
   );
   const allPlaylists = useMemo(
@@ -592,7 +591,8 @@ export default function App(): React.ReactElement {
   const applyStandardOverrides = useCallback(
     (scenarioId: string, disableFreeplay: boolean) => {
       const step = getPlaylistStep(scenarioId);
-      const savedCustomAngles = step
+      const inPlaylistStep = step !== null;
+      const savedCustomAngles = inPlaylistStep
         ? null
         : (customPreaimOverlaysRef.current[settingsRef.current.training.preaimRouteId]?.angles ??
           null);
@@ -613,6 +613,7 @@ export default function App(): React.ReactElement {
         flashEnabledOverride: step?.flashEnabledOverride ?? null,
         goalReps: step?.goalReps ?? null,
         goalKills: step?.goalKills ?? null,
+        disableCustomPreaimRecorder: inPlaylistStep,
       };
       engineRef.current?.setRunOverrides(ov);
     },
@@ -774,6 +775,8 @@ export default function App(): React.ReactElement {
           routeId: PreaimRouteId,
           angles: CustomPreaimAngleInput[],
         ) => {
+          // Playlist steps play the official angles, so a list recorded there lacks the saved ones.
+          if (playlistRef.current && !playlistRef.current.completed) return;
           setCustomPreaimOverlays((prev) => {
             const next: Record<string, CustomPreaimRouteOverlay> = {
               ...prev,
@@ -1028,13 +1031,36 @@ export default function App(): React.ReactElement {
     syncEngineScenarioNow,
   ]);
 
+  /**
+   * Leaves a finished playlist or benchmark. The engine still holds the overrides of the last step
+   * and would keep showing its route, weapon and threat under the player's own settings.
+   */
+  const leaveFinishedSession = useCallback(
+    (nextModal: ActiveModal) => {
+      exitSessions();
+      const scen = activeScenarioRef.current;
+      applyStandardOverrides(scen.id, false);
+      if (scen.arena === 'preaim_corridor') {
+        ensureRouteReady(settingsRef.current.training.preaimRouteId);
+      }
+      setActiveModal(nextModal);
+      engineRef.current?.stopToIdle();
+    },
+    [applyStandardOverrides, ensureRouteReady, exitSessions],
+  );
+
   // Dismiss result modal cleanly back to idle (prevents stuck `phase === 'finished'`)
   const dismissRunResult = useCallback(() => {
+    // Also reached from a finished playlist, by inspecting one of its runs.
+    if (playlistRef.current?.completed || comprehensiveRef.current.completed) {
+      leaveFinishedSession(null);
+      return;
+    }
     setActiveModal(null);
     if (hudStore.getSnapshot().phase === 'finished') {
       engineRef.current?.stopToIdle();
     }
-  }, [hudStore]);
+  }, [hudStore, leaveFinishedSession]);
 
   const toggleImmersionMode = useCallback(() => {
     setSettings((prev) => ({
@@ -1788,16 +1814,22 @@ export default function App(): React.ReactElement {
   }, [notify, selectScenario]);
   const selectPreaimRoute = useCallback(
     (routeId: PreaimRouteId) => {
-      const unchanged =
-        routeId === settingsRef.current.training.preaimRouteId &&
-        preaimCheckpointRef.current === null &&
-        preaimFocusRef.current === null;
-      // Syncing angles rebuilds the map, which must not happen to a paused run for nothing.
-      if (unchanged) return;
-      commitPreaimRoute(routeId);
-      syncSavedPreaimAngles(routeId);
+      if (routeId === settingsRef.current.training.preaimRouteId) clearPreaimSelection();
+      else commitPreaimRoute(routeId);
+      const scen = activeScenarioRef.current;
+      if (scen.arena !== 'preaim_corridor' || getPlaylistStep(scen.id)) return;
+      // Rebuilds the map only if the engine differs, so a paused run survives a repeated click.
+      applyStandardOverrides(scen.id, isInTimedSession());
+      ensureRouteReady(routeId);
     },
-    [commitPreaimRoute, syncSavedPreaimAngles],
+    [
+      applyStandardOverrides,
+      clearPreaimSelection,
+      commitPreaimRoute,
+      ensureRouteReady,
+      getPlaylistStep,
+      isInTimedSession,
+    ],
   );
   const togglePreaimTeaching = useCallback((teachingMode: boolean) => {
     setSettings((prev) => ({
@@ -2215,8 +2247,8 @@ export default function App(): React.ReactElement {
               onChangePreaimThreatLevel={changePreaimThreatLevel}
               onSelectPreaimCheckpoint={handleSelectPreaimCheckpoint}
               onClearPreaimFocus={handleClearPreaimFocus}
-              onTogglePreaimRecorder={handleTogglePreaimRecorder}
-              onRecordPreaimStep={handleRecordPreaimStep}
+              onTogglePreaimRecorder={activePlaylistStep ? undefined : handleTogglePreaimRecorder}
+              onRecordPreaimStep={activePlaylistStep ? undefined : handleRecordPreaimStep}
               onClearCustomPreaim={handleClearCustomPreaim}
               onExportCustomPreaimCode={handleExportCustomPreaimCode}
               onImportCustomPreaimCode={handleImportCustomPreaimCode}
@@ -2274,11 +2306,14 @@ export default function App(): React.ReactElement {
             onTogglePreaimTeaching={togglePreaimTeaching}
             onTogglePreaimSpawnMode={togglePreaimSpawnMode}
             onChangePreaimThreatLevel={changePreaimThreatLevel}
-            preaimCheckpointIndex={preaimCheckpointIndex}
-            preaimFocusAngleIds={preaimFocusAngleIds}
+            // Checkpoint and focus belong to the single drill; a playlist step ignores both.
+            preaimCheckpointIndex={activePlaylistStep ? null : preaimCheckpointIndex}
+            preaimFocusAngleIds={activePlaylistStep ? null : preaimFocusAngleIds}
             customPreaimAngles={activeCustomPreaimAngles}
-            onSelectPreaimCheckpoint={handleSelectPreaimCheckpoint}
-            onClearPreaimFocus={handleClearPreaimFocus}
+            onSelectPreaimCheckpoint={
+              activePlaylistStep ? undefined : handleSelectPreaimCheckpoint
+            }
+            onClearPreaimFocus={activePlaylistStep ? undefined : handleClearPreaimFocus}
           />
         )}
       </main>
@@ -2311,6 +2346,32 @@ export default function App(): React.ReactElement {
         />
       </ChunkErrorBoundary>
 
+      <ChunkErrorBoundary
+        lang={settings.display.language}
+        resetKey={activeModal}
+        onDismiss={dismissRunResult}
+      >
+        {activeModal === 'onboarding' && (
+          <OnboardingModal
+            open
+            settings={settings}
+            onComplete={(game: GameId, sens: number, dpi: number) => {
+              setSettings((prev) => ({
+                ...prev,
+                onboardingDone: true,
+                game: {
+                  ...prev.game,
+                  activeGame: game,
+                  dpi,
+                  sensByGame: { ...prev.game.sensByGame, [game]: sens },
+                },
+              }));
+              setActiveModal(null);
+            }}
+          />
+        )}
+      </ChunkErrorBoundary>
+
       {/* Lazy-loaded Modals: only mounted & fetched when active */}
       <ChunkErrorBoundary
         lang={settings.display.language}
@@ -2318,26 +2379,6 @@ export default function App(): React.ReactElement {
         onDismiss={dismissRunResult}
       >
         <Suspense fallback={null}>
-          {activeModal === 'onboarding' && (
-            <OnboardingModal
-              open
-              settings={settings}
-              onComplete={(game: GameId, sens: number, dpi: number) => {
-                setSettings((prev) => ({
-                  ...prev,
-                  onboardingDone: true,
-                  game: {
-                    ...prev.game,
-                    activeGame: game,
-                    dpi,
-                    sensByGame: { ...prev.game.sensByGame, [game]: sens },
-                  },
-                }));
-                setActiveModal(null);
-              }}
-            />
-          )}
-
           {activeModal === 'settings' && (
             <SettingsModal
               open
@@ -2492,18 +2533,10 @@ export default function App(): React.ReactElement {
               open
               runs={comprehensive.runs}
               settings={settings}
-              onClose={() => {
-                setComprehensive(IDLE_COMPREHENSIVE_STATE);
-                setActiveModal(null);
-                engineRef.current?.stopToIdle();
-              }}
+              onClose={() => leaveFinishedSession(null)}
               onRestart={startComprehensive}
               onApplySuggestedSens={handleApplySuggestedSens}
-              onOpenTuner={() => {
-                setComprehensive(IDLE_COMPREHENSIVE_STATE);
-                engineRef.current?.stopToIdle();
-                setActiveModal('tuner');
-              }}
+              onOpenTuner={() => leaveFinishedSession('tuner')}
             />
           )}
 
@@ -2527,11 +2560,7 @@ export default function App(): React.ReactElement {
               lang={settings.display.language}
               playlist={activePlaylist?.playlist ?? null}
               runs={activePlaylist?.runs ?? []}
-              onClose={() => {
-                setActivePlaylist(null);
-                setActiveModal(null);
-                engineRef.current?.stopToIdle();
-              }}
+              onClose={() => leaveFinishedSession(null)}
               onRestart={() => {
                 if (activePlaylist) startPlaylist(activePlaylist.playlist);
               }}

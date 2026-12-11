@@ -1,4 +1,5 @@
 import { DEFAULT_SETTINGS, WEAPON_SPECS } from './defaults';
+import { normalizeAppLanguage } from './keyLabels';
 import { BUILTIN_PLAYLISTS } from './playlists';
 import {
   DEFAULT_PREAIM_ROUTE_ID,
@@ -198,6 +199,7 @@ function isPreaimThreatLevel(value: unknown): value is PreaimThreatLevel {
 }
 
 function sanitizeMergedSettings(settings: AppSettings): AppSettings {
+  settings.display.language = normalizeAppLanguage(settings.display.language);
   if (!isUiThemeId(settings.display.uiTheme)) {
     settings.display.uiTheme = DEFAULT_SETTINGS.display.uiTheme;
   }
@@ -417,8 +419,11 @@ const PLAYLIST_ILLUSTRATIONS: Record<TrainingPlaylist['illustration'], true> = {
   iso: true,
 };
 
-/** Drops malformed items, and playlists left without any playable item. */
-function sanitizeCustomPlaylists(list: readonly unknown[]): TrainingPlaylist[] {
+/**
+ * Turns untrusted playlists from storage, a backup or a shared file into complete ones. Drops
+ * malformed items, and playlists left without any playable item.
+ */
+export function sanitizeCustomPlaylists(list: readonly unknown[]): TrainingPlaylist[] {
   const uniqueId = createUniqueIds(BUILTIN_PLAYLISTS, list);
   const playlists: TrainingPlaylist[] = [];
   for (const raw of list) {

@@ -18,12 +18,25 @@ fi
 # Built outside the repository, so that concurrent runs and local builds never share an output directory.
 LOCAL_DIST="$(mktemp -d "${TMPDIR:-/tmp}/openaim-dist.XXXXXX")"
 trap 'rm -rf "${LOCAL_DIST}"' EXIT
+# `mktemp -d` creates a 0700 directory. The archive carries that mode to the server, where the nginx
+# workers do not run as root and would answer 403 to every request.
+chmod 755 "${LOCAL_DIST}"
 
 cd "${ROOT_DIR}"
 ./node_modules/.bin/tsc -b
 ./node_modules/.bin/vite build --outDir "${LOCAL_DIST}" --emptyOutDir
+chmod -R a+rX "${LOCAL_DIST}"
+chmod 755 "${LOCAL_DIST}"
 
 [ -s "${LOCAL_DIST}/index.html" ] || { echo "Build produced no index.html" >&2; exit 1; }
+case "$(ls -ld "${LOCAL_DIST}")" in
+  d??????r-x*) ;;
+  *) echo "Build output root is not world-readable/traversable" >&2; exit 1 ;;
+esac
+case "$(ls -l "${LOCAL_DIST}/index.html")" in
+  -??????r*) ;;
+  *) echo "Built index.html is not world-readable" >&2; exit 1 ;;
+esac
 # Map packs are loaded on demand, so index.html does not reference them.
 for pack_num in 1 2 3 4 5; do
   pack_found=0
@@ -60,13 +73,17 @@ BACKUP_CFG=".config.old.${RUN_ID}"
 LOCK_DIR=""
 CONFIG_SAVED=0
 SWAPPED=0
+# 1 from the moment a container may be running on top of this run's release
+CANDIDATE_MOUNTED=0
 DEPLOY_OK=0
 
-# Puts back exactly the configuration files that existed before this run.
+# Puts back exactly the configuration files that existed before this run. The backup itself stays
+# complete, because an operator needs it if the rollback cannot be finished.
 restore_config() {
   for name in nginx.conf docker-compose.yml release-assets.txt; do
     if [ -f "${BACKUP_CFG}/${name}" ]; then
-      mv -f "${BACKUP_CFG}/${name}" "${name}"
+      cp -p "${BACKUP_CFG}/${name}" "${BACKUP_CFG}/.${name}"
+      mv -f "${BACKUP_CFG}/.${name}" "${name}"
     else
       rm -f "${name}"
     fi
@@ -74,7 +91,9 @@ restore_config() {
 }
 
 # A container that was not recreated still has the previous directory mounted, whatever its name is.
-# That directory must therefore be renamed back, never copied or emptied.
+# That directory must therefore be renamed back, never copied or emptied. The same holds for the
+# failed release: its files may only be deleted once no container can be serving them.
+# Returns non-zero when something was left on disk for the operator.
 roll_back() {
   if [ -d "${OLD_DIR}" ]; then
     echo "Deploy failed, restoring the previous release" >&2
@@ -90,8 +109,13 @@ roll_back() {
   if [ "${CONFIG_SAVED}" -eq 1 ]; then restore_config; fi
   if [ "${SWAPPED}" -eq 1 ]; then
     # The container may already have been recreated on top of the failed release.
-    docker compose up -d --force-recreate </dev/null 9>&- >/dev/null 2>&1 \
-      || echo "Could not recreate the container for the previous release" >&2
+    if ! docker compose up -d --force-recreate </dev/null 9>&- >/dev/null 2>&1; then
+      echo "Could not recreate the container for the previous release" >&2
+      if [ "${CANDIDATE_MOUNTED}" -eq 1 ]; then
+        echo "It still serves ${FAILED_DIR}. Run 'docker compose up -d --force-recreate' in ${REMOTE_DIR}, then delete ${FAILED_DIR} and ${BACKUP_CFG}" >&2
+        return 1
+      fi
+    fi
   fi
   rm -rf "${FAILED_DIR}"
 }
@@ -133,6 +157,15 @@ verify_stage() {
     echo "Staged release has no index.html" >&2
     exit 1
   fi
+  # The nginx workers are neither the owner nor in the group of these files.
+  case "$(ls -ld "${STAGE_DIR}")" in
+    d??????r-x*) ;;
+    *) echo "Staged release root is not world-readable/traversable" >&2; exit 1 ;;
+  esac
+  case "$(ls -l "${STAGE_DIR}/index.html")" in
+    -??????r*) ;;
+    *) echo "Staged index.html is not world-readable" >&2; exit 1 ;;
+  esac
   for asset in $(grep -o '/assets/[^"'\''[:space:]>]*' "${STAGE_DIR}/index.html"); do
     if [ ! -s "${STAGE_DIR}${asset}" ]; then
       echo "Staged release is missing ${asset}" >&2
@@ -152,6 +185,9 @@ verify_stage() {
   done
 }
 
+# Neither the archive nor the umask of the SSH user decides who may read the release.
+chmod -R a+rX "${STAGE_DIR}"
+chmod 755 "${STAGE_DIR}"
 verify_stage
 mkdir -p "${STAGE_DIR}/assets"
 ls "${STAGE_DIR}/assets" > "${STAGE_DIR}/.release-assets.txt"
@@ -161,6 +197,7 @@ if [ -d dist/assets ]; then
     name="${file##*/}"
     if [ -e "${STAGE_DIR}/assets/$name" ]; then continue; fi
     cp -p "$file" "${STAGE_DIR}/assets/$name"
+    chmod a+r "${STAGE_DIR}/assets/$name"
     if [ ! -f release-assets.txt ] || grep -Fxq -- "$name" release-assets.txt; then
       touch "${STAGE_DIR}/assets/$name"
     fi
@@ -188,7 +225,12 @@ find . -maxdepth 1 -type d -name '.dist.stage.*' -mtime +1 -exec rm -rf {} +
 # The running container keeps serving the old directory until it is recreated, so `cleanup` removes
 # that directory only once the new release has passed the checks below.
 # stdin carries this script and fd 9 the lock, so the child must inherit neither.
-docker compose up -d --force-recreate </dev/null 9>&-
+# The flag is set first: a run that is interrupted here cannot tell whether the container was replaced.
+CANDIDATE_MOUNTED=1
+if ! docker compose up -d --force-recreate </dev/null 9>&-; then
+  CANDIDATE_MOUNTED=0
+  exit 1
+fi
 
 # /healthz answers 200 even without a release, so the application shell is checked as well.
 base="http://127.0.0.1:${LOCAL_PORT}"

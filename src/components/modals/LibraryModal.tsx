@@ -12,6 +12,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { localizeScenario } from '../../core/catalogI18n';
 import { formatTag } from '../../core/i18n';
 import { sanitizeSharedScenario } from '../../core/share';
 import type { AppLanguage, ScenarioConfig, ScenarioTag, SceneSettings } from '../../core/types';
@@ -64,7 +65,7 @@ export function LibraryModal(props: LibraryModalProps): React.ReactElement | nul
 function LibraryModalInner({
   open,
   lang,
-  scenarios,
+  scenarios: sourceScenarios,
   activeScenarioId,
   favorites,
   sceneSettings,
@@ -78,6 +79,10 @@ function LibraryModalInner({
   onImportScenarioJson,
 }: LibraryModalProps): React.ReactElement {
   const isEn = lang === 'en-US';
+  const scenarios = useMemo(
+    () => sourceScenarios.map((s) => localizeScenario(s, lang)),
+    [sourceScenarios, lang],
+  );
   const [category, setCategory] = useState<CategoryFilter>('全部');
   const [showStrafe, setShowStrafe] = useState<boolean>(true);
   const [onlyFavorites, setOnlyFavorites] = useState<boolean>(false);

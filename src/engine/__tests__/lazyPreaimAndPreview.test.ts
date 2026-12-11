@@ -7,7 +7,12 @@ import {
   ensurePreaimRouteLoaded,
 } from '../../core/preaimPackLoader';
 import { getAllLoadedPreaimRoutes, getLoadedPreaimRoute } from '../../core/preaimRouteStore';
-import { PREAIM_BIOMES, PREAIM_STANDARD_GREYBOX, type PreaimRouteId } from '../../core/preaimTypes';
+import {
+  PREAIM_BIOMES,
+  PREAIM_STANDARD_GREYBOX,
+  type CustomPreaimAngleInput,
+  type PreaimRouteId,
+} from '../../core/preaimTypes';
 import { BUILTIN_SCENARIOS } from '../../core/scenarios';
 import type {
   AppSettings,
@@ -109,6 +114,8 @@ interface EngineInternals {
   createWebGLRenderer: (antialias: boolean) => unknown;
   rebuildRenderer: (antialias: boolean) => void;
   handleKeyDown: (e: Partial<KeyboardEvent>) => void;
+  handleKeyUp: (e: Partial<KeyboardEvent>) => void;
+  handleWindowBlur: () => void;
   webglAvailable: boolean;
 }
 
@@ -119,12 +126,17 @@ function mount(scenarioId: string, routeId: PreaimRouteId = 'ascent-a-main') {
   settings.training.clickToStart = false;
   const snapshots: LiveHudSnapshot[] = [];
   const completed: RunTelemetry[] = [];
+  const recorded: CustomPreaimAngleInput[][] = [];
   const engine = new AimEngine(
     makeElement() as unknown as HTMLElement,
     settings,
     BUILTIN_SCENARIOS.find((s) => s.id === scenarioId)!,
     { sizeMultiplier: 1, speedMultiplier: 1, durationSec: 60 },
-    { onHudUpdate: (s) => snapshots.push(s), onRunComplete: (t) => completed.push(t) },
+    {
+      onHudUpdate: (s) => snapshots.push(s),
+      onRunComplete: (t) => completed.push(t),
+      onCustomPreaimAnglesChange: (_routeId, angles) => recorded.push(angles),
+    },
   );
   const selectRoute = (id: PreaimRouteId): void => {
     settings.training.preaimRouteId = id;
@@ -134,6 +146,7 @@ function mount(scenarioId: string, routeId: PreaimRouteId = 'ascent-a-main') {
     engine,
     settings,
     completed,
+    recorded,
     selectRoute,
     hud: () => snapshots[snapshots.length - 1],
     internals: engine as unknown as EngineInternals,
@@ -437,13 +450,79 @@ describe('keyboard chords', () => {
     // Cmd is no movement key, but the page must still survive it in a live run.
     expect(press(internals, { code: 'KeyR', metaKey: true })).toHaveBeenCalled();
     expect(restart).not.toHaveBeenCalled();
+    press(internals, { code: 'ControlLeft', ctrlKey: true });
     expect(press(internals, { code: 'KeyR', ctrlKey: true })).toHaveBeenCalled();
     expect(restart).toHaveBeenCalledTimes(1);
+    // The player keeps holding crouch through the restart.
+    press(internals, { code: 'KeyR', ctrlKey: true });
+    expect(restart).toHaveBeenCalledTimes(2);
 
     engine.pause();
     expect(hud().phase).toBe('paused');
     expect(press(internals, { code: 'KeyR', ctrlKey: true })).not.toHaveBeenCalled();
+    expect(restart).toHaveBeenCalledTimes(2);
+    engine.dispose();
+  });
+
+  it('tells the bound Ctrl key from the other one', () => {
+    const { engine, internals, restart } = startWithRestartBind('KeyR');
+    const ctrlR = () => press(internals, { code: 'KeyR', ctrlKey: true });
+
+    // The right Ctrl is bound to nothing, so this is the browser's reload: blocked, but no restart.
+    press(internals, { code: 'ControlRight', ctrlKey: true });
+    expect(ctrlR()).toHaveBeenCalled();
+    press(internals, { code: 'ControlLeft', ctrlKey: true });
+    ctrlR();
+    expect(restart).not.toHaveBeenCalled();
+    internals.handleKeyUp({ code: 'ControlRight' });
+    ctrlR();
     expect(restart).toHaveBeenCalledTimes(1);
+
+    // After a blur nobody knows which key is down, until the next keydown says so.
+    internals.handleWindowBlur();
+    ctrlR();
+    expect(restart).toHaveBeenCalledTimes(1);
+
+    // A keyup that went to another window is noticed with the next key.
+    press(internals, { code: 'ControlRight', ctrlKey: true });
+    press(internals, { code: 'KeyW' });
+    press(internals, { code: 'ControlLeft', ctrlKey: true });
+    ctrlR();
+    expect(restart).toHaveBeenCalledTimes(2);
+    engine.dispose();
+  });
+
+  it('starts the clock with Space, but not with a chord that contains it', () => {
+    const { engine, settings, hud, internals } = mount('four-target');
+    settings.training.clickToStart = true;
+    settings.controls.keybinds.crouch = 'KeyC';
+    engine.updateSettings(settings);
+    engine.start();
+    tick(5);
+    expect(hud().clickToStartWaiting).toBe(true);
+    for (const [code, mod] of [
+      ['ControlLeft', { ctrlKey: true }],
+      ['AltLeft', { altKey: true }],
+      ['MetaLeft', { metaKey: true }],
+    ] as const) {
+      press(internals, { code, ...mod });
+      press(internals, { code: 'Space', ...mod });
+      internals.handleKeyUp({ code });
+      tick(1);
+      expect(hud(), code).toMatchObject({ phase: 'countdown', clickToStartWaiting: true });
+    }
+    press(internals, { code: 'Space' });
+    tick(1);
+    expect(hud().phase).toBe('running');
+
+    // Ctrl is the crouch key again, so a crouching player may start.
+    settings.controls.keybinds.crouch = 'ControlLeft';
+    engine.updateSettings(settings);
+    engine.restart();
+    press(internals, { code: 'ControlLeft', ctrlKey: true });
+    press(internals, { code: 'Space', ctrlKey: true });
+    tick(1);
+    expect(hud().phase).toBe('running');
     engine.dispose();
   });
 
@@ -472,6 +551,7 @@ describe('keyboard chords', () => {
     press(internals, { code: 'AltLeft', altKey: true });
     expect(restart).toHaveBeenCalledTimes(1);
     tick(5);
+    press(internals, { code: 'ControlLeft', altKey: true, ctrlKey: true });
     press(internals, { code: 'AltLeft', altKey: true, ctrlKey: true });
     expect(restart).toHaveBeenCalledTimes(2);
     engine.dispose();
@@ -481,6 +561,7 @@ describe('keyboard chords', () => {
     const { engine, settings, hud, internals } = startWithRestartBind('KeyR');
     const reload = vi.spyOn(internals.viewmodel, 'triggerReload');
     expect(settings.controls.keybinds).toMatchObject({ crouch: 'ControlLeft', reload: 'KeyG' });
+    press(internals, { code: 'ControlLeft', ctrlKey: true });
     press(internals, { code: 'KeyG', ctrlKey: true });
     expect(reload).toHaveBeenCalledTimes(1);
     press(internals, { code: 'Digit3', ctrlKey: true });
@@ -522,6 +603,46 @@ describe('keyboard chords', () => {
     engine.dispose();
   });
 
+  it('keeps the recorder out of a playlist step, whose angles are the official ones', async () => {
+    await ensurePreaimRouteLoaded('split-a-attack');
+    const { engine, hud, internals, recorded } = mount('preaim-peek', 'split-a-attack');
+    const saved: CustomPreaimAngleInput = {
+      calloutZh: '甲',
+      calloutEn: 'Alpha',
+      stance: 'standing',
+      position: [1, 0, -5],
+      safePos: [0, 0, 0],
+      peekPos: [1, 0, 0],
+    };
+    const recordAll = (): void => {
+      for (const code of ['KeyB', 'KeyN', 'KeyM']) press(internals, { code });
+    };
+
+    engine.togglePreaimRecorder(true);
+    engine.setRunOverrides({ customPreaimAngles: null, disableCustomPreaimRecorder: true });
+    expect(hud().preaimState?.recorderDraft).toMatchObject({ active: false, botPos: null });
+    recordAll();
+    engine.togglePreaimRecorder(true);
+    expect(hud().preaimState?.recorderDraft?.active).toBe(false);
+    engine.start();
+    tick(5);
+    expect(hud().phase).toBe('running');
+    // The setter passes every other override on, so it must not lose this one.
+    engine.setSensitivityOverride(0.4);
+    recordAll();
+    expect(press(internals, { code: 'KeyM' })).not.toHaveBeenCalled();
+    expect(engine.recordCustomPreaimStep('peek')).toBeNull();
+    expect(hud().preaimState?.customAngleCount ?? 0).toBe(0);
+    expect(recorded).toEqual([]);
+
+    engine.stopToIdle();
+    engine.setRunOverrides({ customPreaimAngles: [saved] });
+    recordAll();
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0].map((a) => a.calloutEn)).toEqual(['Alpha', 'Custom Hold #2']);
+    engine.dispose();
+  });
+
   it('records a crouched angle with the default Ctrl crouch key', async () => {
     await ensurePreaimRouteLoaded('split-a-attack');
     const { engine, hud, internals } = mount('preaim-peek', 'split-a-attack');
@@ -542,6 +663,7 @@ describe('keyboard chords', () => {
     tick(5);
     expect(hud().phase).toBe('running');
     record.mockClear();
+    press(internals, { code: 'ControlLeft', ctrlKey: true });
     press(internals, { code: 'KeyB', ctrlKey: true });
     expect(record).toHaveBeenCalledWith('bot');
     engine.dispose();

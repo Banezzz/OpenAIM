@@ -360,6 +360,7 @@ export class AimEngine {
   private flashEnabledOverride: boolean | null = null;
   private goalRepsOverride: number | null = null;
   private goalKillsOverride: number | null = null;
+  private customPreaimRecorderDisabled = false;
 
   // Cached rendered projection FOV
   private actualHfovDeg = 103;
@@ -396,6 +397,11 @@ export class AimEngine {
   private radPerCountX = 0;
   private radPerCountY = 0;
   private pressedKeys = new Set<string>();
+  /**
+   * Modifier keys that are physically down: `e.ctrlKey` and its siblings do not tell left from right.
+   * Unlike `pressedKeys` this survives a restart, because the player may keep holding crouch.
+   */
+  private heldModifierCodes = new Set<string>();
   private lmbDown = false;
   private rmbDown = false;
   private crouchToggled = false;
@@ -873,12 +879,7 @@ export class AimEngine {
     this.quickTweak = normalizeQuickTweak(quickTweak);
 
     if (!this.isPreaimCorridorMode() && this.preaimRecorderDraft.active) {
-      this.preaimRecorderDraft = {
-        active: false,
-        stance: 'standing',
-        botPos: null,
-        safePos: null,
-      };
+      this.resetPreaimRecorderDraft();
     }
 
     if (
@@ -930,6 +931,7 @@ export class AimEngine {
       this.flashEnabledOverride = null;
       this.goalRepsOverride = null;
       this.goalKillsOverride = null;
+      this.customPreaimRecorderDisabled = false;
     } else {
       this.baseSensOverride =
         typeof overrides.baseSens === 'number' && Number.isFinite(overrides.baseSens)
@@ -986,7 +988,9 @@ export class AimEngine {
         overrides.goalKills > 0
           ? Math.floor(overrides.goalKills)
           : null;
+      this.customPreaimRecorderDisabled = Boolean(overrides.disableCustomPreaimRecorder);
     }
+    if (this.customPreaimRecorderDisabled) this.resetPreaimRecorderDraft();
 
     if (this.getEffectivePreaimThreatLevel() === 'off') {
       this.preaimMaxThreatRatio = 0;
@@ -1068,6 +1072,7 @@ export class AimEngine {
       flashEnabledOverride: this.flashEnabledOverride,
       goalReps: this.goalRepsOverride,
       goalKills: this.goalKillsOverride,
+      disableCustomPreaimRecorder: this.customPreaimRecorderDisabled,
     });
   }
 
@@ -1125,6 +1130,7 @@ export class AimEngine {
 
   public recordCustomPreaimStep(step: 'bot' | 'safe' | 'peek'): CustomPreaimAngleInput | null {
     if (this.disposed || !this.isPreaimCorridorMode()) return null;
+    if (this.customPreaimRecorderDisabled) return null;
     if (this.phase !== 'idle' && this.phase !== 'paused' && this.phase !== 'running') {
       return null;
     }
@@ -1216,8 +1222,17 @@ export class AimEngine {
     return created;
   }
 
+  private resetPreaimRecorderDraft(): void {
+    this.preaimRecorderDraft = {
+      active: false,
+      stance: 'standing',
+      botPos: null,
+      safePos: null,
+    };
+  }
+
   public togglePreaimRecorder(active?: boolean): void {
-    if (this.disposed) return;
+    if (this.disposed || this.customPreaimRecorderDisabled) return;
     const next = typeof active === 'boolean' ? active : !this.preaimRecorderDraft.active;
     this.preaimRecorderDraft = {
       active: next,
@@ -1380,6 +1395,7 @@ export class AimEngine {
 
   public stopToIdle(): void {
     if (this.disposed) return;
+    this.heldModifierCodes.clear();
     this.exitPointerLockSafely();
     this.enterIdlePreview();
   }
@@ -1413,6 +1429,8 @@ export class AimEngine {
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.pressedKeys.clear();
+    this.heldModifierCodes.clear();
 
     if (this.rafId !== null) {
       window.cancelAnimationFrame(this.rafId);
@@ -2758,8 +2776,23 @@ export class AimEngine {
     this.switchWeaponSlot(next);
   }
 
+  private trackHeldModifiers(e: KeyboardEvent): void {
+    // A key released while another window had the focus never reports its keyup here.
+    for (const [family, held] of [
+      ['Control', e.ctrlKey],
+      ['Alt', e.altKey],
+      ['Meta', e.metaKey],
+    ] as const) {
+      if (held) continue;
+      this.heldModifierCodes.delete(`${family}Left`);
+      this.heldModifierCodes.delete(`${family}Right`);
+    }
+    if (/^(?:Control|Alt|Meta)(?:Left|Right)$/.test(e.code)) this.heldModifierCodes.add(e.code);
+  }
+
   private handleKeyDown(e: KeyboardEvent): void {
     if (this.disposed) return;
+    this.trackHeldModifiers(e);
     if (isEditableTarget(e.target)) return;
 
     const binds = this.settings.controls.keybinds;
@@ -2784,14 +2817,19 @@ export class AimEngine {
 
     // Ctrl/Cmd/Alt chords belong to the shell and the browser. A held modifier is gameplay input only
     // when it is the pressed bind itself or, while the player can move, one of the movement binds.
+    // Only that exact physical key counts: crouching with the left Ctrl does not free the right one.
     const movementBinds = inLiveInputPhase
       ? [binds.forward, binds.backward, binds.left, binds.right, binds.walk, binds.crouch, binds.jump]
       : [];
     const isExternalChord = (bind = ''): boolean => {
-      const isExternal = (held: boolean, modifier: 'Control' | 'Meta' | 'Alt'): boolean =>
-        held &&
-        !bind.startsWith(modifier) &&
-        !movementBinds.some((movementBind) => movementBind.startsWith(modifier));
+      const isExternal = (held: boolean, modifier: 'Control' | 'Meta' | 'Alt'): boolean => {
+        if (!held) return false;
+        const codes = [`${modifier}Left`, `${modifier}Right`].filter((c) =>
+          this.heldModifierCodes.has(c),
+        );
+        // No known key: it went down while the engine was not listening, so it is not crouching either.
+        return codes.length === 0 || codes.some((c) => c !== bind && !movementBinds.includes(c));
+      };
       return (
         isExternal(e.ctrlKey, 'Control') ||
         isExternal(e.metaKey, 'Meta') ||
@@ -2815,6 +2853,7 @@ export class AimEngine {
     // Custom Pre-Aim Recorder shortcuts ([B] bot -> [N] safe -> [M] peek) in idle / paused / running
     if (
       this.isPreaimCorridorMode() &&
+      !this.customPreaimRecorderDisabled &&
       !isExternalChord() &&
       !e.repeat &&
       !dialogOpen &&
@@ -2839,7 +2878,13 @@ export class AimEngine {
 
     if (!inLiveInputPhase) return;
 
-    if (this.phase === 'countdown' && this.clickToStartWaiting && code === 'Space' && !e.repeat) {
+    if (
+      this.phase === 'countdown' &&
+      this.clickToStartWaiting &&
+      code === 'Space' &&
+      !e.repeat &&
+      !isExternalChord('Space')
+    ) {
       e.preventDefault();
       this.clearClickToStartOrb();
       this.enterRunningPhase();
@@ -2888,10 +2933,12 @@ export class AimEngine {
   }
 
   private handleKeyUp(e: KeyboardEvent): void {
+    this.heldModifierCodes.delete(e.code);
     this.pressedKeys.delete(e.code);
   }
 
   private handleWindowBlur(): void {
+    this.heldModifierCodes.clear();
     this.clearTransientInputs();
   }
 
