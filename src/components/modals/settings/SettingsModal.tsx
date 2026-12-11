@@ -27,6 +27,7 @@ import { ModalShell } from '../../common/ModalShell';
 import { AudioTab, DisplayTab } from './DisplayAudioTabs';
 import { ControlsTab, GameTab, TrainingTab } from './GameControlsTabs';
 import { CrosshairTab, SceneTab } from './SceneCrosshairTabs';
+import { applySceneEdit } from './sceneThemeLink';
 
 export type SettingsTabId =
   | 'game'
@@ -277,6 +278,7 @@ function SettingsModalInner({
         <div className="min-h-0 flex-1 overflow-y-auto ms-scroll p-4 sm:p-5 bg-[var(--bg-panel)]">
           {activeTab === 'game' && (
             <GameTab
+              lang={lang}
               game={draft.game}
               aspectRatio={draft.display.aspectRatio}
               onChange={(game) => setDraft((prev) => ({ ...prev, game }))}
@@ -305,7 +307,15 @@ function SettingsModalInner({
             <SceneTab
               lang={lang}
               scene={draft.scene}
-              onChange={(scene) => setDraft((prev) => ({ ...prev, scene }))}
+              themeId={draft.display.uiTheme}
+              syncSceneWithTheme={draft.display.syncSceneWithTheme}
+              onToggleSyncSceneWithTheme={(syncSceneWithTheme) =>
+                setDraft((prev) => ({
+                  ...prev,
+                  display: { ...prev.display, syncSceneWithTheme },
+                }))
+              }
+              onChange={(scene) => setDraft((prev) => applySceneEdit(prev, scene))}
             />
           )}
           {activeTab === 'crosshair' && (

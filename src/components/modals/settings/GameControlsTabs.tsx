@@ -3,7 +3,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { ArrowUpRight, Keyboard, AlertTriangle } from 'lucide-react';
 import { GAME_PRESETS, WEAPON_SPECS } from '../../../core/defaults';
 import { tr } from '../../../core/i18n';
-import { formatKeyCode } from '../../../core/keyLabels';
 import {
   calcCmPer360,
   calcEdpi,
@@ -25,7 +24,15 @@ import type {
   Keybinds,
   TrainingSettings,
   WeaponId,
+  WeaponSpec,
 } from '../../../core/types';
+import {
+  formatGameBadge,
+  formatGameName,
+  formatKeyLabel,
+  formatWeaponName,
+  resolveModalLang,
+} from '../modalLocale';
 import { SegmentGroup, SettingsCard, SliderRow, ToggleRow } from './settingsUi';
 
 const GAME_ORDER: GameId[] = ['valorant', 'cs2', 'apex', 'delta', 'ow2', 'custom'];
@@ -44,42 +51,68 @@ const DURATION_PRESETS = [15, 30, 45, 60, 90];
 const COUNTDOWN_PRESETS = [0, 1, 2, 3];
 const METRONOME_BPM_PRESETS = [90, 110, 130, 150];
 
-const WEAPON_CATEGORY_LABELS: Record<string, string> = {
-  rifle: '步枪',
-  smg: '冲锋枪',
-  pistol: '手枪',
-  sniper: '狙击枪',
-  lmg: '机枪',
+const WEAPON_CATEGORY_LABELS: Record<WeaponSpec['category'], { zh: string; en: string }> = {
+  rifle: { zh: '步枪', en: 'Rifle' },
+  smg: { zh: '冲锋枪', en: 'SMG' },
+  pistol: { zh: '手枪', en: 'Pistol' },
+  sniper: { zh: '狙击枪', en: 'Sniper' },
+  lmg: { zh: '机枪', en: 'LMG' },
 };
 
-const KEYBIND_ROWS: Array<{ key: keyof Keybinds; label: string; group: string }> = [
-  { key: 'forward', label: '向前移动', group: '移动' },
-  { key: 'backward', label: '向后移动', group: '移动' },
-  { key: 'left', label: '向左横移', group: '移动' },
-  { key: 'right', label: '向右横移', group: '移动' },
-  { key: 'walk', label: '静步', group: '移动' },
-  { key: 'crouch', label: '下蹲', group: '移动' },
-  { key: 'jump', label: '跳跃', group: '移动' },
-  { key: 'primary', label: '主武器', group: '武器' },
-  { key: 'secondary', label: '副武器', group: '武器' },
-  { key: 'melee', label: '近战刀具', group: '武器' },
-  { key: 'lastWeapon', label: '切回上次武器', group: '武器' },
-  { key: 'inspect', label: '检视武器', group: '武器' },
-  { key: 'reload', label: '换弹', group: '武器' },
-  { key: 'restart', label: '快速重开本局', group: '训练' },
+function formatWeaponOption(id: WeaponId, isEn: boolean): string {
+  const w = WEAPON_SPECS[id];
+  const category = WEAPON_CATEGORY_LABELS[w.category];
+  const name = formatWeaponName(id, isEn);
+  const rpm = Math.round(60000 / w.fireRateMs);
+  return isEn
+    ? `[${category.en}] ${name} (Head ${w.headDamage} / Body ${w.bodyDamage} · ${rpm} RPM)`
+    : `[${category.zh}] ${name}（头 ${w.headDamage} / 身 ${w.bodyDamage} · 射速 ${rpm} RPM）`;
+}
+
+type KeybindGroup = 'move' | 'weapon' | 'training';
+
+const KEYBIND_GROUP_LABELS: Record<KeybindGroup, { zh: string; en: string }> = {
+  move: { zh: '移动', en: 'Movement' },
+  weapon: { zh: '武器', en: 'Weapons' },
+  training: { zh: '训练', en: 'Training' },
+};
+
+const KEYBIND_ROWS: Array<{
+  key: keyof Keybinds;
+  zh: string;
+  en: string;
+  group: KeybindGroup;
+}> = [
+  { key: 'forward', zh: '向前移动', en: 'Move Forward', group: 'move' },
+  { key: 'backward', zh: '向后移动', en: 'Move Backward', group: 'move' },
+  { key: 'left', zh: '向左横移', en: 'Strafe Left', group: 'move' },
+  { key: 'right', zh: '向右横移', en: 'Strafe Right', group: 'move' },
+  { key: 'walk', zh: '静步', en: 'Walk', group: 'move' },
+  { key: 'crouch', zh: '下蹲', en: 'Crouch', group: 'move' },
+  { key: 'jump', zh: '跳跃', en: 'Jump', group: 'move' },
+  { key: 'primary', zh: '主武器', en: 'Primary Weapon', group: 'weapon' },
+  { key: 'secondary', zh: '副武器', en: 'Secondary Weapon', group: 'weapon' },
+  { key: 'melee', zh: '近战刀具', en: 'Melee', group: 'weapon' },
+  { key: 'lastWeapon', zh: '切回上次武器', en: 'Last Weapon', group: 'weapon' },
+  { key: 'inspect', zh: '检视武器', en: 'Inspect Weapon', group: 'weapon' },
+  { key: 'reload', zh: '换弹', en: 'Reload', group: 'weapon' },
+  { key: 'restart', zh: '快速重开本局', en: 'Quick Restart', group: 'training' },
 ];
 
 export function GameTab({
+  lang,
   game,
   aspectRatio,
   onChange,
   onOpenConverter,
 }: {
+  lang?: AppLanguage;
   game: GameConfig;
   aspectRatio: AppSettings['display']['aspectRatio'];
   onChange: (next: GameConfig) => void;
   onOpenConverter: () => void;
 }): React.ReactElement {
+  const isEn = resolveModalLang(lang) === 'en-US';
   const activeSens = getActiveSens(game);
   const yaw = getYawForGame(game.activeGame, game.customYaw);
   const cm360 = calcCmPer360(activeSens, game.dpi, yaw);
@@ -100,14 +133,14 @@ export function GameTab({
   return (
     <div className="space-y-4">
       <SettingsCard
-        title="游戏预设"
+        title={isEn ? 'Game Preset' : '游戏预设'}
         right={
           <button
             type="button"
             onClick={onOpenConverter}
             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-[var(--accent-teal-soft)] text-[var(--accent-teal)] hover:brightness-95 cursor-pointer transition"
           >
-            <span>灵敏度计算器</span>
+            <span>{isEn ? 'Sensitivity Converter' : '灵敏度计算器'}</span>
             <ArrowUpRight className="w-3.5 h-3.5" />
           </button>
         }
@@ -116,6 +149,7 @@ export function GameTab({
           {GAME_ORDER.map((id) => {
             const preset = GAME_PRESETS[id];
             const active = game.activeGame === id;
+            const badge = formatGameBadge(id, isEn);
             return (
               <button
                 key={id}
@@ -135,7 +169,7 @@ export function GameTab({
                   >
                     {preset.shortName}
                   </span>
-                  {preset.badge ? (
+                  {badge ? (
                     <span
                       className={`text-[9px] font-semibold px-1.5 py-0.5 rounded ${
                         active
@@ -143,11 +177,11 @@ export function GameTab({
                           : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
                       }`}
                     >
-                      {preset.badge}
+                      {badge}
                     </span>
                   ) : null}
                 </div>
-                <div className="mt-0.5 text-xs font-bold">{preset.name}</div>
+                <div className="mt-0.5 text-xs font-bold">{formatGameName(id, isEn)}</div>
                 <div
                   className={`mt-1 text-[10px] font-mono-num ${
                     active ? 'text-white/60' : 'text-[var(--text-muted)]'
@@ -190,11 +224,13 @@ export function GameTab({
         </div>
       </SettingsCard>
 
-      <SettingsCard title="灵敏度与鼠标 DPI">
+      <SettingsCard title={isEn ? 'Sensitivity & Mouse DPI' : '灵敏度与鼠标 DPI'}>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="space-y-1.5">
             <label className="text-xs font-medium text-[var(--text-secondary)]">
-              {game.separateXY ? '水平灵敏度（X 轴）' : '基础灵敏度'}（{GAME_PRESETS[game.activeGame].name}）
+              {isEn
+                ? `${game.separateXY ? 'Horizontal Sensitivity (X)' : 'Base Sensitivity'} (${formatGameName(game.activeGame, true)})`
+                : `${game.separateXY ? '水平灵敏度（X 轴）' : '基础灵敏度'}（${formatGameName(game.activeGame, false)}）`}
             </label>
             <input
               type="number"
@@ -211,7 +247,7 @@ export function GameTab({
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-xs font-medium text-[var(--text-secondary)]">鼠标 DPI</label>
+            <label className="text-xs font-medium text-[var(--text-secondary)]">{isEn ? 'Mouse DPI' : '鼠标 DPI'}</label>
             <input
               type="number"
               step="50"
@@ -247,8 +283,8 @@ export function GameTab({
 
         <div className="pt-2 border-t border-[var(--border-main)] space-y-2">
           <ToggleRow
-            label="独立 X / Y 轴灵敏度"
-            description="开启后垂直灵敏度 = 水平灵敏度 × 比例系数，常用于 4:3 拉伸手感补偿"
+            label={isEn ? 'Separate X / Y Sensitivity' : '独立 X / Y 轴灵敏度'}
+            description={isEn ? 'Vertical sensitivity = horizontal × ratio. Commonly used to compensate for 4:3 stretched.' : '开启后垂直灵敏度 = 水平灵敏度 × 比例系数，常用于 4:3 拉伸手感补偿'}
             checked={game.separateXY}
             onChange={(checked) => onChange({ ...game, separateXY: checked })}
             compact
@@ -256,7 +292,11 @@ export function GameTab({
           {game.separateXY ? (
             <div className="p-3 rounded-lg bg-[var(--bg-panel)] border border-[var(--border-main)]">
               <SliderRow
-                label={`Y 轴比例系数（实际垂直：${(activeSens * game.sensYRatio).toFixed(3)}）`}
+                label={
+                  isEn
+                    ? `Y-Axis Ratio (effective vertical: ${(activeSens * game.sensYRatio).toFixed(3)})`
+                    : `Y 轴比例系数（实际垂直：${(activeSens * game.sensYRatio).toFixed(3)}）`
+                }
                 value={game.sensYRatio}
                 min={0.5}
                 max={1.8}
@@ -272,7 +312,7 @@ export function GameTab({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[var(--border-main)]">
             <div className="space-y-1">
               <label className="text-xs font-medium text-[var(--text-secondary)]">
-                自定义 YAW（°/count）
+                {isEn ? 'Custom YAW (°/count)' : '自定义 YAW（°/count）'}
               </label>
               <input
                 type="number"
@@ -291,7 +331,7 @@ export function GameTab({
             </div>
             <div className="space-y-1">
               <label className="text-xs font-medium text-[var(--text-secondary)]">
-                自定义基准 HFOV（16:9，60°–135°）
+                {isEn ? 'Custom Base HFOV (16:9, 60°–135°)' : '自定义基准 HFOV（16:9，60°–135°）'}
               </label>
               <input
                 type="number"
@@ -312,29 +352,25 @@ export function GameTab({
         ) : null}
       </SettingsCard>
 
-      <SettingsCard title="武器与开镜倍率">
+      <SettingsCard title={isEn ? 'Weapon & Scope Multipliers' : '武器与开镜倍率'}>
         <div className="space-y-1.5">
-          <label className="text-xs font-medium text-[var(--text-secondary)]">默认主武器</label>
+          <label className="text-xs font-medium text-[var(--text-secondary)]">{isEn ? 'Default Primary Weapon' : '默认主武器'}</label>
           <select
             value={game.weapon}
             onChange={(e) => onChange({ ...game, weapon: e.target.value as WeaponId })}
             className="w-full px-3 py-2 text-xs font-semibold rounded-lg bg-[var(--bg-panel)] border border-[var(--border-strong)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-red)]"
           >
-            {WEAPON_ORDER.map((id) => {
-              const w = WEAPON_SPECS[id];
-              return (
-                <option key={id} value={id}>
-                  [{WEAPON_CATEGORY_LABELS[w.category] ?? w.category}] {w.name}（头 {w.headDamage} / 身{' '}
-                  {w.bodyDamage} · 射速 {Math.round(60000 / w.fireRateMs)} RPM）
-                </option>
-              );
-            })}
+            {WEAPON_ORDER.map((id) => (
+              <option key={id} value={id}>
+                {formatWeaponOption(id, isEn)}
+              </option>
+            ))}
           </select>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
           <SliderRow
-            label="开镜 ADS 灵敏度倍率"
+            label={isEn ? 'ADS Sensitivity Multiplier' : '开镜 ADS 灵敏度倍率'}
             value={game.adsMultiplier}
             min={0.2}
             max={2.0}
@@ -343,7 +379,7 @@ export function GameTab({
             onChange={(v) => onChange({ ...game, adsMultiplier: v })}
           />
           <SliderRow
-            label="狙击镜灵敏度倍率"
+            label={isEn ? 'Sniper Scope Sensitivity Multiplier' : '狙击镜灵敏度倍率'}
             value={game.sniperMultiplier}
             min={0.2}
             max={2.0}
@@ -355,8 +391,8 @@ export function GameTab({
 
         <div className="pt-2 border-t border-[var(--border-main)]">
           <ToggleRow
-            label="启用 Raw Input（原始鼠标输入）"
-            description="使用 unadjustedMovement 请求绕过系统鼠标加速曲线（需浏览器支持）"
+            label={isEn ? 'Raw Mouse Input' : '启用 Raw Input（原始鼠标输入）'}
+            description={isEn ? 'Requests unadjustedMovement to bypass OS mouse acceleration (browser support required).' : '使用 unadjustedMovement 请求绕过系统鼠标加速曲线（需浏览器支持）'}
             checked={game.useRawInput}
             onChange={(checked) => onChange({ ...game, useRawInput: checked })}
             compact
@@ -368,7 +404,7 @@ export function GameTab({
 }
 
 export function ControlsTab({
-  lang = 'zh-CN',
+  lang,
   controls,
   onChange,
   onCapturingChange,
@@ -378,7 +414,7 @@ export function ControlsTab({
   onChange: (next: ControlSettings) => void;
   onCapturingChange: (capturing: boolean) => void;
 }): React.ReactElement {
-  const isEn = lang === 'en-US';
+  const isEn = resolveModalLang(lang) === 'en-US';
   const activeScopeMeta = getScopeModeOption(controls.adsMode);
   const [capturingKey, setCapturingKey] = useState<keyof Keybinds | null>(null);
 
@@ -435,16 +471,16 @@ export function ControlsTab({
 
   return (
     <div className="space-y-4">
-      <SettingsCard title="鼠标轴向与按键触发方式">
+      <SettingsCard title={isEn ? 'Mouse Axes & Key Behavior' : '鼠标轴向与按键触发方式'}>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 divide-y sm:divide-y-0 divide-[var(--border-main)]">
           <ToggleRow
-            label="反转 X 轴（水平）"
+            label={isEn ? 'Invert X Axis (Horizontal)' : '反转 X 轴（水平）'}
             checked={controls.invertX}
             onChange={(checked) => onChange({ ...controls, invertX: checked })}
             compact
           />
           <ToggleRow
-            label="反转 Y 轴（垂直）"
+            label={isEn ? 'Invert Y Axis (Vertical)' : '反转 Y 轴（垂直）'}
             checked={controls.invertY}
             onChange={(checked) => onChange({ ...controls, invertY: checked })}
             compact
@@ -503,18 +539,18 @@ export function ControlsTab({
       </SettingsCard>
 
       <SettingsCard
-        title="自定义键位绑定"
+        title={isEn ? 'Key Bindings' : '自定义键位绑定'}
         right={
           <span className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
             <Keyboard className="w-3.5 h-3.5" />
-            点击键帽录入 · ESC 取消 · Backspace 清除
+            {isEn ? 'Click a key to rebind · ESC cancels · Backspace clears' : '点击键帽录入 · ESC 取消 · Backspace 清除'}
           </span>
         }
       >
         {duplicateCodes.size > 0 ? (
           <div className="flex items-center gap-2 px-3 py-2 rounded-lg text-xs bg-amber-500/10 border border-amber-500/35 text-[var(--accent-amber)]">
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-            <span>检测到重复按键绑定，高亮项在实际训练中可能相互冲突。</span>
+            <span>{isEn ? 'Duplicate key bindings found. Highlighted actions may conflict during a run.' : '检测到重复按键绑定，高亮项在实际训练中可能相互冲突。'}</span>
           </div>
         ) : null}
 
@@ -535,8 +571,12 @@ export function ControlsTab({
                 }`}
               >
                 <div className="min-w-0">
-                  <div className="text-xs font-semibold text-[var(--text-primary)]">{row.label}</div>
-                  <div className="text-[10px] text-[var(--text-muted)]">{row.group}</div>
+                  <div className="text-xs font-semibold text-[var(--text-primary)]">
+                    {isEn ? row.en : row.zh}
+                  </div>
+                  <div className="text-[10px] text-[var(--text-muted)]">
+                    {KEYBIND_GROUP_LABELS[row.group][isEn ? 'en' : 'zh']}
+                  </div>
                 </div>
                 <button
                   type="button"
@@ -549,7 +589,7 @@ export function ControlsTab({
                         : 'bg-[var(--bg-subtle)] text-[var(--text-muted)] border-dashed border-[var(--border-strong)]'
                   }`}
                 >
-                  {isCapturing ? '请按键...' : formatKeyCode(code)}
+                  {isCapturing ? (isEn ? 'Press a key...' : '请按键...') : formatKeyLabel(code, isEn)}
                 </button>
               </div>
             );
@@ -569,11 +609,7 @@ export function TrainingTab({
   training: TrainingSettings;
   onChange: (next: TrainingSettings) => void;
 }): React.ReactElement {
-  const effectiveLang: AppLanguage =
-    lang ??
-    (typeof document !== 'undefined' && document.documentElement.lang === 'en-US'
-      ? 'en-US'
-      : 'zh-CN');
+  const effectiveLang = resolveModalLang(lang);
   const isEn = effectiveLang === 'en-US';
 
   return (
@@ -665,65 +701,65 @@ export function TrainingTab({
         </div>
       </SettingsCard>
 
-      <SettingsCard title="视觉反馈与全局规则">
+      <SettingsCard title={isEn ? 'Visual Feedback & Global Rules' : '视觉反馈与全局规则'}>
         <div className="divide-y divide-[var(--border-main)]">
           <ToggleRow
-            label="显示子弹曳光弹道"
-            description="开火时绘制从枪口飞向落点的曳光轨迹，便于观察跑打扩散"
+            label={isEn ? 'Bullet Tracers' : '显示子弹曳光弹道'}
+            description={isEn ? 'Draw a tracer from muzzle to impact on every shot, making movement spread easy to see.' : '开火时绘制从枪口飞向落点的曳光轨迹，便于观察跑打扩散'}
             checked={training.showTracers}
             onChange={(checked) => onChange({ ...training, showTracers: checked })}
           />
           <ToggleRow
-            label="命中准星反馈（Hitmarker）"
-            description="命中身体、爆头或击杀时在准星四周短暂弹出对应颜色标记"
+            label={isEn ? 'Hitmarkers' : '命中准星反馈（Hitmarker）'}
+            description={isEn ? 'Flash a colored marker around the crosshair on body hits, headshots, and kills.' : '命中身体、爆头或击杀时在准星四周短暂弹出对应颜色标记'}
             checked={training.showHitFeedback}
             onChange={(checked) => onChange({ ...training, showHitFeedback: checked })}
           />
           <ToggleRow
-            label="击杀碎裂粒子特效"
-            description="击破目标时生成轻量 3D 碎裂粒子，关闭可略微提升极低配设备帧率"
+            label={isEn ? 'Kill Shatter Particles' : '击杀碎裂粒子特效'}
+            description={isEn ? 'Light 3D shatter effect when a target breaks. Turn off for a few extra FPS on very low-end devices.' : '击破目标时生成轻量 3D 碎裂粒子，关闭可略微提升极低配设备帧率'}
             checked={training.showKillParticles}
             onChange={(checked) => onChange({ ...training, showKillParticles: checked })}
           />
           <ToggleRow
-            label="全局「仅爆头有效」覆盖"
-            description="强制所有人形机器人项目仅计算头部命中伤害，强化头线纪律"
+            label={isEn ? 'Headshots Only (Global Override)' : '全局「仅爆头有效」覆盖'}
+            description={isEn ? 'Only head hits deal damage on every humanoid drill, reinforcing head-level discipline.' : '强制所有人形机器人项目仅计算头部命中伤害，强化头线纪律'}
             checked={training.headshotOnlyOverride}
             onChange={(checked) => onChange({ ...training, headshotOnlyOverride: checked })}
           />
           <ToggleRow
-            label="自由练习（无限时长）"
-            description="关闭倒计时自动结算，适合热身放松或自定义手感摸索（随时按 ESC 结束）"
+            label={isEn ? 'Freeplay (Unlimited Time)' : '自由练习（无限时长）'}
+            description={isEn ? 'No timer and no automatic results. Good for warming up or exploring feel (press ESC to end anytime).' : '关闭倒计时自动结算，适合热身放松或自定义手感摸索（随时按 ESC 结束）'}
             checked={training.freeplayMode}
             onChange={(checked) => onChange({ ...training, freeplayMode: checked })}
           />
         </div>
       </SettingsCard>
 
-      <SettingsCard title="进阶配速、控枪与节奏辅助">
+      <SettingsCard title={isEn ? 'Pacing, Recoil & Rhythm Aids' : '进阶配速、控枪与节奏辅助'}>
         <div className="divide-y divide-[var(--border-main)]">
           <ToggleRow
-            label="PB 实时幽灵配速"
-            description="对局中按当前进度对比历史最高分，实时显示超前或落后分差"
+            label={isEn ? 'Live PB Ghost Pace' : 'PB 实时幽灵配速'}
+            description={isEn ? 'Compare your live progress with your personal best and show how far ahead or behind you are.' : '对局中按当前进度对比历史最高分，实时显示超前或落后分差'}
             checked={training.showPbGhost}
             onChange={(checked) => onChange({ ...training, showPbGhost: checked })}
           />
           <ToggleRow
-            label="战术短点射后坐力"
-            description="全局开启 2–4 发步枪上跳与回正（也可仅在场景内单独开启）"
+            label={isEn ? 'Tactical Burst Recoil' : '战术短点射后坐力'}
+            description={isEn ? 'Enable 2–4 round rifle kick and recovery everywhere (individual drills can also enable it).' : '全局开启 2–4 发步枪上跳与回正（也可仅在场景内单独开启）'}
             checked={training.tacticalRecoilMode}
             onChange={(checked) => onChange({ ...training, tacticalRecoilMode: checked })}
           />
           <ToggleRow
-            label="跟枪贴靶柔和提示音"
-            description="持续跟枪贴靶时播放低刺激节拍确认，强化平滑锁定反馈"
+            label={isEn ? 'On-Target Tracking Tone' : '跟枪贴靶柔和提示音'}
+            description={isEn ? 'Play a soft pulse while you stay on target to reinforce smooth tracking.' : '持续跟枪贴靶时播放低刺激节拍确认，强化平滑锁定反馈'}
             checked={training.trackingAudioFeedback}
             onChange={(checked) => onChange({ ...training, trackingAudioFeedback: checked })}
           />
           <div className="py-2.5 space-y-2.5">
             <ToggleRow
-              label="节奏节拍器 (Metronome)"
-              description="对局期间按设定 BPM 播放轻量节拍提示音，辅助稳定点射与急停节奏"
+              label={isEn ? 'Metronome' : '节奏节拍器 (Metronome)'}
+              description={isEn ? 'Play a light click at your chosen BPM during runs to steady tap and counter-strafe rhythm.' : '对局期间按设定 BPM 播放轻量节拍提示音，辅助稳定点射与急停节奏'}
               checked={training.metronomeEnabled}
               onChange={(checked) => onChange({ ...training, metronomeEnabled: checked })}
               compact
@@ -734,7 +770,7 @@ export function TrainingTab({
               }`}
             >
               <SliderRow
-                label="节拍速度 (BPM)"
+                label={isEn ? 'Tempo (BPM)' : '节拍速度 (BPM)'}
                 value={training.metronomeBpm}
                 min={60}
                 max={220}
@@ -749,7 +785,7 @@ export function TrainingTab({
                 }
               />
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[10px] text-[var(--text-muted)] mr-0.5">常用节拍：</span>
+                <span className="text-[10px] text-[var(--text-muted)] mr-0.5">{isEn ? 'Presets:' : '常用节拍：'}</span>
                 {METRONOME_BPM_PRESETS.map((bpm) => {
                   const active = training.metronomeBpm === bpm;
                   return (

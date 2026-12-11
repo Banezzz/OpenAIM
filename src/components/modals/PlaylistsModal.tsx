@@ -23,7 +23,8 @@ import {
 import { formatTag } from '../../core/i18n';
 import { formatDurationClock } from '../../core/keyLabels';
 import { resolvePlaylistLocale } from '../../core/playlists';
-import { PREAIM_ROUTES, type PreaimRouteId, type PreaimSpawnMode, type PreaimThreatLevel } from '../../core/preaimMaps';
+import { PREAIM_ROUTE_CATALOG } from '../../core/preaimCatalog';
+import type { PreaimRouteId, PreaimSpawnMode, PreaimThreatLevel } from '../../core/preaimTypes';
 import { buildWeaknessPrescription } from '../../core/prescription';
 import type {
   AppLanguage,
@@ -106,7 +107,7 @@ function formatThreatBadge(threat: PreaimThreatLevel, isEn: boolean): string | n
 }
 
 function formatRouteBadge(routeId: PreaimRouteId, isEn: boolean): string {
-  const live = PREAIM_ROUTES.find((r) => r.id === routeId);
+  const live = PREAIM_ROUTE_CATALOG.find((r) => r.id === routeId);
   if (live) {
     return isEn ? live.nameEn : live.nameZh;
   }
@@ -292,7 +293,7 @@ export function PlaylistsModal({
   const allRouteOptions = useMemo(() => {
     const seen = new Set<string>();
     const out: Array<{ id: PreaimRouteId; label: string }> = [];
-    for (const r of PREAIM_ROUTES) {
+    for (const r of PREAIM_ROUTE_CATALOG) {
       seen.add(r.id);
       out.push({ id: r.id, label: isEn ? r.nameEn : r.nameZh });
     }

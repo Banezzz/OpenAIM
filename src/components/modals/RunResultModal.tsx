@@ -37,6 +37,7 @@ import type {
   SensitivityDiagnosis,
 } from '../../core/types';
 import { ModalShell } from '../common/ModalShell';
+import { CHART_STROKE, CHART_TEXT } from './chartInk';
 import { ScenarioIcon } from '../common/ScenarioIcon';
 import { ReplayViewer } from './ReplayViewer';
 
@@ -57,6 +58,9 @@ export interface RunResultModalProps {
 }
 
 const CJK_DETECT_RE = /[\u3000-\u303F\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/;
+
+/** Keeps the yellow headshot dot outlined against both light and dark panels. */
+const HEADSHOT_RING = 'var(--text-primary)';
 
 const VERDICT_META: Record<
   SensitivityDiagnosis['verdict'],
@@ -670,7 +674,7 @@ function AimScatterPlot({
                 x={cx + deg * degToPx * 0.707 + 2}
                 y={cy - deg * degToPx * 0.707 - 2}
                 fontSize={9}
-                fill="var(--text-muted)"
+                fill="var(--text-secondary)"
                 className="font-mono-num"
               >
                 {deg}°
@@ -697,16 +701,16 @@ function AimScatterPlot({
             strokeOpacity={0.75}
           />
 
-          <text x={cx} y={11} textAnchor="middle" fontSize={8.5} fill="var(--text-muted)">
+          <text x={cx} y={11} textAnchor="middle" fontSize={8.5} fill="var(--text-secondary)">
             {isEn ? 'UP +' : '上 +'}
           </text>
-          <text x={cx} y={size - 3} textAnchor="middle" fontSize={8.5} fill="var(--text-muted)">
+          <text x={cx} y={size - 3} textAnchor="middle" fontSize={8.5} fill="var(--text-secondary)">
             {isEn ? 'DN -' : '下 -'}
           </text>
-          <text x={5} y={cy - 4} textAnchor="start" fontSize={8.5} fill="var(--text-muted)">
+          <text x={5} y={cy - 4} textAnchor="start" fontSize={8.5} fill="var(--text-secondary)">
             {isEn ? 'L -' : '左 -'}
           </text>
-          <text x={size - 5} y={cy - 4} textAnchor="end" fontSize={8.5} fill="var(--text-muted)">
+          <text x={size - 5} y={cy - 4} textAnchor="end" fontSize={8.5} fill="var(--text-secondary)">
             {isEn ? 'R +' : '右 +'}
           </text>
 
@@ -720,14 +724,14 @@ function AimScatterPlot({
             const fill = isHead
               ? '#FBBF24'
               : offset.hit
-                ? 'var(--accent-teal)'
+                ? CHART_STROKE.teal
                 : isFlyer
                   ? 'none'
-                  : 'var(--accent-red)';
+                  : CHART_STROKE.red;
             const stroke = isFlyer
               ? '#A855F7'
               : isHead
-                ? '#22D3EE'
+                ? HEADSHOT_RING
                 : 'var(--bg-card)';
             const radius = isHovered ? 5.2 : isFlyer ? 3.9 : isHead ? 3.8 : offset.hit ? 3.1 : 3.2;
 
@@ -739,7 +743,15 @@ function AimScatterPlot({
                 r={radius}
                 fill={pt.clipped ? 'none' : fill}
                 fillOpacity={isHovered ? 1 : offset.hit ? 0.88 : 0.78}
-                stroke={pt.clipped ? (isFlyer ? '#A855F7' : fill) : stroke}
+                stroke={
+                  pt.clipped
+                    ? isFlyer
+                      ? '#A855F7'
+                      : isHead
+                        ? CHART_STROKE.amber
+                        : fill
+                    : stroke
+                }
                 strokeWidth={pt.clipped || isFlyer ? 1.8 : isHovered ? 1.6 : isHead ? 1.2 : 0.8}
                 className="cursor-pointer transition-all duration-100"
                 onMouseEnter={() => setHoveredIdx(idx)}
@@ -801,19 +813,19 @@ function AimScatterPlot({
       <div className="mt-2.5 flex w-full flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)]/55 px-2.5 py-1.5 text-[11px]">
         <div className="flex flex-wrap items-center gap-2.5 text-[var(--text-secondary)]">
           <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full bg-[var(--accent-teal)]" />
+            <span className="h-2 w-2 rounded-full" style={{ background: CHART_STROKE.teal }} />
             {isEn ? 'Hit' : '命中'}{' '}
             <span className="font-mono-num font-semibold text-[var(--text-primary)]">{stats.hitsCount}</span>
           </span>
           {stats.headshotsCount > 0 && (
             <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full border border-[#22D3EE] bg-[#FBBF24]" />
+              <span className="h-2 w-2 rounded-full border bg-[#FBBF24]" style={{ borderColor: HEADSHOT_RING }} />
               {isEn ? 'HS' : '爆头'}{' '}
               <span className="font-mono-num font-semibold text-[var(--text-primary)]">{stats.headshotsCount}</span>
             </span>
           )}
           <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full bg-[var(--accent-red)]" />
+            <span className="h-2 w-2 rounded-full" style={{ background: CHART_STROKE.red }} />
             {isEn ? 'Miss' : '脱靶'}{' '}
             <span className="font-mono-num font-semibold text-[var(--text-primary)]">{stats.missesCount}</span>
           </span>
@@ -874,10 +886,10 @@ function DualBalanceBar({
 
   const badgeStyle =
     Math.abs(diff) < 6
-      ? { background: 'var(--accent-teal-soft)', color: 'var(--accent-teal)' }
+      ? { background: 'var(--accent-teal-soft)', color: CHART_TEXT.teal }
       : diff > 0
-        ? { background: 'var(--accent-red-soft)', color: 'var(--accent-red)' }
-        : { background: 'rgba(245, 158, 11, 0.14)', color: 'var(--accent-amber)' };
+        ? { background: 'var(--accent-red-soft)', color: CHART_TEXT.red }
+        : { background: 'rgba(245, 158, 11, 0.14)', color: CHART_TEXT.amber };
 
   return (
     <div className="rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] p-3.5">
@@ -895,7 +907,7 @@ function DualBalanceBar({
 
       <div className="mb-1.5 flex items-baseline justify-between text-xs">
         <div className="flex items-baseline gap-1.5">
-          <span className="font-medium text-[var(--accent-amber)]">
+          <span className="font-medium" style={{ color: CHART_TEXT.amber }}>
             {isEn ? 'Undershoot' : '欠冲率'}
           </span>
           <span className="font-mono-num text-sm font-bold text-[var(--text-primary)]">
@@ -906,7 +918,7 @@ function DualBalanceBar({
           <span className="font-mono-num text-sm font-bold text-[var(--text-primary)]">
             {overPct.toFixed(1)}%
           </span>
-          <span className="font-medium text-[var(--accent-red)]">
+          <span className="font-medium" style={{ color: CHART_TEXT.red }}>
             {isEn ? 'Overshoot' : '过冲率'}
           </span>
         </div>
@@ -918,7 +930,7 @@ function DualBalanceBar({
             className="h-full rounded-l-full transition-all duration-300"
             style={{
               width: `${underPct}%`,
-              background: 'linear-gradient(270deg, rgba(245, 158, 11, 0.95), rgba(245, 158, 11, 0.62))',
+              background: CHART_STROKE.amber,
             }}
           />
         </div>
@@ -927,7 +939,7 @@ function DualBalanceBar({
             className="h-full rounded-r-full transition-all duration-300"
             style={{
               width: `${overPct}%`,
-              background: 'linear-gradient(90deg, var(--accent-red), rgba(255, 70, 85, 0.62))',
+              background: CHART_STROKE.red,
             }}
           />
         </div>
@@ -1053,13 +1065,13 @@ function VelocitySparkline({
         <div className="flex items-center gap-3 text-[11px]">
           <span className="text-[var(--text-secondary)]">
             {isEn ? 'Mean ' : '均值 '}
-            <strong className="font-mono-num text-[var(--accent-teal)]">
+            <strong className="font-mono-num" style={{ color: CHART_TEXT.teal }}>
               {Math.round(summary.avg)}°/s
             </strong>
           </span>
           <span className="text-[var(--text-secondary)]">
             {isEn ? 'Peak ' : '峰值 '}
-            <strong className="font-mono-num text-[var(--accent-red)]">
+            <strong className="font-mono-num" style={{ color: CHART_TEXT.red }}>
               {Math.round(summary.peak)}°/s
             </strong>
           </span>
@@ -1106,7 +1118,7 @@ function VelocitySparkline({
                   y={y + 3}
                   textAnchor="end"
                   fontSize={8.5}
-                  fill="var(--text-muted)"
+                  fill="var(--text-secondary)"
                   className="font-mono-num"
                 >
                   {Math.round(val)}
@@ -1120,9 +1132,9 @@ function VelocitySparkline({
             y1={avgY}
             x2={width - padR}
             y2={avgY}
-            stroke="var(--accent-teal)"
+            stroke={CHART_STROKE.teal}
             strokeWidth={1}
-            strokeOpacity={0.65}
+            strokeOpacity={0.8}
             strokeDasharray="4 3"
           />
 
@@ -1130,13 +1142,13 @@ function VelocitySparkline({
           <polyline
             points={linePoints}
             fill="none"
-            stroke="var(--accent-teal)"
+            stroke={CHART_STROKE.teal}
             strokeWidth={1.8}
             strokeLinejoin="round"
             strokeLinecap="round"
           />
 
-          <circle cx={peakX} cy={peakY} r={3} fill="var(--accent-red)" stroke="var(--bg-card)" strokeWidth={1} />
+          <circle cx={peakX} cy={peakY} r={3} fill={CHART_STROKE.red} stroke="var(--bg-card)" strokeWidth={1} />
 
           {activeIdx !== null && activeVal !== null && (
             <g pointerEvents="none">
@@ -1153,14 +1165,14 @@ function VelocitySparkline({
                 cx={getX(activeIdx)}
                 cy={getY(activeVal)}
                 r={3.8}
-                fill="var(--accent-teal)"
+                fill={CHART_STROKE.teal}
                 stroke="var(--bg-card)"
                 strokeWidth={1.4}
               />
             </g>
           )}
 
-          <text x={padL} y={height - 4} fontSize={8.5} fill="var(--text-muted)" className="font-mono-num">
+          <text x={padL} y={height - 4} fontSize={8.5} fill="var(--text-secondary)" className="font-mono-num">
             0s
           </text>
           <text
@@ -1168,7 +1180,7 @@ function VelocitySparkline({
             y={height - 4}
             textAnchor="middle"
             fontSize={8.5}
-            fill="var(--text-muted)"
+            fill="var(--text-secondary)"
             className="font-mono-num"
           >
             {(durationSec / 2).toFixed(0)}s
@@ -1178,7 +1190,7 @@ function VelocitySparkline({
             y={height - 4}
             textAnchor="end"
             fontSize={8.5}
-            fill="var(--text-muted)"
+            fill="var(--text-secondary)"
             className="font-mono-num"
           >
             {durationSec.toFixed(0)}s
