@@ -22,6 +22,7 @@ import { formatSens } from '../../core/sensitivity';
 import { FULL_TELEMETRY_RUN_LIMIT, MAX_HISTORY_RUNS } from '../../core/storage';
 import type { AppLanguage, GameId, RunTelemetry, ScenarioConfig } from '../../core/types';
 import { ModalShell } from '../common/ModalShell';
+import { formatGameName } from './modalLocale';
 
 export interface HistoryModalProps {
   open: boolean;
@@ -59,11 +60,14 @@ function clamp(v: number, min: number, max: number): number {
 
 function RecentTrendChart({
   runs,
+  lang,
   onInspectRun,
 }: {
   runs: RunTelemetry[];
+  lang?: AppLanguage;
   onInspectRun: (run: RunTelemetry) => void;
 }): React.ReactElement {
+  const isEn = lang === 'en-US';
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
   // Oldest to newest, capped at last 40 runs for legibility
@@ -103,7 +107,7 @@ function RecentTrendChart({
   if (points.length === 0) {
     return (
       <div className="flex h-32 items-center justify-center rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-subtle)]/40 text-xs text-[var(--text-muted)]">
-        当前筛选条件下暂无训练数据可绘制趋势图
+        {isEn ? 'No runs match the current filters' : '当前筛选条件下暂无训练数据可绘制趋势图'}
       </div>
     );
   }
@@ -134,24 +138,33 @@ function RecentTrendChart({
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <div className="flex items-center gap-2">
           <span className="font-semibold text-[var(--text-primary)]">
-            近期趋势（按时间顺序{runs.length > 40 ? ' · 最近 40 局' : ` · 共 ${points.length} 局`}）
+            {isEn
+              ? `Recent trend (oldest to newest · ${runs.length > 40 ? 'last 40 runs' : `${points.length} runs`})`
+              : `近期趋势（按时间顺序${runs.length > 40 ? ' · 最近 40 局' : ` · 共 ${points.length} 局`}）`}
           </span>
-          <span className="hidden text-[10px] text-[var(--text-muted)] sm:inline">点击节点可查看该局详情</span>
+          <span className="hidden text-[10px] text-[var(--text-muted)] sm:inline">
+            {isEn ? 'Click a point to inspect that run' : '点击节点可查看该局详情'}
+          </span>
         </div>
         <div className="flex items-center gap-3">
           <span className="inline-flex items-center gap-1 text-[var(--text-secondary)]">
             <span className="h-2 w-2 rounded-full bg-[var(--accent-red)]" />
-            总分（左轴）
+            {isEn ? 'Score (left axis)' : '总分（左轴）'}
           </span>
           <span className="inline-flex items-center gap-1 text-[var(--text-secondary)]">
             <span className="h-2 w-2 rounded-full bg-[var(--accent-teal)]" />
-            命中 / 贴靶 %（右轴）
+            {isEn ? 'Hit / On-target % (right axis)' : '命中 / 贴靶 %（右轴）'}
           </span>
         </div>
       </div>
 
       <div className="relative">
-        <svg viewBox={`0 0 ${width} ${height}`} className="h-auto w-full select-none" role="img" aria-label="近期训练分数与命中率趋势图">
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          className="h-auto w-full select-none"
+          role="img"
+          aria-label={isEn ? 'Recent score and accuracy trend' : '近期训练分数与命中率趋势图'}
+        >
           <defs>
             <linearGradient id="msHistScoreArea" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="var(--accent-red)" stopOpacity={0.22} />
@@ -311,17 +324,24 @@ function RecentTrendChart({
         {hovered && (
           <div className="pointer-events-none absolute top-1 left-14 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)]/95 px-2.5 py-1.5 text-[10.5px] shadow-md backdrop-blur-xs">
             <div className="font-bold text-[var(--text-primary)]">
-              {hovered.scenarioName}{' '}
+              {localizeScenarioName(hovered.scenarioId, hovered.scenarioName, lang)}{' '}
               <span className="font-mono-num font-normal text-[var(--text-muted)]">
                 {formatRunDate(hovered.timestamp)}
               </span>
             </div>
             <div className="font-mono-num mt-0.5 flex items-center gap-2.5">
               <span className="font-bold text-[var(--accent-red)]">
-                {Math.round(hovered.score).toLocaleString()} 分
+                {Math.round(hovered.score).toLocaleString()} {isEn ? 'pts' : '分'}
               </span>
               <span className="font-bold text-[var(--accent-teal)]">
-                {getEffectiveAcc(hovered).toFixed(1)}% {hovered.scoringMode === 'tracking' ? '贴靶' : '命中'}
+                {getEffectiveAcc(hovered).toFixed(1)}%{' '}
+                {hovered.scoringMode === 'tracking'
+                  ? isEn
+                    ? 'on target'
+                    : '贴靶'
+                  : isEn
+                    ? 'hit'
+                    : '命中'}
               </span>
               <span className="text-[var(--text-muted)]">
                 Sens {formatSens(hovered.sensitivity, hovered.gameId)}
@@ -367,10 +387,12 @@ function HistoryModalInner({
     const map = new Map<string, string>();
     for (const s of scenarios) map.set(s.id, s.name);
     for (const r of history) {
-      if (!map.has(r.scenarioId)) map.set(r.scenarioId, r.scenarioName);
+      if (!map.has(r.scenarioId)) {
+        map.set(r.scenarioId, localizeScenarioName(r.scenarioId, r.scenarioName, lang));
+      }
     }
     return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
-  }, [scenarios, history]);
+  }, [scenarios, history, lang]);
 
   const gameOptions = useMemo(() => {
     const set = new Set<GameId>(history.map((r) => r.gameId));
@@ -398,12 +420,13 @@ function HistoryModalInner({
       if (q) {
         const gameName = GAME_PRESETS[r.gameId]?.name.toLowerCase() ?? '';
         const gameShort = GAME_PRESETS[r.gameId]?.shortName.toLowerCase() ?? '';
-        const hay = `${r.scenarioName} ${r.scenarioId} ${gameName} ${gameShort} ${r.peripheralTag ?? ''} ${r.sensitivity.toFixed(3)}`.toLowerCase();
+        const shownName = localizeScenarioName(r.scenarioId, r.scenarioName, lang);
+        const hay = `${shownName} ${r.scenarioName} ${r.scenarioId} ${gameName} ${gameShort} ${r.peripheralTag ?? ''} ${r.sensitivity.toFixed(3)}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [history, scenarioFilter, gameFilter, peripheralFilter, query]);
+  }, [history, scenarioFilter, gameFilter, peripheralFilter, query, lang]);
 
   const sortedRuns = useMemo(() => {
     const factor = sortDir === 'asc' ? 1 : -1;
@@ -412,7 +435,12 @@ function HistoryModalInner({
         case 'timestamp':
           return (a.timestamp - b.timestamp) * factor;
         case 'scenarioName':
-          return a.scenarioName.localeCompare(b.scenarioName, 'zh-CN') * factor;
+          return (
+            localizeScenarioName(a.scenarioId, a.scenarioName, lang).localeCompare(
+              localizeScenarioName(b.scenarioId, b.scenarioName, lang),
+              lang ?? 'zh-CN',
+            ) * factor
+          );
         case 'sensitivity':
           return (a.sensitivity - b.sensitivity) * factor;
         case 'score':
@@ -425,7 +453,7 @@ function HistoryModalInner({
           return (a.overshootRate - b.overshootRate) * factor;
       }
     });
-  }, [filteredRuns, sortKey, sortDir]);
+  }, [filteredRuns, sortKey, sortDir, lang]);
 
   const summary = useMemo(() => {
     const totalSec = filteredRuns.reduce((acc, r) => acc + r.durationSec, 0);
@@ -465,6 +493,10 @@ function HistoryModalInner({
       <ArrowUp className="h-3 w-3 text-[var(--accent-red)]" />
     );
   };
+
+  const retentionNote = isEn
+    ? `Keeps the last ${MAX_HISTORY_RUNS} runs · full scatter and velocity data for the latest ${FULL_TELEMETRY_RUN_LIMIT}`
+    : `保留近 ${MAX_HISTORY_RUNS} 局 · 最近 ${FULL_TELEMETRY_RUN_LIMIT} 局含完整散点/速度曲线`;
 
   const footer = (
     <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -545,6 +577,7 @@ function HistoryModalInner({
   return (
     <ModalShell
       open={open}
+      lang={lang}
       onClose={onClose}
       eyebrow={isEn ? 'TRAINING HISTORY' : 'TRAINING HISTORY · 历史档案'}
       title={isEn ? 'Training Run History' : '训练历史记录'}
@@ -556,7 +589,7 @@ function HistoryModalInner({
       maxWidthClass="max-w-6xl"
       headerRight={
         <span className="hidden md:inline-flex items-center rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[10.5px] font-medium text-[var(--text-secondary)]">
-          保留近 {MAX_HISTORY_RUNS} 局 · 最近 {FULL_TELEMETRY_RUN_LIMIT} 局含完整散点/速度曲线
+          {retentionNote}
         </span>
       }
       footer={footer}
@@ -564,7 +597,7 @@ function HistoryModalInner({
     >
       <div className="md:hidden">
         <span className="inline-flex items-center rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[10.5px] font-medium text-[var(--text-secondary)]">
-          保留近 {MAX_HISTORY_RUNS} 局 · 最近 {FULL_TELEMETRY_RUN_LIMIT} 局含完整散点/速度曲线
+          {retentionNote}
         </span>
       </div>
       <input
@@ -584,10 +617,12 @@ function HistoryModalInner({
         <select
           value={scenarioFilter}
           onChange={(e) => setScenarioFilter(e.target.value)}
-          aria-label="按训练项目筛选"
+          aria-label={isEn ? 'Filter by drill' : '按训练项目筛选'}
           className="cursor-pointer rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent-red)]"
         >
-          <option value="all">全部项目 ({scenarioOptions.length})</option>
+          <option value="all">
+            {isEn ? 'All drills' : '全部项目'} ({scenarioOptions.length})
+          </option>
           {scenarioOptions.map((opt) => (
             <option key={opt.id} value={opt.id}>
               {opt.name}
@@ -598,13 +633,13 @@ function HistoryModalInner({
         <select
           value={gameFilter}
           onChange={(e) => setGameFilter(e.target.value)}
-          aria-label="按游戏筛选"
+          aria-label={isEn ? 'Filter by game' : '按游戏筛选'}
           className="cursor-pointer rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent-red)]"
         >
-          <option value="all">全部游戏</option>
+          <option value="all">{isEn ? 'All games' : '全部游戏'}</option>
           {gameOptions.map((gid) => (
             <option key={gid} value={gid}>
-              {GAME_PRESETS[gid]?.name ?? gid}
+              {GAME_PRESETS[gid] ? formatGameName(gid, isEn) : gid}
             </option>
           ))}
         </select>
@@ -612,16 +647,16 @@ function HistoryModalInner({
         <select
           value={peripheralFilter}
           onChange={(e) => setPeripheralFilter(e.target.value)}
-          aria-label="按外设标签筛选"
+          aria-label={isEn ? 'Filter by gear tag' : '按外设标签筛选'}
           className="cursor-pointer rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent-red)]"
         >
-          <option value="all">全部外设</option>
+          <option value="all">{isEn ? 'All gear' : '全部外设'}</option>
           {peripheralOptions.map((tag) => (
             <option key={tag} value={tag}>
               {tag}
             </option>
           ))}
-          <option value="__none__">未标记外设</option>
+          <option value="__none__">{isEn ? 'No gear tag' : '未标记外设'}</option>
         </select>
 
         <div className="relative min-w-[180px] flex-1">
@@ -630,7 +665,9 @@ function HistoryModalInner({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索项目、游戏、外设或灵敏度..."
+            placeholder={
+              isEn ? 'Search drill, game, gear, or sensitivity...' : '搜索项目、游戏、外设或灵敏度...'
+            }
             className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel)] py-1.5 pr-3 pl-8 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent-red)]"
           />
         </div>
@@ -647,7 +684,7 @@ function HistoryModalInner({
             className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           >
             <RotateCcw className="h-3 w-3" />
-            重置
+            {isEn ? 'Reset' : '重置'}
           </button>
         )}
       </div>
@@ -656,27 +693,42 @@ function HistoryModalInner({
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
         {[
           {
-            label: '总局数',
+            label: isEn ? 'Total Runs' : '总局数',
             value: `${summary.count}`,
-            sub: hasActiveFilter ? `总库 ${history.length} 局` : '全部历史样本',
+            sub: hasActiveFilter
+              ? isEn
+                ? `of ${history.length} saved`
+                : `总库 ${history.length} 局`
+              : isEn
+                ? 'All saved runs'
+                : '全部历史样本',
             icon: <History className="h-3.5 w-3.5 text-[var(--accent-red)]" />,
           },
           {
-            label: '累计训练分钟',
+            label: isEn ? 'Training Time' : '累计训练分钟',
             value: `${summary.totalMin.toFixed(1)} min`,
-            sub: `约 ${Math.round(summary.totalMin * 60)} 秒有效训练`,
+            sub: isEn
+              ? `About ${Math.round(summary.totalMin * 60)}s of active training`
+              : `约 ${Math.round(summary.totalMin * 60)} 秒有效训练`,
             icon: <Clock className="h-3.5 w-3.5 text-[var(--text-muted)]" />,
           },
           {
-            label: '总击杀',
+            label: isEn ? 'Total Kills' : '总击杀',
             value: summary.totalKills.toLocaleString(),
-            sub: summary.count > 0 ? `场均 ${(summary.totalKills / summary.count).toFixed(1)}` : '暂无数据',
+            sub:
+              summary.count > 0
+                ? isEn
+                  ? `${(summary.totalKills / summary.count).toFixed(1)} per run`
+                  : `场均 ${(summary.totalKills / summary.count).toFixed(1)}`
+                : isEn
+                  ? 'No data yet'
+                  : '暂无数据',
             icon: <Target className="h-3.5 w-3.5 text-[var(--accent-amber)]" />,
           },
           {
-            label: '平均命中率',
+            label: isEn ? 'Average Accuracy' : '平均命中率',
             value: `${summary.avgAcc.toFixed(1)}%`,
-            sub: '跟枪项计入贴靶率',
+            sub: isEn ? 'Tracking drills count time on target' : '跟枪项计入贴靶率',
             icon: <Crosshair className="h-3.5 w-3.5 text-[var(--accent-teal)]" />,
           },
         ].map((kpi) => (
@@ -697,7 +749,7 @@ function HistoryModalInner({
       </div>
 
       {/* Recent Trend SVG Chart */}
-      <RecentTrendChart runs={filteredRuns} onInspectRun={onInspectRun} />
+      <RecentTrendChart runs={filteredRuns} lang={lang} onInspectRun={onInspectRun} />
 
       {/* Sortable Dense Data Table */}
       <div className="overflow-hidden rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)]">
@@ -711,7 +763,7 @@ function HistoryModalInner({
                     onClick={() => toggleSort('timestamp')}
                     className="inline-flex cursor-pointer items-center gap-1 hover:text-[var(--text-primary)]"
                   >
-                    时间 {renderSortIcon('timestamp')}
+                    {isEn ? 'Date' : '时间'} {renderSortIcon('timestamp')}
                   </button>
                 </th>
                 <th className="px-3 py-2 font-semibold">
@@ -720,7 +772,7 @@ function HistoryModalInner({
                     onClick={() => toggleSort('scenarioName')}
                     className="inline-flex cursor-pointer items-center gap-1 hover:text-[var(--text-primary)]"
                   >
-                    项目 {renderSortIcon('scenarioName')}
+                    {isEn ? 'Drill' : '项目'} {renderSortIcon('scenarioName')}
                   </button>
                 </th>
                 <th className="px-3 py-2 font-semibold">
@@ -729,7 +781,8 @@ function HistoryModalInner({
                     onClick={() => toggleSort('sensitivity')}
                     className="inline-flex cursor-pointer items-center gap-1 hover:text-[var(--text-primary)]"
                   >
-                    游戏 / 灵敏度 / cm360 {renderSortIcon('sensitivity')}
+                    {isEn ? 'Game / Sens / cm360' : '游戏 / 灵敏度 / cm360'}{' '}
+                    {renderSortIcon('sensitivity')}
                   </button>
                 </th>
                 <th className="px-3 py-2 text-right font-semibold">
@@ -738,7 +791,7 @@ function HistoryModalInner({
                     onClick={() => toggleSort('score')}
                     className="inline-flex cursor-pointer items-center gap-1 hover:text-[var(--text-primary)]"
                   >
-                    总分 {renderSortIcon('score')}
+                    {isEn ? 'Score' : '总分'} {renderSortIcon('score')}
                   </button>
                 </th>
                 <th className="px-3 py-2 text-right font-semibold">
@@ -747,7 +800,7 @@ function HistoryModalInner({
                     onClick={() => toggleSort('accuracy')}
                     className="inline-flex cursor-pointer items-center gap-1 hover:text-[var(--text-primary)]"
                   >
-                    命中/贴靶 {renderSortIcon('accuracy')}
+                    {isEn ? 'Hit / On-target' : '命中/贴靶'} {renderSortIcon('accuracy')}
                   </button>
                 </th>
                 <th className="px-3 py-2 text-right font-semibold">
@@ -756,7 +809,7 @@ function HistoryModalInner({
                     onClick={() => toggleSort('reaction')}
                     className="inline-flex cursor-pointer items-center gap-1 hover:text-[var(--text-primary)]"
                   >
-                    反应 ms {renderSortIcon('reaction')}
+                    {isEn ? 'Reaction ms' : '反应 ms'} {renderSortIcon('reaction')}
                   </button>
                 </th>
                 <th className="px-3 py-2 text-right font-semibold">
@@ -765,11 +818,11 @@ function HistoryModalInner({
                     onClick={() => toggleSort('overshoot')}
                     className="inline-flex cursor-pointer items-center gap-1 hover:text-[var(--text-primary)]"
                   >
-                    过冲/欠冲 {renderSortIcon('overshoot')}
+                    {isEn ? 'Over / Undershoot' : '过冲/欠冲'} {renderSortIcon('overshoot')}
                   </button>
                 </th>
-                <th className="px-3 py-2 font-semibold">外设</th>
-                <th className="px-3 py-2 text-right font-semibold">操作</th>
+                <th className="px-3 py-2 font-semibold">{isEn ? 'Gear' : '外设'}</th>
+                <th className="px-3 py-2 text-right font-semibold">{isEn ? 'Actions' : '操作'}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-main)]">
@@ -777,8 +830,12 @@ function HistoryModalInner({
                 <tr>
                   <td colSpan={9} className="px-4 py-10 text-center text-xs text-[var(--text-muted)]">
                     {history.length === 0
-                      ? '还没有训练记录，快去靶场打一局吧！'
-                      : '没有符合当前筛选条件的记录。'}
+                      ? isEn
+                        ? 'No runs yet. Play a drill to see it here!'
+                        : '还没有训练记录，快去靶场打一局吧！'
+                      : isEn
+                        ? 'No runs match the current filters.'
+                        : '没有符合当前筛选条件的记录。'}
                   </td>
                 </tr>
               ) : (
@@ -800,7 +857,7 @@ function HistoryModalInner({
                       </td>
                       <td className="font-mono-num whitespace-nowrap px-3 py-2 text-[11px] text-[var(--text-secondary)]">
                         <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--text-primary)]">
-                          {preset?.shortName ?? run.gameId}
+                          {isEn && preset ? formatGameName(run.gameId, true) : (preset?.shortName ?? run.gameId)}
                         </span>{' '}
                         <span className="font-bold text-[var(--text-primary)]">
                           {formatSens(run.sensitivity, run.gameId)}
@@ -813,7 +870,7 @@ function HistoryModalInner({
                       <td className="font-mono-num whitespace-nowrap px-3 py-2 text-right font-bold text-[var(--accent-teal)]">
                         {getEffectiveAcc(run).toFixed(1)}%
                         <span className="ml-0.5 text-[9.5px] font-normal text-[var(--text-muted)]">
-                          {isTrack ? '贴' : ''}
+                          {isTrack ? (isEn ? 'TRK' : '贴') : ''}
                         </span>
                       </td>
                       <td className="font-mono-num whitespace-nowrap px-3 py-2 text-right text-[var(--text-secondary)]">
@@ -836,7 +893,7 @@ function HistoryModalInner({
                           <button
                             type="button"
                             onClick={() => onInspectRun(run)}
-                            title="查看详情"
+                            title={isEn ? 'Inspect details' : '查看详情'}
                             className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[var(--border-main)] bg-[var(--bg-panel)] px-2 py-1 text-[11px] font-medium text-[var(--text-primary)] transition hover:border-[var(--accent-teal)] hover:text-[var(--accent-teal)]"
                           >
                             <Eye className="h-3 w-3" />
@@ -845,7 +902,8 @@ function HistoryModalInner({
                           <button
                             type="button"
                             onClick={() => onDeleteRun(run.id)}
-                            title="删除记录"
+                            title={isEn ? 'Delete run' : '删除记录'}
+                            aria-label={isEn ? 'Delete run' : '删除记录'}
                             className="inline-flex cursor-pointer items-center rounded-md border border-[var(--border-main)] bg-[var(--bg-panel)] p-1 text-[var(--text-muted)] transition hover:border-[var(--accent-red-border)] hover:bg-[var(--accent-red-soft)] hover:text-[var(--accent-red)]"
                           >
                             <Trash2 className="h-3 w-3" />

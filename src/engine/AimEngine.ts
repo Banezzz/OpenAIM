@@ -2757,9 +2757,17 @@ export class AimEngine {
     const dialogOpen =
       typeof document !== 'undefined' && Boolean(document.querySelector('[role="dialog"]'));
 
+    // Ctrl/Cmd/Alt chords belong to the shell and the browser. A bind that is itself a modifier key
+    // reports that modifier as held, so it stays usable.
+    const hasCommandMod = e.ctrlKey || e.metaKey || e.altKey;
+    const isModifierRestartBind = /^(?:Control|Meta|Alt)/.test(binds.restart);
+
     // Quick restart shortcut (R)
     if (code === binds.restart && !e.repeat) {
-      if (
+      if (hasCommandMod && !isModifierRestartBind) {
+        // Ctrl is also the default crouch key: Ctrl+R in a live run must not reload the page.
+        if (this.phase === 'running' || this.phase === 'countdown') e.preventDefault();
+      } else if (
         this.phase === 'running' ||
         this.phase === 'countdown' ||
         ((this.phase === 'paused' || this.phase === 'finished') && !dialogOpen)
@@ -2773,6 +2781,7 @@ export class AimEngine {
     // Custom Pre-Aim Recorder shortcuts ([B] bot -> [N] safe -> [M] peek) in idle / paused / running
     if (
       this.isPreaimCorridorMode() &&
+      !hasCommandMod &&
       !e.repeat &&
       !dialogOpen &&
       (this.phase === 'idle' || this.phase === 'paused' || this.phase === 'running')

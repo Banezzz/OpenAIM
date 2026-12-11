@@ -203,6 +203,10 @@ function coreErrorInEnglish(error: string | undefined): string {
   return match ? (error ?? '').replace(match[0], match[1]) : 'unexpected error';
 }
 
+function isShellFullscreen(): boolean {
+  return typeof document !== 'undefined' && Boolean(document.fullscreenElement);
+}
+
 function isEditableEventTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   return (
@@ -272,7 +276,7 @@ export default function App(): React.ReactElement {
   const [previousBestForRun, setPreviousBestForRun] = useState<number | null>(null);
   const [lastScatterRunId, setLastScatterRunId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(isShellFullscreen);
   const [deferredInstallPrompt, setDeferredInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
 
@@ -640,7 +644,9 @@ export default function App(): React.ReactElement {
       // Also bumped when the route is ready: a slower load of the previous route is superseded too.
       const gen = ++preaimLoadGenRef.current;
       if (isPreaimRouteLoaded(routeId)) {
-        engineRef.current?.setPreaimRouteLoadingState(false, null);
+        // A background prefetch registers packs without telling the engine, which may still show the
+        // waiting floor. This builds the map in that case and leaves an already built one alone.
+        engineRef.current?.notifyPreaimRouteLoaded(routeId);
         return true;
       }
       engineRef.current?.setPreaimRouteLoadingState(true, null);
@@ -918,9 +924,7 @@ export default function App(): React.ReactElement {
 
   // Track browser fullscreen state
   useEffect(() => {
-    const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
-    };
+    const onFsChange = () => setIsFullscreen(isShellFullscreen());
     document.addEventListener('fullscreenchange', onFsChange);
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
@@ -1033,7 +1037,8 @@ export default function App(): React.ReactElement {
     }));
   }, []);
 
-  // Global shell hotkeys: F11, R retry on the result modal, command palette, immersion mode
+  // Global shell hotkeys: F11, R retry on the result modal, command palette, immersion mode.
+  // Registered for the capture phase, so that a handled key never reaches the engine's own listener.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'F11' && e.cancelable) {
@@ -1041,12 +1046,18 @@ export default function App(): React.ReactElement {
         toggleFullscreen();
         return;
       }
+      const restartCode = settingsRef.current.controls.keybinds.restart;
+      const isCommandChord =
+        (e.ctrlKey || e.metaKey || e.altKey) && !/^(?:Control|Meta|Alt)/.test(restartCode);
       if (
         activeModal === 'run_result' &&
-        e.code === settingsRef.current.controls.keybinds.restart &&
+        e.code === restartCode &&
+        !isCommandChord &&
         !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)
       ) {
         e.preventDefault();
+        // The retry starts a countdown synchronously; the engine would restart it for the same key.
+        e.stopImmediatePropagation();
         retryCurrentStep();
         return;
       }
@@ -1068,6 +1079,7 @@ export default function App(): React.ReactElement {
       if (!admitted) return;
       // Key repeats never toggle, but are still swallowed: Ctrl+K also focuses the browser's search.
       e.preventDefault();
+      e.stopImmediatePropagation();
       if (e.repeat) return;
       if (isPaletteKey) {
         setActiveModal((m) => (m === 'command_palette' ? null : 'command_palette'));
@@ -1075,8 +1087,8 @@ export default function App(): React.ReactElement {
         toggleImmersionMode();
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [activeModal, hudStore, retryCurrentStep, toggleFullscreen, toggleImmersionMode]);
 
   /** Loads a standalone drill into the idle range, leaving any session that was in progress. */
@@ -2088,35 +2100,42 @@ export default function App(): React.ReactElement {
   );
 
   const { immersionMode } = settings.display;
+  // Fullscreen covers the whole shell so that modals and toasts stay visible. The range still has to
+  // fill the screen exactly, because any chrome around it would change the aspect ratio and the FOV.
+  const hideSurroundingShell = immersionMode || isFullscreen;
 
   return (
     <div
       ref={shellRootRef}
       className="ms-shell-bg flex h-screen w-screen flex-col overflow-hidden select-none"
     >
-      <TopBar
-        theme={effectiveThemeId}
-        lang={settings.display.language}
-        historyCount={history.length}
-        canInstallPwa={Boolean(deferredInstallPrompt)}
-        onInstallPwa={handleInstallPwa}
-        onToggleLang={handleToggleLang}
-        onOpenRankCard={openRankCard}
-        onCycleTheme={selectTheme}
-        onOpenSettings={openSettings}
-        onOpenMetricsInfo={openMetricsInfo}
-        onOpenConverter={openConverter}
-        onOpenHistory={openHistory}
-        onGoHome={goHome}
-        immersionMode={immersionMode}
-        onToggleImmersion={toggleImmersionMode}
-        onOpenCommandPalette={openCommandPalette}
-        onOpenThemeStudio={openThemeStudio}
-      />
+      {!isFullscreen && (
+        <TopBar
+          theme={effectiveThemeId}
+          lang={settings.display.language}
+          historyCount={history.length}
+          canInstallPwa={Boolean(deferredInstallPrompt)}
+          onInstallPwa={handleInstallPwa}
+          onToggleLang={handleToggleLang}
+          onOpenRankCard={openRankCard}
+          onCycleTheme={selectTheme}
+          onOpenSettings={openSettings}
+          onOpenMetricsInfo={openMetricsInfo}
+          onOpenConverter={openConverter}
+          onOpenHistory={openHistory}
+          onGoHome={goHome}
+          immersionMode={immersionMode}
+          onToggleImmersion={toggleImmersionMode}
+          onOpenCommandPalette={openCommandPalette}
+          onOpenThemeStudio={openThemeStudio}
+        />
+      )}
 
       {/* Main 3-column tactical dashboard */}
-      <main className="flex min-h-0 flex-1 gap-3.5 overflow-hidden px-3.5 py-3">
-        {!immersionMode && (
+      <main
+        className={`flex min-h-0 flex-1 overflow-hidden ${isFullscreen ? 'gap-0 p-0' : 'gap-3.5 px-3.5 py-3'}`}
+      >
+        {!hideSurroundingShell && (
           <LeftSidebar
             scenarios={allScenarios}
             activeScenarioId={activeScenario.id}
@@ -2149,7 +2168,9 @@ export default function App(): React.ReactElement {
         <section className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div
             ref={viewportFrameRef}
-            className="relative min-h-0 flex-1 overflow-hidden rounded-2xl border shadow-lg"
+            className={`relative min-h-0 flex-1 overflow-hidden ${
+              isFullscreen ? 'rounded-none border-0 shadow-none' : 'rounded-2xl border shadow-lg'
+            }`}
             style={{
               backgroundColor: 'var(--bg-range)',
               borderColor: 'var(--border-strong)',
@@ -2198,15 +2219,16 @@ export default function App(): React.ReactElement {
               onOpenSettings={openSettings}
               onToggleFullscreen={toggleFullscreen}
               onCancelSession={cancelSession}
-              immersionMode={immersionMode}
+              immersionMode={hideSurroundingShell}
               onToggleImmersion={toggleImmersionMode}
+              onStartPreaim={startPreaim}
               onOpenCommandPalette={openCommandPalette}
               onOpenPlaylists={openPlaylists}
               onOpenThemeStudio={openThemeStudio}
             />
           </div>
 
-          {!immersionMode && (
+          {!hideSurroundingShell && (
             <ViewportFooterMeta
               hudStore={hudStore}
               scenario={activeScenario}
@@ -2218,7 +2240,7 @@ export default function App(): React.ReactElement {
           )}
         </section>
 
-        {!immersionMode && (
+        {!hideSurroundingShell && (
           <RightSidebar
             activeScenario={activeScenario}
             history={history}
@@ -2249,26 +2271,33 @@ export default function App(): React.ReactElement {
         )}
       </main>
 
-      <CommandPaletteModal
-        open={activeModal === 'command_palette'}
+      {/* Own boundary: an error in the palette must not take the range and the other modals down */}
+      <ChunkErrorBoundary
         lang={settings.display.language}
-        scenarios={allScenarios}
-        playlists={allPlaylists}
-        history={history}
-        activeScenarioId={activeScenario.id}
-        activePreaimRouteId={effectivePreaimRouteId}
-        activeTheme={settings.display.uiTheme}
-        immersionMode={immersionMode}
-        onClose={() => setActiveModal(null)}
-        onLaunchScenario={launchDrill}
-        onLaunchPreaimRoute={(routeId, playImmediately) =>
-          launchDrill(PREAIM_SCENARIO_ID, playImmediately, { preaimRouteId: routeId })
-        }
-        onStartPlaylist={startPlaylist}
-        onSelectTheme={selectTheme}
-        onApplyProCrosshair={handleApplyProCrosshair}
-        onRunToolAction={handlePaletteTool}
-      />
+        resetKey={activeModal}
+        onDismiss={dismissRunResult}
+      >
+        <CommandPaletteModal
+          open={activeModal === 'command_palette'}
+          lang={settings.display.language}
+          scenarios={allScenarios}
+          playlists={allPlaylists}
+          history={history}
+          activeScenarioId={activeScenario.id}
+          activePreaimRouteId={effectivePreaimRouteId}
+          activeTheme={settings.display.uiTheme}
+          immersionMode={immersionMode}
+          onClose={() => setActiveModal(null)}
+          onLaunchScenario={launchDrill}
+          onLaunchPreaimRoute={(routeId, playImmediately) =>
+            launchDrill(PREAIM_SCENARIO_ID, playImmediately, { preaimRouteId: routeId })
+          }
+          onStartPlaylist={startPlaylist}
+          onSelectTheme={selectTheme}
+          onApplyProCrosshair={handleApplyProCrosshair}
+          onRunToolAction={handlePaletteTool}
+        />
+      </ChunkErrorBoundary>
 
       {/* Lazy-loaded Modals: only mounted & fetched when active */}
       <ChunkErrorBoundary

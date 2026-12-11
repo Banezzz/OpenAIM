@@ -1736,10 +1736,8 @@ function RunResultModalInner({
                 </span>
                 {isNewPb && (
                   <span
-                    className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-extrabold tracking-wide text-white shadow-xs"
-                    style={{
-                      background: 'linear-gradient(90deg, var(--accent-teal), var(--accent-red))',
-                    }}
+                    className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-extrabold tracking-wide shadow-xs"
+                    style={{ backgroundColor: 'var(--accent-red)', color: 'var(--on-accent)' }}
                   >
                     <Trophy className="h-3 w-3" />
                     NEW PB!

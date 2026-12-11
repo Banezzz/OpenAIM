@@ -99,8 +99,9 @@ export interface SearchKey {
   compact: string;
 }
 
-export function toSearchKey(raw: string): SearchKey {
-  const words = raw
+/** Non-text input yields an empty key, which matches nothing. */
+export function toSearchKey(value: unknown): SearchKey {
+  const words = (typeof value === 'string' ? value : '')
     .normalize('NFKC')
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
@@ -332,21 +333,22 @@ function buildScenarioEntry(
   const zh = (scenario.builtIn ? BUILTIN_SCENARIO_BY_ID.get(scenario.id) : undefined) ?? scenario;
   const en = localizeScenario(zh, 'en-US');
   const shown = input.lang === 'en-US' ? en : zh;
+  const tags = Array.isArray(zh.tags) ? zh.tags : [];
   return {
     id: `drill-${scenario.id}`,
     group: 'drills',
     command: { kind: 'scenario', scenarioId: scenario.id },
     title: shown.name,
-    subtitle: shown.subtitle,
-    badge: shown.tags[0] ? formatTag(input.lang, shown.tags[0]) : undefined,
+    subtitle: shown.subtitle ?? '',
+    badge: tags[0] ? formatTag(input.lang, tags[0]) : undefined,
     active: scenario.id === input.activeScenarioId,
     lastUsedAt,
     scenarioIcon: scenario.icon,
-    titleKeys: [toSearchKey(zh.name), toSearchKey(en.name)],
+    titleKeys: [zh.name, en.name, scenario.id].map(toSearchKey),
     detailKeys: [
       toSearchKey(zh.subtitle),
       toSearchKey(en.subtitle),
-      ...zh.tags.flatMap((tag) => [toSearchKey(tag), toSearchKey(formatTag('en-US', tag))]),
+      ...tags.flatMap((tag) => [toSearchKey(tag), toSearchKey(formatTag('en-US', tag))]),
     ],
   };
 }
@@ -372,11 +374,14 @@ function buildRouteEntries(input: PaletteIndexInput): PaletteEntry[] {
         `${map.nameEn} ${route.nameEn}`,
         route.nameZh,
         route.nameEn,
+        route.id,
       ].map(toSearchKey),
-      detailKeys: (isAttack
-        ? ['进攻 预瞄 地图', 'attack pre-aim preaim map']
-        : ['防守 回防 预瞄 地图', 'defense retake pre-aim preaim map']
-      ).map(toSearchKey),
+      detailKeys: [
+        ...(isAttack
+          ? ['进攻 预瞄 地图', 'attack pre-aim preaim map']
+          : ['防守 回防 预瞄 地图', 'defense retake pre-aim preaim map']),
+        route.mapId,
+      ].map(toSearchKey),
       angles: angleKeys.get(route.id),
     };
   });
@@ -393,11 +398,11 @@ function buildPlaylistEntry(playlist: TrainingPlaylist, input: PaletteIndexInput
     group: 'playlists',
     command: { kind: 'playlist', playlist },
     title: shown.name,
-    subtitle: shown.subtitle,
+    subtitle: shown.subtitle ?? '',
     badge: shown.rankHint,
     active: false,
     titleKeys: [toSearchKey(zh.name), toSearchKey(en.name)],
-    detailKeys: [zh.subtitle, en.subtitle, zh.rankHint ?? '', en.rankHint ?? ''].map(toSearchKey),
+    detailKeys: [zh.subtitle, en.subtitle, zh.rankHint, en.rankHint, playlist.id].map(toSearchKey),
   };
 }
 

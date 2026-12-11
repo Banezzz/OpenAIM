@@ -1,5 +1,7 @@
 // @ts-expect-error The project has no `@types/node`; Vitest runs in Node.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+// @ts-expect-error See above.
+import { createContext, runInContext } from 'node:vm';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
@@ -8,8 +10,14 @@ import App from '../../App';
 import { CommandPaletteModal } from '../../components/modals/CommandPaletteModal';
 import { buildPaletteEntries, queryPalette } from '../../components/modals/commandPaletteIndex';
 import { ComprehensiveResultModal } from '../../components/modals/ComprehensiveResultModal';
+import { HistoryModal } from '../../components/modals/HistoryModal';
 import { MetricsInfoModal } from '../../components/modals/MetricsInfoModal';
+import { PlaylistsModal } from '../../components/modals/PlaylistsModal';
+import { RankCardModal } from '../../components/modals/RankCardModal';
+import { RunResultModal } from '../../components/modals/RunResultModal';
 import { ScenarioEditorModal } from '../../components/modals/ScenarioEditorModal';
+import { withAutoComplementaryHit } from '../../components/modals/settings/SceneCrosshairTabs';
+import { applySceneEdit } from '../../components/modals/settings/sceneThemeLink';
 import { SettingsModal } from '../../components/modals/settings/SettingsModal';
 import { ThemeStudioModal } from '../../components/modals/ThemeStudioModal';
 import { TrendModal } from '../../components/modals/TrendModal';
@@ -26,9 +34,11 @@ import {
   canTriggerCommandPalette,
   canTriggerImmersionToggle,
   createHudStore,
+  createPlaylistRun,
   isUiThemeId,
   loadCustomPreaimOverlays,
   loadCustomPlaylists,
+  loadCustomScenarios,
   loadSettings,
   localizePlaylist,
   localizeScenario,
@@ -36,6 +46,7 @@ import {
   resolveEffectiveScene,
   saveCustomPlaylists,
   saveCustomPreaimOverlays,
+  saveCustomScenarios,
   saveSettings,
   validateAndParseFullBackup,
   type ActiveModal,
@@ -43,6 +54,7 @@ import {
   type CustomPreaimAngleInput,
   type LiveHudSnapshot,
   type RunTelemetry,
+  type ScenarioConfig,
   type SceneSettings,
   type SensitivityDiagnosis,
   type ShellShortcutContext,
@@ -61,6 +73,38 @@ function readSource(path: string): string {
 function firstCjk(text: string): string | null {
   const at = text.search(CJK);
   return at < 0 ? null : text.slice(Math.max(0, at - 60), at + 40);
+}
+
+/** Paths of every `.tsx` file under `dir`, relative to `src/`. */
+function listTsx(dir: string): string[] {
+  return (readdirSync(new URL(`${dir}/`, SRC_ROOT), { recursive: true }) as string[])
+    .filter((path) => path.endsWith('.tsx'))
+    .map((path) => `${dir}/${path}`);
+}
+
+/** Elements with white text on an inline theme accent, which is unreadable on the bright accents. */
+function whiteOnInlineAccent(path: string, source: string): string[] {
+  const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const found: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+      const attribute = (name: string): string =>
+        node.attributes.properties
+          .find((p) => ts.isJsxAttribute(p) && p.name.getText() === name)
+          ?.getText() ?? '';
+      const style = attribute('style');
+      if (
+        /(?<![\w:-])text-white(?![\w/-])/.test(attribute('className')) &&
+        /var\(--accent-(?:red|teal)\)/.test(style) &&
+        !style.includes('--on-accent')
+      ) {
+        found.push(`${path}:${file.getLineAndCharacterOfPosition(node.getStart()).line + 1}`);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
 }
 
 function makeSettings(edit: (draft: AppSettings) => void = noop): AppSettings {
@@ -157,6 +201,15 @@ describe('v7 themes', () => {
     expect(luminance(tokens.get('--bg-dark'))).toBeLessThan(0.08);
   });
 
+  it('never pairs white text with an inline accent fill in any component', () => {
+    const bad = `const a = <b className="x text-white" style={{ background: 'var(--accent-red)' }} />;`;
+    expect(whiteOnInlineAccent('bad.tsx', bad)).toEqual(['bad.tsx:1']);
+
+    const files = listTsx('components');
+    expect(files.length).toBeGreaterThan(30);
+    expect(files.flatMap((path) => whiteOnInlineAccent(path, readSource(path)))).toEqual([]);
+  });
+
   it('derives the themed range without touching the custom scene', () => {
     const custom: SceneSettings = Object.freeze({
       ...DEFAULT_SETTINGS.scene,
@@ -212,6 +265,39 @@ describe('v6 -> v7 storage migration', () => {
     );
   });
 
+  it('keeps the range synced when only user-owned toggles were changed in v6', () => {
+    storeV6('light', {
+      showGrid: false,
+      showCrossLine: false,
+      botOutline: !DEFAULT_SETTINGS.scene.botOutline,
+      botOutlineThickness: 3,
+      autoComplementaryHit: true,
+    });
+    const settings = loadSettings();
+    expect(settings.display).toMatchObject({ uiTheme: 'protocol_v', syncSceneWithTheme: true });
+    expect(settings.scene).toMatchObject({ showGrid: false, botOutlineThickness: 3 });
+  });
+
+  it.each(Object.keys(UI_THEME_PRESETS.light.scenePreset) as Array<keyof SceneSettings>)(
+    'keeps the light theme that was paired with a custom %s',
+    (key) => {
+      storeV6('light', { [key]: '#123456' });
+      expect(loadSettings().display).toMatchObject({ uiTheme: 'light', syncSceneWithTheme: false });
+    },
+  );
+
+  it('keeps the theme link when only the auto-complementary toggle is flipped', () => {
+    const linked = makeSettings();
+    expect(linked.display.syncSceneWithTheme).toBe(true);
+    const toggled = applySceneEdit(linked, withAutoComplementaryHit(linked.scene, true, true));
+    expect(toggled.display.syncSceneWithTheme).toBe(true);
+    expect(toggled.scene).toEqual({ ...linked.scene, autoComplementaryHit: true });
+
+    // Without the link the saved palette is what renders, so it stores the derived color.
+    const red = { ...linked.scene, targetColor: '#FF0000' };
+    expect(withAutoComplementaryHit(red, true, false).targetHitColor).toBe('#00FFFF');
+  });
+
   it('migrates only once, so a later switch back to the light theme survives', () => {
     storeV6('light');
     const migrated = loadSettings();
@@ -260,6 +346,137 @@ describe('v6 -> v7 storage migration', () => {
       overlays['ascent-a-main']!.angles,
     );
     expect(route?.angles.map((a) => a.calloutEn)).toEqual(['Alpha']);
+  });
+
+  it('completes minimal drills and playlists so that nothing that lists them can crash', () => {
+    const customPlaylists = [
+      {
+        id: 'pl-min',
+        name: 'Minimal playlist',
+        tier: 'constructor',
+        illustration: 'toString',
+        items: [
+          {
+            scenarioId: 'custom-min',
+            weaponOverride: 42,
+            preaimSpawnMode: 'sideways',
+            preaimThreatLevel: 'extreme',
+            flashEnabledOverride: 'yes',
+            goalReps: 0,
+            goalKills: 2.5,
+            noteZh: 7,
+            __extra: true,
+          },
+          {
+            scenarioId: 'preaim-peek',
+            durationSec: 60,
+            reps: 2,
+            weaponOverride: 'sheriff',
+            preaimRouteId: 'split-a-attack',
+            preaimSpawnMode: 'random',
+            preaimThreatLevel: 'hard',
+            flashEnabledOverride: false,
+            goalReps: 3,
+            goalKills: 20,
+            noteEn: 'Slow down',
+          },
+          { scenarioId: 'four-target', weaponOverride: 'constructor' },
+        ],
+      },
+    ];
+    const customScenarios = [
+      { id: 'custom-min', name: 'Minimal drill' },
+      { id: 'custom-bad', name: 'Bad enums', tags: [null, 5, '定位'], arena: 'moon', movement: 9 },
+      { id: '', name: 'No id' },
+      { id: 'no-name', name: '  ' },
+      null,
+    ];
+    const { bundle, error } = validateAndParseFullBackup(
+      JSON.stringify({ version: 1, customPlaylists, customScenarios }),
+    );
+    expect(error).toBeUndefined();
+    const { customPlaylists: playlists, customScenarios: scenarios } = bundle!;
+
+    expect(playlists).toEqual([
+      {
+        id: 'pl-min',
+        name: 'Minimal playlist',
+        subtitle: '',
+        description: '',
+        illustration: 'comprehensive',
+        builtIn: false,
+        items: [
+          { scenarioId: 'custom-min', durationSec: 45, reps: 1 },
+          customPlaylists[0].items[1],
+          { scenarioId: 'four-target', durationSec: 45, reps: 1 },
+        ],
+      },
+    ]);
+    expect(scenarios.map((s) => s.id)).toEqual(['custom-min', 'custom-bad']);
+    for (const s of scenarios) {
+      expect(s).toMatchObject({ subtitle: '', builtIn: false, arena: 'range', movement: 'static' });
+      expect(s.tags.length).toBeGreaterThan(0);
+      expect(s.tags.every((tag) => typeof tag === 'string')).toBe(true);
+    }
+
+    // The same data read from storage goes through the same checks.
+    saveCustomPlaylists(customPlaylists as never);
+    saveCustomScenarios(customScenarios as never);
+    expect(loadCustomPlaylists()).toEqual(playlists);
+    expect(loadCustomScenarios()).toEqual(scenarios);
+
+    for (const lang of ['zh-CN', 'en-US'] as const) {
+      const render = (
+        shownPlaylists: typeof playlists,
+        shownScenarios: ScenarioConfig[],
+      ): ReturnType<typeof buildPaletteEntries> =>
+        buildPaletteEntries({
+          lang,
+          scenarios: shownScenarios,
+          playlists: shownPlaylists,
+          history: [],
+          activeScenarioId: 'four-target',
+          activePreaimRouteId: 'ascent-a-main',
+          activeTheme: 'protocol_v',
+          immersionMode: false,
+        });
+      const entries = render(playlists, [...BUILTIN_SCENARIOS, ...scenarios]);
+      expect(queryPalette(entries, 'Minimal drill', 'drills')[0].hits[0].entry.id).toBe(
+        'drill-custom-min',
+      );
+      // The index also survives data that reached it without passing the sanitizer.
+      expect(() => render(customPlaylists as never, customScenarios.slice(0, 2) as never)).not.toThrow();
+
+      const html = renderToStaticMarkup(
+        React.createElement(PlaylistsModal, {
+          open: true,
+          lang,
+          playlists,
+          scenarios: [...BUILTIN_SCENARIOS, ...scenarios],
+          history: [],
+          onClose: noop,
+          onStartPlaylist: noop,
+          onSaveCustomPlaylist: noop,
+          onDeleteCustomPlaylist: noop,
+        }),
+      );
+      expect(html).toContain('Minimal playlist');
+      expect(html).toContain('Sheriff');
+    }
+  });
+
+  it('returns saved custom drills unchanged', () => {
+    const copies = BUILTIN_SCENARIOS.map(
+      ({ isNew: _isNew, ...s }): ScenarioConfig => ({
+        ...s,
+        id: `custom-${s.id}`,
+        name: `${s.name} ${'x'.repeat(60)}`,
+        builtIn: false,
+        tags: s.tags.includes('自定义') ? s.tags : [...s.tags, '自定义'],
+      }),
+    );
+    saveCustomScenarios(copies);
+    expect(loadCustomScenarios()).toEqual(copies);
   });
 
   it('sanitizes playlists from storage and from an imported backup', () => {
@@ -446,7 +663,10 @@ describe('application entry graph', () => {
     expect(readSource('App.tsx')).toContain("import('./components/modals/ThemeStudioModal')");
   });
 
-  it('gives every Chinese string in App.tsx an English counterpart', () => {
+  it.each([
+    ['App.tsx', 25],
+    ['components/modals/HistoryModal.tsx', 0],
+  ])('gives every Chinese string in %s an English counterpart', (path, minToasts) => {
     const contains = (outer: ts.Node, inner: ts.Node): boolean =>
       inner.pos >= outer.pos && inner.end <= outer.end;
     let toasts = 0;
@@ -477,9 +697,23 @@ describe('application entry graph', () => {
       }
       ts.forEachChild(node, visit);
     };
-    visit(parse('App.tsx'));
+    visit(parse(path));
     expect(unpaired).toEqual([]);
-    expect(toasts).toBeGreaterThan(25);
+    expect(toasts).toBeGreaterThanOrEqual(minToasts);
+  });
+
+  it('tells the engine about a pack that a prefetch loaded before the route was requested', () => {
+    // `lazyPreaimAndPreview.test.ts` covers what the engine does with it.
+    const branches: string[] = [];
+    const visit = (node: ts.Node): void => {
+      if (ts.isIfStatement(node) && node.expression.getText() === 'isPreaimRouteLoaded(routeId)') {
+        branches.push(node.thenStatement.getText());
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(parse('App.tsx'));
+    expect(branches).toHaveLength(1);
+    expect(branches[0]).toContain('notifyPreaimRouteLoaded(routeId)');
   });
 
   it('mirrors all 42 routes and 502 angles in the lightweight catalog', () => {
@@ -653,6 +887,7 @@ describe('en-US surfaces', () => {
   const viewportHud = (
     immersionMode: boolean,
     over: Partial<LiveHudSnapshot> = {},
+    props: Partial<React.ComponentProps<typeof ViewportHud>> = {},
   ): React.ReactElement => {
     const hudStore = createHudStore(30);
     hudStore.setSnapshot({ ...hudStore.getSnapshot(), ...over });
@@ -682,6 +917,7 @@ describe('en-US surfaces', () => {
       onOpenCommandPalette: noop,
       onOpenPlaylists: noop,
       onOpenThemeStudio: noop,
+      ...props,
     });
   };
 
@@ -696,6 +932,27 @@ describe('en-US surfaces', () => {
       onOpenConverter: noop,
       onTestSound: noop,
     });
+
+  const historyModal = (runs: RunTelemetry[]): React.ReactElement =>
+    React.createElement(HistoryModal, {
+      open: true,
+      lang: 'en-US',
+      history: runs,
+      scenarios,
+      onClose: noop,
+      onInspectRun: noop,
+      onDeleteRun: noop,
+      onClearHistory: noop,
+      onExportCsv: noop,
+      onExportJson: noop,
+      onImportJson: noop,
+    });
+  const GAMES = ['valorant', 'cs2', 'apex', 'delta', 'ow2', 'custom'] as const;
+  const mixedHistory = [...history, ...history].map((run, i) => ({
+    ...run,
+    id: `mixed-${i}`,
+    gameId: GAMES[i % GAMES.length],
+  }));
 
   // Each surface names a text that proves the intended state was rendered.
   const surfaces: Array<[string, React.ReactElement, string]> = [
@@ -786,6 +1043,8 @@ describe('en-US surfaces', () => {
       }),
       'Tactical Duel',
     ],
+    ['HistoryModal, tracking and flick runs', historyModal(mixedHistory), 'TRK'],
+    ['HistoryModal, empty', historyModal([]), 'No runs yet'],
     ['SettingsModal display', settingsModal('display'), 'Protocol V'],
     ['SettingsModal scene', settingsModal('scene'), '#'],
   ];
@@ -794,6 +1053,115 @@ describe('en-US surfaces', () => {
     const html = renderToStaticMarkup(element);
     expect(html).toContain(marker);
     expect(firstCjk(html)).toBeNull();
+  });
+
+  it('finds every built-in drill, route, and playlist by its exact id', () => {
+    expect(scenarios).toHaveLength(73);
+    const entries = buildPaletteEntries(paletteData);
+    const found = (id: string, category: 'drills' | 'maps' | 'playlists'): string[] =>
+      queryPalette(entries, id, category).flatMap((s) => s.hits.map((h) => h.entry.id));
+    for (const s of scenarios) expect(found(s.id, 'drills')[0], s.id).toBe(`drill-${s.id}`);
+    for (const r of PREAIM_ROUTE_CATALOG) {
+      expect(found(r.id, 'maps')[0], r.id).toBe(`route-${r.id}`);
+      expect(found(r.mapId, 'maps'), r.mapId).toContain(`route-${r.id}`);
+    }
+    for (const p of playlists) expect(found(p.id, 'playlists'), p.id).toContain(`playlist-${p.id}`);
+  });
+
+  it('shows the route and threat of a playlist step while its map pack is loading', () => {
+    const routeName = (id: string): string => PREAIM_ROUTE_CATALOG.find((r) => r.id === id)!.nameEn;
+    const run = (
+      preaimRouteId: 'split-a-attack' | 'ascent-a-main',
+      preaimThreatLevel: 'hard' | 'off',
+    ) =>
+      createPlaylistRun(
+        {
+          id: 'custom',
+          name: 'Cold',
+          subtitle: '',
+          description: '',
+          illustration: 'headshot',
+          builtIn: false,
+          items: [
+            { scenarioId: 'preaim-peek', durationSec: 60, reps: 1, preaimRouteId, preaimThreatLevel },
+          ],
+        },
+        scenarios,
+      )!;
+    const render = (activePlaylist: ReturnType<typeof run> | null): string =>
+      renderToStaticMarkup(
+        viewportHud(
+          false,
+          { preaimState: null, preaimRouteLoading: true },
+          { activePlaylist, threatLevel: 'off', onChangePreaimThreatLevel: noop },
+        ),
+      );
+    const selectedThreat = (html: string): string[] =>
+      ['Off', 'Gold', 'Immortal', 'Radiant'].filter((label) => {
+        const button = new RegExp(`<button[^>]*>${label}</button>`).exec(html)?.[0];
+        expect(button, label).toBeDefined();
+        return !button!.includes('transparent');
+      });
+
+    expect(settings.training.preaimRouteId).toBe('ascent-a-main');
+    const cold = render(run('split-a-attack', 'hard'));
+    expect(cold).toContain(`>${routeName('split-a-attack')}<`);
+    expect(cold).not.toContain(`>${routeName('ascent-a-main')}<`);
+    expect(selectedThreat(cold)).toEqual(['Immortal']);
+
+    // Without a playlist step the player's own settings apply.
+    const standalone = render(null);
+    expect(standalone).toContain(`>${routeName('ascent-a-main')}<`);
+    expect(selectedThreat(standalone)).toEqual(['Off']);
+  });
+
+  it('offers Pre-Aim in the immersion dock and leaves the idle corner to the Ready card', () => {
+    const dock = (props: Partial<React.ComponentProps<typeof ViewportHud>>): string => {
+      const html = renderToStaticMarkup(viewportHud(true, {}, props));
+      expect(html).not.toContain('RANGE //');
+      return /data-testid="immersion-dock".*?<\/div>/.exec(html)![0];
+    };
+    expect(dock({ onStartPreaim: noop, scenario: scenario('four-target') })).toContain('Pre-Aim Drill');
+    expect(dock({})).not.toContain('Pre-Aim Drill');
+    expect(dock({})).toContain('Exit Immersion');
+    expect(dock({ isFullscreen: true })).toContain('Exit Fullscreen');
+    expect(renderToStaticMarkup(viewportHud(true, { phase: 'paused' }))).toContain('RANGE //');
+  });
+
+  it('paints accent buttons with the paired ink', () => {
+    const rankCard = renderToStaticMarkup(
+      React.createElement(RankCardModal, {
+        open: true,
+        history,
+        scenarios,
+        settings,
+        onClose: noop,
+        onPlayScenario: noop,
+      }),
+    );
+    const runResult = renderToStaticMarkup(
+      React.createElement(RunResultModal, {
+        open: true,
+        lang: 'en-US',
+        run: makeRun('pb', 'four-target', 'optimal'),
+        scenario: scenario('four-target'),
+        previousBestScore: 100,
+        onClose: noop,
+        onRetry: noop,
+        onApplySuggestedSens: noop,
+      }),
+    );
+    const ink = 'style="background-color:var(--accent-red);color:var(--on-accent)"';
+    for (const [html, label] of [
+      [rankCard, 'Export PNG'],
+      [runResult, 'NEW PB!'],
+    ]) {
+      const at = html.indexOf(label);
+      expect(at, label).toBeGreaterThan(0);
+      const opening = html.slice(0, at).lastIndexOf('class="inline-flex');
+      expect(html.slice(opening, at), label).toContain(ink);
+      expect(html.slice(opening, at), label).not.toContain('text-white');
+    }
   });
 
   it.each(['Pizza', 'A Hell', 'ascent mid', '披萨房', 'prescription', '处方'])(
@@ -837,5 +1205,143 @@ describe('en-US surfaces', () => {
     expect(immersion).toContain('data-testid="immersion-dock"');
     expect(immersion).toContain('data-testid="topbar-immersion-toggle"');
     expect(immersion).toContain('data-testid="hud-start-cta"');
+
+    for (const html of [cockpit, immersion]) expect(html).toContain('rounded-2xl border shadow-lg');
+
+    // Fullscreen applies to the shell root, so everything around the range has to make way for it.
+    vi.stubGlobal('document', { fullscreenElement: {}, documentElement: { lang: 'en-US' } });
+    const fullscreen = renderApp(false);
+    expect(firstCjk(fullscreen)).toBeNull();
+    expect(count(fullscreen, '<aside')).toBe(0);
+    expect(fullscreen).not.toContain('<header');
+    expect(fullscreen).not.toContain('Fullscreen F11');
+    expect(fullscreen).toMatch(/<main class="[^"]*\bgap-0 p-0"/);
+    expect(fullscreen).toContain('rounded-none border-0 shadow-none');
+    expect(fullscreen).not.toContain('rounded-2xl border shadow-lg');
+    expect(fullscreen).toContain('data-testid="immersion-dock"');
+    expect(fullscreen).toContain('Exit Fullscreen');
+  });
+});
+
+describe('service worker', () => {
+  const ORIGIN = 'https://openaim.test';
+  const ENTRY_ASSETS = [
+    '/assets/index-Dw9iCYfa.js',
+    '/assets/react-vendor-BjXWrvmJ.js',
+    '/assets/three-vendor-_8W1KxEq.js',
+    '/assets/index-DgUz5Mp-.css',
+  ];
+  const INDEX_HTML = `<!doctype html><link rel="icon" href="/icon.svg" />
+    <script type="module" crossorigin src="${ENTRY_ASSETS[0]}"></script>
+    <link rel="modulepreload" crossorigin href="${ENTRY_ASSETS[1]}">
+    <link rel="modulepreload" crossorigin href="${ENTRY_ASSETS[2]}">
+    <link rel="stylesheet" crossorigin href="${ENTRY_ASSETS[3]}"><div id="root"></div>`;
+
+  type Listener = (event: Record<string, unknown>) => void;
+  const pathOf = (req: string | { url: string }): string =>
+    new URL(typeof req === 'string' ? req : req.url, ORIGIN).pathname;
+
+  /** Runs the shipped worker against an in-memory server and Cache Storage. */
+  function bootWorker(missing: string[] = []) {
+    const listeners = new Map<string, Listener>();
+    const stores = new Map<string, Map<string, Response>>();
+    const open = async (name: string) => {
+      if (!stores.has(name)) stores.set(name, new Map());
+      const store = stores.get(name)!;
+      return {
+        put: async (req: string | { url: string }, res: Response) => void store.set(pathOf(req), res),
+        match: async (req: string | { url: string }) => store.get(pathOf(req))?.clone(),
+      };
+    };
+    const state = { online: true, skippedWaiting: false };
+    const fetchStub = async (req: string | { url: string }): Promise<Response> => {
+      if (!state.online) throw new TypeError('Failed to fetch');
+      const path = pathOf(req);
+      if (missing.includes(path)) return new Response('', { status: 404 });
+      const isDocument = path === '/' || path === '/index.html';
+      return new Response(isDocument ? INDEX_HTML : `body of ${path}`, {
+        headers: { 'content-type': isDocument ? 'text/html' : 'application/octet-stream' },
+      });
+    };
+    const context = {
+      URL,
+      Request: class {
+        url: string;
+        constructor(url: string) {
+          this.url = new URL(url, ORIGIN).href;
+        }
+      },
+      fetch: fetchStub,
+      caches: {
+        open,
+        keys: async () => [...stores.keys()],
+        delete: async (name: string) => stores.delete(name),
+        match: async (req: string) => {
+          for (const store of stores.values()) {
+            const hit = store.get(pathOf(req));
+            if (hit) return hit.clone();
+          }
+          return undefined;
+        },
+      },
+      self: {
+        location: { origin: ORIGIN },
+        clients: { claim: async () => {} },
+        skipWaiting: async () => void (state.skippedWaiting = true),
+        addEventListener: (type: string, fn: Listener) => void listeners.set(type, fn),
+      },
+    };
+    runInContext(readSource('../public/sw.js'), createContext(context));
+
+    const lifecycle = async (type: 'install' | 'activate'): Promise<void> => {
+      const pending: Array<Promise<unknown>> = [];
+      listeners.get(type)!({ waitUntil: (p: Promise<unknown>) => pending.push(p) });
+      expect(pending).toHaveLength(1);
+      await Promise.all(pending);
+    };
+    const request = async (path: string, mode = 'cors'): Promise<Response> => {
+      let answer: Promise<Response> | undefined;
+      listeners.get('fetch')!({
+        request: { url: ORIGIN + path, method: 'GET', mode },
+        waitUntil: () => {},
+        respondWith: (p: Promise<Response>) => {
+          answer = p;
+        },
+      });
+      expect(answer, path).toBeDefined();
+      return answer!;
+    };
+    return { state, stores, open, lifecycle, request };
+  }
+
+  it('can start the new release offline right after an upgrade', async () => {
+    const { state, stores, open, lifecycle, request } = bootWorker();
+    await (await open('openaim-shell-v6')).put('/index.html', new Response('old release'));
+
+    await lifecycle('install');
+    expect(state.skippedWaiting).toBe(true);
+    await lifecycle('activate');
+    expect([...stores.keys()]).toEqual(['openaim-shell-v7']);
+    expect([...stores.get('openaim-shell-v7')!.keys()].sort()).toEqual(
+      ['/', '/index.html', '/manifest.webmanifest', '/icon.svg', ...ENTRY_ASSETS].sort(),
+    );
+
+    state.online = false;
+    const page = await request('/', 'navigate');
+    const html = await page.text();
+    const referenced = html.match(/\/assets\/[^"]+/g)!;
+    expect(referenced).toEqual(ENTRY_ASSETS);
+    for (const path of referenced) {
+      const res = await request(path);
+      expect(res.status, path).toBe(200);
+      expect(await res.text()).toBe(`body of ${path}`);
+    }
+  });
+
+  it('does not take over with an incomplete release', async () => {
+    const { state, stores, lifecycle } = bootWorker([ENTRY_ASSETS[2]]);
+    await expect(lifecycle('install')).rejects.toThrow(ENTRY_ASSETS[2]);
+    expect(state.skippedWaiting).toBe(false);
+    expect(stores.get('openaim-shell-v7')!.has('/index.html')).toBe(false);
   });
 });

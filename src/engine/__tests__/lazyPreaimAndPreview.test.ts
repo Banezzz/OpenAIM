@@ -42,6 +42,7 @@ beforeEach(() => {
   lockRequests = 0;
   const events = { addEventListener: () => {}, removeEventListener: () => {} };
   vi.spyOn(performance, 'now').mockImplementation(() => clockMs);
+  vi.stubGlobal('HTMLElement', class {});
   vi.stubGlobal('navigator', { webdriver: true, userAgent: 'HeadlessTest' });
   vi.stubGlobal('getComputedStyle', () => ({ position: 'relative' }));
   vi.stubGlobal('document', {
@@ -93,6 +94,7 @@ interface EngineInternals {
   audio: { updateSettings: (settings: unknown) => void };
   createWebGLRenderer: (antialias: boolean) => unknown;
   rebuildRenderer: (antialias: boolean) => void;
+  handleKeyDown: (e: Partial<KeyboardEvent>) => void;
   webglAvailable: boolean;
 }
 
@@ -124,7 +126,8 @@ function mount(scenarioId: string, routeId: PreaimRouteId = 'ascent-a-main') {
   };
 }
 
-// Tests below run in order and load one more pack each, because the store is module state.
+// Loaded packs stay registered for the whole file. Tests that need one load it themselves, so that each
+// also passes alone; tests that need a pack to be missing use a route no earlier test has loaded.
 describe('Pre-Aim corridor with lazily loaded map packs', () => {
   it('runs a range scenario without any pack and without claiming to load one', () => {
     const { engine, hud, internals } = mount('four-target');
@@ -187,6 +190,7 @@ describe('Pre-Aim corridor with lazily loaded map packs', () => {
   });
 
   it('ends a run whose route is replaced by one that is not loaded', async () => {
+    await ensurePreaimRouteLoaded('split-a-attack');
     const { engine, hud, internals, completed, selectRoute } = mount('preaim-peek', 'split-a-attack');
     engine.start();
     tick(5);
@@ -217,7 +221,26 @@ describe('Pre-Aim corridor with lazily loaded map packs', () => {
     engine.dispose();
   });
 
-  it('keeps a run untouched when its already built route is announced late', () => {
+  it('builds a map whose pack a background prefetch registered while the shell was waiting', async () => {
+    const { engine, hud, internals } = mount('preaim-peek', 'abyss-a-attack');
+    await ensurePreaimRouteLoaded('abyss-a-attack');
+
+    // Clearing the flag alone leaves the waiting floor in place, so Start would stay disabled.
+    engine.setPreaimRouteLoadingState(false, null);
+    expect(hud()).toMatchObject({ preaimState: null, preaimRouteLoading: true });
+
+    engine.notifyPreaimRouteLoaded('abyss-a-attack');
+    expect(hud()).toMatchObject({
+      phase: 'idle',
+      preaimRouteLoading: false,
+      preaimState: { routeId: 'abyss-a-attack' },
+    });
+    expect(internals.scene.getObjectByName('preaim-waiting-floor')).toBeUndefined();
+    engine.dispose();
+  });
+
+  it('keeps a run untouched when its already built route is announced late', async () => {
+    await ensurePreaimRouteLoaded('split-a-attack');
     const { engine, hud, internals } = mount('preaim-peek', 'split-a-attack');
     expect(getLoadedPreaimRoute('split-a-attack')).not.toBeNull();
     engine.start();
@@ -317,12 +340,83 @@ describe('viewport and scene preview', () => {
     engine.dispose();
   });
 
-  it('keeps the biome sky of a Pre-Aim map while previewing', () => {
+  it('keeps the biome sky of a Pre-Aim map while previewing', async () => {
+    await ensurePreaimRouteLoaded('split-a-attack');
     const { engine, settings, internals } = mount('preaim-peek', 'split-a-attack');
     engine.previewSceneColors({ ...settings.scene, skyColor: '#123456', wallColor: '#FF00FF' });
     expect(`#${(internals.scene.background as THREE.Color).getHexString().toUpperCase()}`).toBe(
       PREAIM_BIOMES.split.skyHex,
     );
+    engine.dispose();
+  });
+});
+
+describe('keyboard chords', () => {
+  function press(internals: EngineInternals, over: Partial<KeyboardEvent>) {
+    const preventDefault = vi.fn();
+    internals.handleKeyDown({
+      target: null,
+      repeat: false,
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      ...over,
+      preventDefault,
+    });
+    return preventDefault;
+  }
+
+  function startWithRestartBind(code: string) {
+    const mounted = mount('four-target');
+    mounted.settings.controls.keybinds.restart = code;
+    mounted.engine.updateSettings(mounted.settings);
+    mounted.engine.start();
+    tick(5);
+    expect(mounted.hud().phase).toBe('running');
+    return { ...mounted, restart: vi.spyOn(mounted.engine, 'restart') };
+  }
+
+  it('leaves Ctrl+K to the shell while paused, even when Restart is bound to K', () => {
+    const { engine, hud, internals, restart } = startWithRestartBind('KeyK');
+    engine.pause();
+    for (const mod of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
+      expect(press(internals, { code: 'KeyK', ...mod })).not.toHaveBeenCalled();
+    }
+    expect(restart).not.toHaveBeenCalled();
+    expect(hud().phase).toBe('paused');
+
+    press(internals, { code: 'KeyK' });
+    expect(restart).toHaveBeenCalledTimes(1);
+    expect(hud().phase).not.toBe('paused');
+    engine.dispose();
+  });
+
+  it('neither restarts nor reloads the page on Ctrl+R while crouching in a live run', () => {
+    const { engine, hud, internals, restart } = startWithRestartBind('KeyR');
+    expect(press(internals, { code: 'KeyR', ctrlKey: true })).toHaveBeenCalled();
+    expect(restart).not.toHaveBeenCalled();
+    expect(hud().phase).toBe('running');
+    engine.dispose();
+  });
+
+  it('still restarts when Restart is bound to a modifier key', () => {
+    const { engine, internals, restart } = startWithRestartBind('AltLeft');
+    press(internals, { code: 'AltLeft', altKey: true });
+    expect(restart).toHaveBeenCalledTimes(1);
+    engine.dispose();
+  });
+
+  it('records custom Pre-Aim steps only for plain B / N / M', async () => {
+    await ensurePreaimRouteLoaded('split-a-attack');
+    const { engine, internals } = mount('preaim-peek', 'split-a-attack');
+    const record = vi.spyOn(engine, 'recordCustomPreaimStep');
+    for (const code of ['KeyB', 'KeyN', 'KeyM']) {
+      press(internals, { code, ctrlKey: true });
+      press(internals, { code, metaKey: true });
+    }
+    expect(record).not.toHaveBeenCalled();
+    press(internals, { code: 'KeyB' });
+    expect(record).toHaveBeenCalledWith('bot');
     engine.dispose();
   });
 });

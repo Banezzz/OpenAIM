@@ -152,6 +152,7 @@ export interface ViewportHudProps {
   onOpenCommandPalette?: () => void;
   onOpenPlaylists?: () => void;
   onOpenThemeStudio?: () => void;
+  onStartPreaim?: () => void;
 }
 
 export function ViewportHud({
@@ -198,6 +199,7 @@ export function ViewportHud({
   onOpenCommandPalette,
   onOpenPlaylists,
   onOpenThemeStudio,
+  onStartPreaim,
 }: ViewportHudProps): React.ReactElement {
   const lang = settings.display.language;
   const isEn = lang === 'en-US';
@@ -452,7 +454,18 @@ export function ViewportHud({
   }, [isPreaimCorridor, hud.phase]);
 
   const preaimState = hud.preaimState;
-  const activePreaimRouteId = preaimState?.routeId ?? settings.training.preaimRouteId;
+  // `preaimState` stays null until the map pack arrives. Until then a playlist step's own overrides
+  // describe what is loading; the player's settings may point at a different, already cached map.
+  const currentPlaylistStep =
+    activePlaylist && !activePlaylist.completed
+      ? (activePlaylist.expandedQueue[activePlaylist.currentIndex] ?? null)
+      : null;
+  const matchingPlaylistStep =
+    currentPlaylistStep?.scenarioId === scenario.id ? currentPlaylistStep : null;
+  const activePreaimRouteId: PreaimRouteId =
+    preaimState?.routeId ??
+    matchingPlaylistStep?.preaimRouteId ??
+    settings.training.preaimRouteId;
   // `null` until the map pack arrives. The engine publishes a new HUD snapshot when it does, which
   // re-renders this component.
   const activePreaimRoute = resolveEffectiveLoadedPreaimRoute(
@@ -465,9 +478,15 @@ export function ViewportHud({
   const activePreaimTeaching =
     preaimState?.teachingMode ?? Boolean(settings.training.preaimTeachingMode);
   const activePreaimSpawnMode: PreaimSpawnMode =
-    preaimState?.spawnMode ?? (settings.training.preaimSpawnMode === 'random' ? 'random' : 'full');
+    preaimState?.spawnMode ??
+    matchingPlaylistStep?.preaimSpawnMode ??
+    (settings.training.preaimSpawnMode === 'random' ? 'random' : 'full');
   const activePreaimThreatLevel: PreaimThreatLevel =
-    threatLevel ?? preaimState?.threatLevel ?? settings.training.preaimThreatLevel ?? 'off';
+    preaimState?.threatLevel ??
+    matchingPlaylistStep?.preaimThreatLevel ??
+    threatLevel ??
+    settings.training.preaimThreatLevel ??
+    'off';
   const recorderDraft = preaimState?.recorderDraft ?? null;
   const isRecorderActive = Boolean(recorderDraft?.active);
   const customAngleCount = preaimState?.customAngleCount ?? 0;
@@ -615,6 +634,13 @@ export function ViewportHud({
       onClick: onOpenCommandPalette,
     },
     {
+      key: 'preaim',
+      icon: Crosshair,
+      label: tr(lang, 'sidebar.preaim'),
+      shortcut: null,
+      onClick: onStartPreaim,
+    },
+    {
       key: 'playlists',
       icon: ListChecks,
       label: tr(lang, 'sidebar.playlists'),
@@ -628,13 +654,22 @@ export function ViewportHud({
       shortcut: null,
       onClick: onOpenThemeStudio,
     },
-    {
-      key: 'exit',
-      icon: Minimize2,
-      label: pick(lang, '退出沉浸', 'Exit Immersion'),
-      shortcut: IMMERSION_SHORTCUT_LABEL,
-      onClick: onToggleImmersion,
-    },
+    // Fullscreen hides the shell on its own, so it has to be left before immersion mode matters.
+    isFullscreen
+      ? {
+          key: 'exit-fullscreen',
+          icon: Minimize2,
+          label: tr(lang, 'hud.exitFullscreen'),
+          shortcut: 'F11',
+          onClick: onToggleFullscreen,
+        }
+      : {
+          key: 'exit',
+          icon: Minimize2,
+          label: pick(lang, '退出沉浸', 'Exit Immersion'),
+          shortcut: IMMERSION_SHORTCUT_LABEL,
+          onClick: onToggleImmersion,
+        },
   ].filter((item) => item.onClick);
   const renderImmersionDock = (positionClass: string): React.ReactElement | null =>
     showImmersionDock && immersionDockItems.length > 0 ? (
@@ -665,7 +700,7 @@ export function ViewportHud({
 
   const preStartQuickBar =
     !isTunerTrial && !isComprehensivePending && !isPlaylistPending ? (
-      <div className="pointer-events-auto mt-4 flex flex-wrap items-center justify-center gap-1.5">
+      <div className="pointer-events-auto mt-4 flex flex-wrap items-center justify-center gap-1.5 [@media(max-height:860px)]:mt-2.5">
         {scenario.targetShape === 'sphere' && (
           <div className="flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-white/16 bg-[#0B1118]/74 px-3 py-1.5 text-[11px] shadow-lg backdrop-blur-md">
             <span className="font-semibold text-slate-200">{tr(lang, 'hud.ballSize')}</span>
@@ -1223,15 +1258,17 @@ export function ViewportHud({
   }
 
   // The Pre-Aim ready card also carries the map, route, and mode controls, so its copy stays compact.
+  // Below 860px of window height (1280x800 laptops) it gives up the description and the key legend,
+  // so that every button still fits without scrolling.
   const sessionTitleClass = isPreaimCorridor
     ? 'mt-1 text-xl font-extrabold tracking-tight text-white sm:text-2xl'
     : 'mt-2 text-3xl font-extrabold tracking-tight text-white sm:text-[34px]';
   const sessionDescriptionClass = isPreaimCorridor
-    ? 'mt-1 max-w-xl text-xs leading-snug text-slate-300'
+    ? 'mt-1 max-w-xl text-xs leading-snug text-slate-300 [@media(max-height:860px)]:hidden'
     : 'mt-2.5 max-w-md text-xs leading-relaxed text-slate-300 sm:text-[13px]';
   // Start stays pinned to the card's lower edge while the rest scrolls on short viewports.
   const ctaRowClass = `pointer-events-auto flex flex-wrap items-center justify-center gap-3 ${
-    isPreaimCorridor ? 'sticky bottom-0 z-10 mt-2 w-full rounded-xl bg-[#0B1118] py-2' : 'mt-5'
+    isPreaimCorridor ? 'sticky bottom-0 z-10 mt-2 w-full rounded-xl bg-[#0B1118] py-2 [@media(max-height:860px)]:mt-1 [@media(max-height:860px)]:py-1' : 'mt-5'
   }`;
 
   const preaimToolButtons = (
@@ -1240,7 +1277,7 @@ export function ViewportHud({
         type="button"
         data-testid="preaim-terrain-preview-btn"
         onClick={() => setPreaimTerrainPreview(true)}
-        className="pointer-events-auto cursor-pointer rounded-lg border border-white/25 px-4 py-2 text-sm font-semibold text-white hover:bg-white/10"
+        className="pointer-events-auto cursor-pointer rounded-lg border border-white/25 px-4 py-2 text-sm font-semibold text-white hover:bg-white/10 [@media(max-height:860px)]:px-3 [@media(max-height:860px)]:text-xs"
       >
         {isEn ? 'Terrain Preview' : '预览地形'}
       </button>
@@ -1263,12 +1300,15 @@ export function ViewportHud({
       </button>
     </>
   );
+  const secondaryCtaSize = isPreaimCorridor
+    ? 'h-11 px-4 [@media(max-height:860px)]:h-[34px] [@media(max-height:860px)]:px-3'
+    : 'h-11 px-4';
   const secondaryCtas = (
     <>
       <button
         type="button"
         onClick={onStartComprehensive}
-        className="flex h-11 cursor-pointer items-center gap-1.5 rounded-[10px] border border-white/20 bg-white/8 px-4 text-xs font-semibold text-slate-100 backdrop-blur-xs transition-colors hover:border-white/35 hover:bg-white/14"
+        className={`flex ${secondaryCtaSize} pointer-events-auto cursor-pointer items-center gap-1.5 rounded-[10px] border border-white/20 bg-white/8 text-xs font-semibold text-slate-100 backdrop-blur-xs transition-colors hover:border-white/35 hover:bg-white/14`}
       >
         <span>{tr(lang, 'hud.startComp')}</span>
       </button>
@@ -1276,7 +1316,7 @@ export function ViewportHud({
         <button
           type="button"
           onClick={onToggle3dScatter}
-          className="flex h-11 cursor-pointer items-center gap-1.5 rounded-[10px] border border-teal-400/50 bg-teal-500/16 px-4 text-xs font-semibold text-teal-100 backdrop-blur-xs transition-colors hover:bg-teal-500/26"
+          className={`flex ${secondaryCtaSize} pointer-events-auto cursor-pointer items-center gap-1.5 rounded-[10px] border border-teal-400/50 bg-teal-500/16 text-xs font-semibold text-teal-100 backdrop-blur-xs transition-colors hover:bg-teal-500/26`}
         >
           <Target className="h-3.5 w-3.5" />
           <span>
@@ -2176,14 +2216,16 @@ export function ViewportHud({
           className={`pointer-events-none absolute inset-0 z-[25] flex flex-col items-center justify-center px-6 text-center ${
             isPreaimCorridor
               ? `pt-24 pr-[172px] xl:pr-[200px] ${showImmersionDock ? 'pb-16' : 'pb-4'}`
-              : 'bg-gradient-to-b from-[#0A0F15]/25 via-[#0A0F15]/48 to-[#0A0F15]/35'
+              : `bg-gradient-to-b from-[#0A0F15]/25 via-[#0A0F15]/48 to-[#0A0F15]/35 pt-4 ${
+                  showImmersionDock ? 'pb-16' : 'pb-4'
+                }`
           }`}
         >
           <div
             className={
               isPreaimCorridor
                 ? 'ms-scroll pointer-events-auto flex max-h-full max-w-4xl flex-col items-center overflow-y-auto rounded-2xl border border-white/15 bg-[#0B1118]/84 px-3 py-1 shadow-2xl backdrop-blur-md'
-                : 'flex max-w-xl flex-col items-center'
+                : 'ms-scroll pointer-events-auto flex max-h-full max-w-xl flex-col items-center overflow-y-auto px-3'
             }
           >
             {isTunerTrial ? (
@@ -2528,7 +2570,7 @@ export function ViewportHud({
                 <button
                   type="button"
                   onClick={onOpenTuner}
-                  className="pointer-events-auto mt-4 inline-flex cursor-pointer items-center gap-1 text-xs font-semibold transition-opacity hover:opacity-85"
+                  className="pointer-events-auto mt-4 inline-flex shrink-0 [@media(max-height:860px)]:mt-2.5 cursor-pointer items-center gap-1 text-xs font-semibold transition-opacity hover:opacity-85"
                   style={{ color: '#2DD4BF' }}
                 >
                   <span>{tr(lang, 'hud.openTuner').replace(/\s*→\s*$/, '')}</span>
@@ -2540,7 +2582,7 @@ export function ViewportHud({
             {/* Keycap legend */}
             <div
               className={`flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1.5 text-[11px] text-slate-400 ${
-                isPreaimCorridor ? 'my-2' : 'mt-6'
+                isPreaimCorridor ? 'my-2 [@media(max-height:860px)]:hidden' : 'mt-6'
               }`}
             >
               <span>{isEn ? 'Mouse Aim' : '鼠标移动 瞄准'}</span>
@@ -2954,19 +2996,17 @@ export function ViewportHud({
         </div>
       )}
 
-      {/* Bottom-left tactical watermark (the immersion dock takes its place) */}
-      <div
-        className={`pointer-events-none absolute bottom-3.5 left-4 z-20 flex-col leading-tight ${
-          showImmersionDock ? 'hidden' : 'flex'
-        }`}
-      >
-        <span className="font-mono-num text-[11px] font-semibold tracking-[0.18em] text-white/40">
-          RANGE // {scenario.arena.toUpperCase()}
-        </span>
-        <span className="mt-0.5 text-[10px] text-white/30">
-          {restartKey} {pick(lang, '重启', 'Restart')} · ESC {pick(lang, '菜单', 'Menu')}
-        </span>
-      </div>
+      {/* Bottom-left tactical watermark. While idle, the Ready card and the dock need the space. */}
+      {hud.phase !== 'idle' && (
+        <div className="pointer-events-none absolute bottom-3.5 left-4 z-20 flex flex-col leading-tight">
+          <span className="font-mono-num text-[11px] font-semibold tracking-[0.18em] text-white/40">
+            RANGE // {scenario.arena.toUpperCase()}
+          </span>
+          <span className="mt-0.5 text-[10px] text-white/30">
+            {restartKey} {pick(lang, '重启', 'Restart')} · ESC {pick(lang, '菜单', 'Menu')}
+          </span>
+        </div>
+      )}
 
       {/* Bottom-right live flash counter when enabled */}
       {settings.flash.enabled && hud.phase === 'running' && (

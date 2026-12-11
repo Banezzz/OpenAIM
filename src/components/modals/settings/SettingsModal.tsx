@@ -248,7 +248,7 @@ function SettingsModalInner({
                 }}
                 className={`relative flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-left shrink-0 transition cursor-pointer ${
                   active
-                    ? 'bg-[#141311] text-white border-l-[3px] border-l-[var(--accent-red)] shadow-sm'
+                    ? 'bg-[var(--bg-dark)] text-white border-l-[3px] border-l-[var(--accent-red)] shadow-sm'
                     : 'text-[var(--text-secondary)] hover:bg-[var(--bg-card)] hover:text-[var(--text-primary)] border-l-[3px] border-l-transparent'
                 }`}
               >

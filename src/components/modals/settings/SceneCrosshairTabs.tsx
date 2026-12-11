@@ -65,6 +65,23 @@ function resolveIsEn(lang?: AppLanguage): boolean {
   return resolveModalLang(lang) === 'en-US';
 }
 
+/**
+ * Flips the auto-complementary hit color. While the theme drives the range only the flag changes:
+ * the engine derives the hit color from the themed target, and writing it into the saved palette
+ * would count as a color edit, which unlinks the theme.
+ */
+export function withAutoComplementaryHit(
+  scene: SceneSettings,
+  checked: boolean,
+  syncSceneWithTheme: boolean,
+): SceneSettings {
+  const next: SceneSettings = { ...scene, autoComplementaryHit: checked };
+  if (checked && !syncSceneWithTheme) {
+    next.targetHitColor = computeComplementaryHex(normalizeHex(scene.targetColor, '#FF4655'));
+  }
+  return next;
+}
+
 /** Explains which palette the range renders and offers the matching one-click switch. */
 function SceneThemeSyncBanner({
   isEn,
@@ -164,14 +181,8 @@ export function SceneTab({
     onChange(next);
   };
 
-  const toggleAutoComplementary = (checked: boolean) => {
-    const safeTarget = normalizeHex(scene.targetColor, '#FF4655');
-    onChange({
-      ...scene,
-      autoComplementaryHit: checked,
-      targetHitColor: checked ? computeComplementaryHex(safeTarget) : scene.targetHitColor,
-    });
-  };
+  const toggleAutoComplementary = (checked: boolean) =>
+    onChange(withAutoComplementaryHit(scene, checked, syncSceneWithTheme));
 
   const applyPreset = (patch: Partial<SceneSettings>) => {
     const merged: SceneSettings = { ...scene, ...patch };
