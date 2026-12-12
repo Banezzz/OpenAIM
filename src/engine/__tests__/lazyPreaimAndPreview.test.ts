@@ -669,3 +669,216 @@ describe('keyboard chords', () => {
     engine.dispose();
   });
 });
+
+describe('Windows Chrome pointer lock & simulation coupling (webdriver: false)', () => {
+  it('requests pointer lock and blurs active button before HUD commit, freezes simulation while unlocked, and self-heals dropped locks', async () => {
+    vi.useFakeTimers();
+    try {
+      const order: string[] = [];
+      const docListeners = new Map<string, Set<() => void>>();
+      const activeButton = {
+        blur: vi.fn(() => {
+          order.push('button.blur');
+        }),
+      };
+      let grantNextLock = false;
+      const container = makeElement();
+
+      const mockDoc: Record<string, unknown> = {
+        documentElement: { lang: 'zh-CN', dataset: {} },
+        activeElement: activeButton,
+        pointerLockElement: null,
+        addEventListener: (type: string, fn: () => void) => {
+          if (!docListeners.has(type)) docListeners.set(type, new Set());
+          docListeners.get(type)!.add(fn);
+        },
+        removeEventListener: (type: string, fn: () => void) => {
+          docListeners.get(type)?.delete(fn);
+        },
+        createElement: (tag: string) => {
+          const el = makeElement();
+          if (tag === 'canvas') {
+            el.focus = vi.fn(() => {
+              order.push('canvas.focus');
+            });
+            el.requestPointerLock = vi.fn(() => {
+              order.push('requestPointerLock');
+              if (grantNextLock) {
+                mockDoc.pointerLockElement = el;
+                docListeners.get('pointerlockchange')?.forEach((fn) => fn());
+                return Promise.resolve();
+              }
+              // Simulate Windows Chrome silently ignoring lock request (stays pending until watchdog)
+              return new Promise<void>(() => {});
+            });
+            return el;
+          }
+          return el;
+        },
+        createElementNS: makeElement,
+        querySelector: () => null,
+        exitPointerLock: () => {
+          mockDoc.pointerLockElement = null;
+          docListeners.get('pointerlockchange')?.forEach((fn) => fn());
+        },
+      };
+
+      vi.stubGlobal('navigator', {
+        webdriver: false,
+        userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/134.0.0.0',
+      });
+      vi.stubGlobal('document', mockDoc);
+
+      const settings: AppSettings = structuredClone(DEFAULT_SETTINGS);
+      settings.training.countdownSec = 3;
+      settings.training.clickToStart = false;
+      const snapshots: LiveHudSnapshot[] = [];
+      const engine = new AimEngine(
+        container as unknown as HTMLElement,
+        settings,
+        BUILTIN_SCENARIOS.find((s) => s.id === 'four-target')!,
+        { sizeMultiplier: 1, speedMultiplier: 1, durationSec: 30 },
+        {
+          onHudUpdate: (s) => {
+            order.push(`hud:${s.phase}:${s.pointerLockStatus}`);
+            snapshots.push(s);
+          },
+          onRunComplete: () => {},
+        },
+      );
+      const hud = () => snapshots[snapshots.length - 1];
+
+      order.length = 0;
+      engine.start();
+
+      // Canvas focus, active button blur, and requestPointerLock MUST run before React HUD update unmounts the clicked button
+      expect(order.slice(0, 4)).toEqual([
+        'canvas.focus',
+        'button.blur',
+        'requestPointerLock',
+        'hud:countdown:pending',
+      ]);
+      expect((engine as unknown as { canvas: { tabIndex?: number } }).canvas.tabIndex).toBe(-1);
+
+      // Simulation countdown MUST stay frozen at 3s while pointerLocked is false
+      tick(40);
+      expect(hud().phase).toBe('countdown');
+      expect(hud().countdownValue).toBe(3);
+      expect(hud().pointerLocked).toBe(false);
+
+      // Watchdog transitions stuck 'pending' -> 'unlocked' after 280ms so full-window shield reveals recovery UI
+      vi.advanceTimersByTime(300);
+      expect(hud().pointerLockStatus).toBe('unlocked');
+      expect(hud().countdownValue).toBe(3);
+
+      // User clicks full-window shield -> requestLockFromUserGesture grants lock -> countdown & run advance
+      grantNextLock = true;
+      engine.requestLockFromUserGesture();
+      await Promise.resolve();
+      expect(hud().pointerLocked).toBe(true);
+      expect(hud().pointerLockStatus).toBe('locked_raw');
+
+      tick(200);
+      expect(hud().phase).toBe('running');
+      expect(hud().elapsedSec).toBeGreaterThan(0.1);
+
+      // Simulate silent Windows Chrome pointerLockElement drop without pointerlockchange event -> next frame self-heals into paused
+      mockDoc.pointerLockElement = null;
+      tick(1);
+      expect(hud().phase).toBe('paused');
+      expect(hud().pointerLocked).toBe(false);
+      expect(hud().pointerLockStatus).toBe('unlocked');
+
+      engine.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('remembers NotSupportedError on raw input so the next gesture uses synchronous plain lock, and allows ESC pause while unlocked', async () => {
+    const calls: Array<{ unadjustedMovement?: boolean } | undefined> = [];
+    const docListeners = new Map<string, Set<() => void>>();
+    let mode: 'reject_raw_then_security' | 'grant_plain' = 'reject_raw_then_security';
+
+    const mockDoc: Record<string, unknown> = {
+      documentElement: { lang: 'zh-CN', dataset: {} },
+      activeElement: null,
+      pointerLockElement: null,
+      addEventListener: (type: string, fn: () => void) => {
+        if (!docListeners.has(type)) docListeners.set(type, new Set());
+        docListeners.get(type)!.add(fn);
+      },
+      removeEventListener: (type: string, fn: () => void) => {
+        docListeners.get(type)?.delete(fn);
+      },
+      createElement: (tag: string) => {
+        const el = makeElement();
+        if (tag === 'canvas') {
+          el.requestPointerLock = (opts?: { unadjustedMovement?: boolean }) => {
+            calls.push(opts);
+            if (opts?.unadjustedMovement) {
+              return Promise.reject(Object.assign(new Error('Raw unsupported'), { name: 'NotSupportedError' }));
+            }
+            if (mode === 'reject_raw_then_security') {
+              return Promise.reject(Object.assign(new Error('Lost gesture in microtask'), { name: 'SecurityError' }));
+            }
+            mockDoc.pointerLockElement = el;
+            docListeners.get('pointerlockchange')?.forEach((fn) => fn());
+            return Promise.resolve();
+          };
+        }
+        return el;
+      },
+      createElementNS: makeElement,
+      querySelector: () => null,
+      exitPointerLock: () => {
+        mockDoc.pointerLockElement = null;
+        docListeners.get('pointerlockchange')?.forEach((fn) => fn());
+      },
+    };
+
+    vi.stubGlobal('navigator', { webdriver: false, userAgent: 'Chrome/134 Windows' });
+    vi.stubGlobal('document', mockDoc);
+
+    const { engine, hud, internals, settings } = mount('four-target');
+    engine.start();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // First attempt tried raw ({ unadjustedMovement: true }), fell back to plain, hit SecurityError -> stays frozen in running with 'error'
+    expect(calls).toEqual([{ unadjustedMovement: true }, undefined]);
+    expect(hud().phase).toBe('running');
+    expect(hud().pointerLocked).toBe(false);
+    expect(hud().pointerLockStatus).toBe('error');
+    tick(30);
+    expect(hud().elapsedSec).toBe(0);
+
+    // Pressing ESC while unlocked in live phase cleanly opens Pause menu
+    const preventDefault = vi.fn();
+    internals.handleKeyDown({ code: 'Escape', key: 'Escape', repeat: false, preventDefault });
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(hud().phase).toBe('paused');
+
+    // Next user gesture remembers rawInputUnsupported -> calls plain requestPointerLock(undefined) synchronously and locks!
+    calls.length = 0;
+    mode = 'grant_plain';
+    engine.resume();
+    await Promise.resolve();
+    expect(calls).toEqual([undefined]);
+    expect(hud().phase).toBe('running');
+    expect(hud().pointerLocked).toBe(true);
+    expect(hud().pointerLockStatus).toBe('locked_browser');
+
+    // Toggling useRawInput off and back on resets rawInputUnsupported so user can re-probe
+    settings.game.useRawInput = false;
+    engine.updateSettings(settings);
+    settings.game.useRawInput = true;
+    engine.updateSettings(settings);
+    engine.pause();
+    calls.length = 0;
+    engine.resume();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(calls[0]).toEqual({ unadjustedMovement: true });
+
+    engine.dispose();
+  });
+});
