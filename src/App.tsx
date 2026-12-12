@@ -102,6 +102,7 @@ import {
   TopBar,
   ViewportFooterMeta,
   ViewportHud,
+  ViewportLockShield,
 } from './components/shell';
 import type { SidebarFilter } from './components/shell';
 
@@ -2000,6 +2001,11 @@ export default function App(): React.ReactElement {
     setActiveModal('editor');
   }, []);
   const resumeEngine = useCallback(() => engineRef.current?.resume(), []);
+  const pauseEngine = useCallback(() => engineRef.current?.pause(), []);
+  const requestEngineLock = useCallback(
+    () => engineRef.current?.requestLockFromUserGesture(),
+    [],
+  );
   const restartEngine = useCallback(() => engineRef.current?.restart(), []);
   const stopEngineToIdle = useCallback(() => engineRef.current?.stopToIdle(), []);
 
@@ -2210,7 +2216,7 @@ export default function App(): React.ReactElement {
         <section className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div
             ref={viewportFrameRef}
-            className={`relative min-h-0 flex-1 overflow-hidden ${
+            className={`relative z-[40] min-h-0 flex-1 overflow-hidden ${
               isFullscreen ? 'rounded-none border-0 shadow-none' : 'rounded-2xl border shadow-lg'
             }`}
             style={{
@@ -2317,6 +2323,16 @@ export default function App(): React.ReactElement {
           />
         )}
       </main>
+
+      <ViewportLockShield
+        hudStore={hudStore}
+        lang={settings.display.language}
+        hasActiveModal={activeModal !== null}
+        isFullscreen={isFullscreen}
+        onRequestLock={requestEngineLock}
+        onPause={pauseEngine}
+        onToggleFullscreen={toggleFullscreen}
+      />
 
       {/* Own boundary: an error in the palette must not take the range and the other modals down */}
       <ChunkErrorBoundary

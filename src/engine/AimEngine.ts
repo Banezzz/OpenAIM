@@ -272,6 +272,7 @@ const PLAYER_RADIUS = PREAIM_PLAYER_RADIUS;
 const PREAIM_BADGE_DURATION_SEC = 1.6;
 const TRACKING_AUDIO_INTERVAL_SEC = 0.14;
 const POINTER_RAW_SUPPRESS_MS = 120;
+const POINTER_LOCK_WATCHDOG_MS = 280;
 const QUICK_MULT_MIN = 0.4;
 const QUICK_MULT_MAX = 2.2;
 const SPHERE_RADIUS_MIN = 0.05;
@@ -385,12 +386,13 @@ export class AimEngine {
   // Pointer lock & high-polling-rate mouse input state
   private pointerLocked = false;
   private rawInputActive = false;
+  private rawInputUnsupported = false;
   private pointerLockStatus: PointerLockStatus = 'unlocked';
   private pointerLockRequestId = 0;
   private pointerLockPendingRaw = false;
   private pointerLockRawIsPromise = false;
   private pointerLockPlainIsPromise = false;
-  private pointerLockPausedForError = false;
+  private pointerLockWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
   private lockAcquiredAtMs = 0;
   private readonly pointerRawSupported: boolean;
   private lastPointerRawTs = -Infinity;
@@ -575,8 +577,10 @@ export class AimEngine {
   private readonly boundPointerRawUpdate: (e: Event) => void;
   private readonly boundMouseMove: (e: MouseEvent) => void;
   private readonly boundMouseDown: (e: MouseEvent) => void;
+  private readonly boundContainerMouseDown: (e: MouseEvent) => void;
   private readonly boundMouseUp: (e: MouseEvent) => void;
   private readonly boundWheel: (e: WheelEvent) => void;
+  private readonly boundContainerWheel: (e: WheelEvent) => void;
   private readonly boundContextMenu: (e: MouseEvent) => void;
   private readonly boundKeyDown: (e: KeyboardEvent) => void;
   private readonly boundKeyUp: (e: KeyboardEvent) => void;
@@ -659,6 +663,8 @@ export class AimEngine {
       this.renderer = null;
       this.webglAvailable = false;
       createdCanvas = document.createElement('canvas');
+      createdCanvas.tabIndex = -1;
+      createdCanvas.style.outline = 'none';
       createdCanvas.style.display = 'block';
       createdCanvas.style.width = '100%';
       createdCanvas.style.height = '100%';
@@ -688,8 +694,16 @@ export class AimEngine {
     this.boundPointerRawUpdate = this.handlePointerRawUpdate.bind(this);
     this.boundMouseMove = this.handleMouseMove.bind(this);
     this.boundMouseDown = this.handleMouseDown.bind(this);
+    this.boundContainerMouseDown = (e: MouseEvent) => {
+      if (e.target === this.canvas) return;
+      this.handleMouseDown(e);
+    };
     this.boundMouseUp = this.handleMouseUp.bind(this);
     this.boundWheel = this.handleWheel.bind(this);
+    this.boundContainerWheel = (e: WheelEvent) => {
+      if (e.target === this.canvas) return;
+      this.handleWheel(e);
+    };
     this.boundContextMenu = (e: MouseEvent) => e.preventDefault();
     this.boundKeyDown = this.handleKeyDown.bind(this);
     this.boundKeyUp = this.handleKeyUp.bind(this);
@@ -703,6 +717,9 @@ export class AimEngine {
     }
     document.addEventListener('mousemove', this.boundMouseMove);
     this.bindCanvasListeners(this.canvas);
+    this.container.addEventListener('mousedown', this.boundContainerMouseDown);
+    this.container.addEventListener('wheel', this.boundContainerWheel, { passive: false });
+    this.container.addEventListener('contextmenu', this.boundContextMenu);
     window.addEventListener('mouseup', this.boundMouseUp);
     window.addEventListener('keydown', this.boundKeyDown);
     window.addEventListener('keyup', this.boundKeyUp);
@@ -743,6 +760,7 @@ export class AimEngine {
   public updateSettings(settings: AppSettings): void {
     if (this.disposed) return;
     const prevFpsCap = this.settings.display.fpsCap;
+    const prevUseRawInput = Boolean(this.settings.game.useRawInput);
     const prevChaos = Boolean(this.settings.flash.chaosMode);
     const prevLanguage = this.settings.display.language;
     const prevPreaimRouteId = this.getEffectivePreaimRouteId();
@@ -750,6 +768,9 @@ export class AimEngine {
     const prevPreaimSpawnMode = this.getEffectivePreaimSpawnMode();
     const prevPreaimThreat = this.getEffectivePreaimThreatLevel();
     this.settings = structuredClone(settings);
+    if (Boolean(this.settings.game.useRawInput) !== prevUseRawInput) {
+      this.rawInputUnsupported = false;
+    }
     this.renderScene = this.settings.scene;
     this.audio.updateSettings(this.settings.audio);
     this.sceneBuilder.updateColors(this.renderScene);
@@ -1356,8 +1377,10 @@ export class AimEngine {
     if (this.disposed) return;
     if (this.isPreaimCorridorMode() && !this.ensurePreaimRouteReady()) return;
     this.audio.unlock();
-    this.beginNewRun();
+    this.beginNewRun(false);
+    this.focusCanvas();
     this.requestPointerLock();
+    this.emitHud(true);
   }
 
   public resume(): void {
@@ -1370,15 +1393,22 @@ export class AimEngine {
     } else {
       this.phase = 'running';
     }
+    this.focusCanvas();
     this.requestPointerLock();
     this.emitHud(true);
+  }
+
+  public requestLockFromUserGesture(): void {
+    if (this.disposed) return;
+    this.audio.unlock();
+    this.focusCanvas();
+    this.requestPointerLock();
   }
 
   public pause(): void {
     if (this.disposed) return;
     if (this.phase !== 'running' && this.phase !== 'countdown') return;
     this.phase = 'paused';
-    this.pointerLockPausedForError = false;
     this.clearTransientInputs();
     this.exitPointerLockSafely();
     this.flushPendingAaRebuild();
@@ -1389,8 +1419,10 @@ export class AimEngine {
     if (this.disposed) return;
     if (this.isPreaimCorridorMode() && !this.ensurePreaimRouteReady()) return;
     this.audio.unlock();
-    this.beginNewRun();
+    this.beginNewRun(false);
+    this.focusCanvas();
     this.requestPointerLock();
+    this.emitHud(true);
   }
 
   public stopToIdle(): void {
@@ -1446,6 +1478,9 @@ export class AimEngine {
     }
     document.removeEventListener('mousemove', this.boundMouseMove);
     this.unbindCanvasListeners(this.canvas);
+    this.container.removeEventListener('mousedown', this.boundContainerMouseDown);
+    this.container.removeEventListener('wheel', this.boundContainerWheel);
+    this.container.removeEventListener('contextmenu', this.boundContextMenu);
     window.removeEventListener('mouseup', this.boundMouseUp);
     window.removeEventListener('keydown', this.boundKeyDown);
     window.removeEventListener('keyup', this.boundKeyUp);
@@ -1495,6 +1530,8 @@ export class AimEngine {
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.04;
     const dom = renderer.domElement;
+    dom.tabIndex = -1;
+    dom.style.outline = 'none';
     dom.style.display = 'block';
     dom.style.position = 'absolute';
     dom.style.left = '50%';
@@ -1503,6 +1540,28 @@ export class AimEngine {
     dom.style.userSelect = 'none';
     dom.style.touchAction = 'none';
     return renderer;
+  }
+
+  private focusCanvas(): void {
+    if (this.disposed) return;
+    if (typeof this.canvas.focus === 'function') {
+      try {
+        this.canvas.focus({ preventScroll: true });
+      } catch {
+        this.canvas.focus();
+      }
+    }
+    if (typeof document !== 'undefined') {
+      const active = document.activeElement as HTMLElement | null;
+      if (
+        active &&
+        active !== this.canvas &&
+        active !== document.body &&
+        typeof active.blur === 'function'
+      ) {
+        active.blur();
+      }
+    }
   }
 
   private bindCanvasListeners(canvas: HTMLCanvasElement): void {
@@ -2288,7 +2347,7 @@ export class AimEngine {
     this.emitHud(true);
   }
 
-  private beginNewRun(): void {
+  private beginNewRun(emitHudNow = true): void {
     this.clearClickToStartOrb();
     this.clearTransientInputs();
     this.effects.clear();
@@ -2335,15 +2394,17 @@ export class AimEngine {
         this.spawnInitialRunTargets(false);
       }
     } else {
-      this.enterRunningPhase();
+      this.enterRunningPhase(emitHudNow);
     }
 
     this.updateCameraProjection();
     this.applyCameraTransform(0);
-    this.emitHud(true);
+    if (emitHudNow) {
+      this.emitHud(true);
+    }
   }
 
-  private enterRunningPhase(): void {
+  private enterRunningPhase(emitHudNow = true): void {
     this.clearClickToStartOrb();
     this.phase = 'running';
     this.countdownRemaining = 0;
@@ -2378,7 +2439,9 @@ export class AimEngine {
     }
 
     this.tracker.reset(this.getEffectiveYawDeg(), this.getEffectivePitchDeg());
-    this.emitHud(true);
+    if (emitHudNow) {
+      this.emitHud(true);
+    }
   }
 
   private finishRun(earlyClearBonus = 0): void {
@@ -2417,15 +2480,52 @@ export class AimEngine {
   // Pointer Lock & High-Polling-Rate Input Handlers
   // =========================================================================
 
+  private clearPointerLockWatchdog(): void {
+    if (this.pointerLockWatchdogTimer !== null) {
+      clearTimeout(this.pointerLockWatchdogTimer);
+      this.pointerLockWatchdogTimer = null;
+    }
+  }
+
+  private armPointerLockWatchdog(reqId: number): void {
+    this.clearPointerLockWatchdog();
+    if (this.disposed || isAutomatedBrowser()) return;
+    this.pointerLockWatchdogTimer = setTimeout(() => {
+      this.pointerLockWatchdogTimer = null;
+      if (this.disposed || reqId !== this.pointerLockRequestId) return;
+      if (this.pointerLockStatus !== 'pending') return;
+      if (typeof document !== 'undefined' && document.pointerLockElement === this.canvas) {
+        this.markPointerLocked(this.pointerLockPendingRaw);
+        return;
+      }
+      this.handleUnfulfilledPointerLock(reqId);
+    }, POINTER_LOCK_WATCHDOG_MS);
+  }
+
+  private handleUnfulfilledPointerLock(reqId: number): void {
+    if (this.disposed || reqId !== this.pointerLockRequestId) return;
+    if (typeof document !== 'undefined' && document.pointerLockElement === this.canvas) return;
+    this.clearPointerLockWatchdog();
+    this.rawInputActive = false;
+    this.pointerLockPendingRaw = false;
+    this.pointerLockRawIsPromise = false;
+    this.pointerLockPlainIsPromise = false;
+    this.pointerLocked = false;
+    this.pointerLockStatus = isAutomatedBrowser() ? 'pending' : 'unlocked';
+    this.emitHud(true);
+  }
+
   private requestPointerLock(): void {
     if (this.disposed || typeof document === 'undefined') return;
     if (document.pointerLockElement === this.canvas) {
+      this.clearPointerLockWatchdog();
       this.pointerLocked = true;
       this.pointerLockStatus = this.rawInputActive ? 'locked_raw' : 'locked_browser';
       return;
     }
 
     const reqId = ++this.pointerLockRequestId;
+    this.clearPointerLockWatchdog();
     const requestLock = this.canvas.requestPointerLock as unknown as RequestPointerLockFn | undefined;
     if (typeof requestLock !== 'function') {
       this.rawInputActive = false;
@@ -2437,8 +2537,9 @@ export class AimEngine {
     }
 
     this.pointerLockStatus = 'pending';
+    this.armPointerLockWatchdog(reqId);
 
-    if (this.settings.game.useRawInput) {
+    if (this.settings.game.useRawInput && !this.rawInputUnsupported) {
       this.pointerLockPendingRaw = true;
       this.pointerLockRawIsPromise = false;
       try {
@@ -2452,6 +2553,8 @@ export class AimEngine {
               this.pointerLockRawIsPromise = false;
               if (document.pointerLockElement === this.canvas) {
                 this.markPointerLocked(true);
+              } else if (!isAutomatedBrowser()) {
+                this.handleUnfulfilledPointerLock(reqId);
               }
             })
             .catch((err: unknown) => {
@@ -2463,15 +2566,24 @@ export class AimEngine {
                 err && typeof err === 'object' && 'name' in err
                   ? String((err as { name?: unknown }).name)
                   : '';
-              if (errName === 'SecurityError' || errName === 'NotAllowedError') {
+              if (
+                errName === 'SecurityError' ||
+                errName === 'NotAllowedError' ||
+                errName === 'AbortError'
+              ) {
                 this.handleExplicitPointerLockReject(reqId);
                 return;
               }
-              // Fall back to standard browser pointer lock (e.g., NotSupportedError on macOS/older drivers)
+              if (errName === 'NotSupportedError' || errName === 'TypeError') {
+                // Remember unsupported raw input so subsequent clicks invoke plain lock synchronously in the user gesture
+                this.rawInputUnsupported = true;
+              }
+              // Fall back to standard browser pointer lock (e.g., NotSupportedError on macOS/RDP/mouse filter drivers)
               this.requestPlainPointerLock(reqId);
             });
         }
       } catch {
+        this.rawInputUnsupported = true;
         this.rawInputActive = false;
         this.pointerLockPendingRaw = false;
         this.pointerLockRawIsPromise = false;
@@ -2500,6 +2612,8 @@ export class AimEngine {
             this.pointerLockPlainIsPromise = false;
             if (document.pointerLockElement === this.canvas) {
               this.markPointerLocked(false);
+            } else if (!isAutomatedBrowser()) {
+              this.handleUnfulfilledPointerLock(reqId);
             }
           })
           .catch(() => {
@@ -2515,6 +2629,7 @@ export class AimEngine {
   }
 
   private markPointerLocked(isRaw: boolean): void {
+    this.clearPointerLockWatchdog();
     const wasLocked = this.pointerLocked;
     this.pointerLocked = true;
     this.rawInputActive = isRaw;
@@ -2524,17 +2639,13 @@ export class AimEngine {
       this.lockAcquiredAtMs = performance.now();
       this.lastPointerRawTs = -Infinity;
     }
-    if (this.pointerLockPausedForError && this.phase === 'paused') {
-      this.pointerLockPausedForError = false;
-      this.phase =
-        this.clickToStartWaiting || this.countdownRemaining > 0 ? 'countdown' : 'running';
-    }
     this.emitHud(true);
   }
 
   private handleExplicitPointerLockReject(reqId: number): void {
     if (this.disposed || reqId !== this.pointerLockRequestId) return;
     if (document.pointerLockElement === this.canvas) return;
+    this.clearPointerLockWatchdog();
     this.rawInputActive = false;
     this.pointerLockPendingRaw = false;
     this.pointerLockRawIsPromise = false;
@@ -2550,8 +2661,6 @@ export class AimEngine {
 
     this.pointerLockStatus = 'error';
     if (this.phase === 'running' || this.phase === 'countdown') {
-      this.phase = 'paused';
-      this.pointerLockPausedForError = true;
       this.clearTransientInputs();
     }
     this.emitHud(true);
@@ -2559,10 +2668,10 @@ export class AimEngine {
 
   private exitPointerLockSafely(): void {
     this.pointerLockRequestId += 1;
+    this.clearPointerLockWatchdog();
     this.pointerLockPendingRaw = false;
     this.pointerLockRawIsPromise = false;
     this.pointerLockPlainIsPromise = false;
-    this.pointerLockPausedForError = false;
     if (typeof document === 'undefined') return;
     if (document.pointerLockElement === this.canvas && typeof document.exitPointerLock === 'function') {
       try {
@@ -2590,11 +2699,11 @@ export class AimEngine {
     this.pointerLocked = isLocked;
     if (!isLocked && wasLocked) {
       this.pointerLockRequestId += 1;
+      this.clearPointerLockWatchdog();
       this.rawInputActive = false;
       this.pointerLockPendingRaw = false;
       this.pointerLockRawIsPromise = false;
       this.pointerLockPlainIsPromise = false;
-      this.pointerLockPausedForError = false;
       this.lastPointerRawTs = -Infinity;
       this.pointerLockStatus = 'unlocked';
       if (this.phase === 'running' || this.phase === 'countdown') {
@@ -2876,11 +2985,28 @@ export class AimEngine {
       }
     }
 
+    if (
+      (code === 'Escape' || e.key === 'Escape') &&
+      !e.repeat &&
+      !dialogOpen &&
+      (this.phase === 'running' || this.phase === 'countdown') &&
+      !this.pointerLocked
+    ) {
+      e.preventDefault();
+      this.pause();
+      return;
+    }
+
     if (!inLiveInputPhase) return;
+
+    if (!dialogOpen && (code === 'Enter' || code === 'NumpadEnter' || code === 'Space')) {
+      e.preventDefault();
+    }
 
     if (
       this.phase === 'countdown' &&
       this.clickToStartWaiting &&
+      (this.pointerLocked || isAutomatedBrowser()) &&
       code === 'Space' &&
       !e.repeat &&
       !isExternalChord('Space')
@@ -2940,6 +3066,14 @@ export class AimEngine {
   private handleWindowBlur(): void {
     this.heldModifierCodes.clear();
     this.clearTransientInputs();
+    if (
+      !isAutomatedBrowser() &&
+      this.pointerLocked &&
+      typeof document !== 'undefined' &&
+      document.pointerLockElement !== this.canvas
+    ) {
+      this.handlePointerLockChange();
+    }
   }
 
   private handleAdsPress(): void {
@@ -3192,6 +3326,15 @@ export class AimEngine {
       return;
     }
 
+    if (
+      !isAutomatedBrowser() &&
+      this.pointerLocked &&
+      typeof document !== 'undefined' &&
+      document.pointerLockElement !== this.canvas
+    ) {
+      this.handlePointerLockChange();
+    }
+
     if (this.phase === 'countdown') {
       if (this.clickToStartWaiting) {
         this.anchorPulseSec += dt;
@@ -3202,7 +3345,7 @@ export class AimEngine {
         if (this.anchorOrbRingMesh) {
           this.anchorOrbRingMesh.scale.setScalar(1 + 0.05 * Math.cos(this.anchorPulseSec * 3.1));
         }
-      } else if (this.pointerLockStatus !== 'error' || isAutomatedBrowser()) {
+      } else if (this.pointerLocked || isAutomatedBrowser()) {
         this.countdownRemaining -= wallDt;
         const ceilInt = Math.ceil(this.countdownRemaining);
         if (ceilInt > 0 && ceilInt < this.lastCountdownInt) {
@@ -3233,7 +3376,7 @@ export class AimEngine {
       return;
     }
 
-    if (this.pointerLockStatus === 'error' && !isAutomatedBrowser()) {
+    if (!this.pointerLocked && !isAutomatedBrowser()) {
       this.applyCameraTransform(0);
       return;
     }

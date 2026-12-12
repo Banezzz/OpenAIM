@@ -2589,3 +2589,233 @@ exec /usr/bin/tar -p "$@"
     expect(read('srv/nginx.conf')).toBe('nginx B');
   });
 });
+
+describe('Windows Chrome full-window ViewportLockShield & post-unlock inertia guard', () => {
+  it('renders zero-CJK full-window lock shields in en-US, re-locks on primary mousedown, and arms 380ms post-unlock inertia guard', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal('navigator', {
+        webdriver: false,
+        userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/134.0.0.0',
+      });
+      const { ViewportLockShield, POST_UNLOCK_INERTIA_MS } = await import(
+        '../../components/shell/ViewportLockShield'
+      );
+      const hudStore = createHudStore(30);
+      let lockCalls = 0;
+      let pauseCalls = 0;
+      let fullscreenCalls = 0;
+
+      // 1. Live unlocked ('unlocked' and 'error') in en-US: zero CJK, full-window z-[95] shield
+      for (const status of ['unlocked', 'error'] as const) {
+        hudStore.setSnapshot({
+          ...hudStore.getSnapshot(),
+          phase: 'running',
+          pointerLocked: false,
+          pointerLockStatus: status,
+        });
+        const html = renderToStaticMarkup(
+          React.createElement(ViewportLockShield, {
+            hudStore,
+            lang: 'en-US',
+            hasActiveModal: false,
+            isFullscreen: false,
+            onRequestLock: () => {
+              lockCalls += 1;
+            },
+            onPause: () => {
+              pauseCalls += 1;
+            },
+            onToggleFullscreen: () => {
+              fullscreenCalls += 1;
+            },
+          }),
+        );
+        expect(html).toContain('data-testid="aim-lock-shield"');
+        expect(html).toContain('fixed inset-0 z-[95]');
+        expect(/[\u3400-\u9FFF\uF900-\uFAFF]/.test(html)).toBe(false);
+      }
+
+      // 2. Mount live React root to verify mousedown re-lock & 380ms post-unlock inertia guard lifecycle
+      const docListeners = new Map<string, Set<() => void>>();
+      const noop = () => {};
+      class TestNode {
+        childNodes: TestNode[] = [];
+        parentNode: TestNode | null = null;
+        nodeValue = '';
+        style: Record<string, string> = {};
+        dataset: Record<string, string> = {};
+        attributes = new Map<string, string>();
+        addEventListener = noop;
+        removeEventListener = noop;
+        constructor(
+          public nodeType: number,
+          public nodeName: string,
+          public ownerDocument: TestNode | null,
+        ) {}
+        get tagName(): string {
+          return this.nodeName;
+        }
+        get firstChild(): TestNode | null {
+          return this.childNodes[0] ?? null;
+        }
+        appendChild(c: TestNode): TestNode {
+          return this.insertBefore(c, null);
+        }
+        insertBefore(c: TestNode, next: TestNode | null): TestNode {
+          c.parentNode?.removeChild(c);
+          this.childNodes.splice(
+            next ? this.childNodes.indexOf(next) : this.childNodes.length,
+            0,
+            c,
+          );
+          c.parentNode = this;
+          return c;
+        }
+        removeChild(c: TestNode): TestNode {
+          this.childNodes = this.childNodes.filter((n) => n !== c);
+          c.parentNode = null;
+          return c;
+        }
+        setAttribute(k: string, v: unknown): void {
+          this.attributes.set(k, String(v));
+        }
+        removeAttribute(k: string): void {
+          this.attributes.delete(k);
+        }
+        getAttribute(k: string): string | null {
+          return this.attributes.get(k) ?? null;
+        }
+        tree(): TestNode[] {
+          return [this, ...this.childNodes.flatMap((c) => c.tree())];
+        }
+        get props(): Record<string, (...args: unknown[]) => void> {
+          const key = Object.keys(this).find((k) => k.startsWith('__reactProps$'));
+          return key
+            ? (this as unknown as Record<string, Record<string, (...args: unknown[]) => void>>)[key]
+            : {};
+        }
+      }
+
+      const doc = new TestNode(9, '#document', null);
+      const makeEl = (tag: string) => new TestNode(1, tag.toUpperCase(), doc);
+      const body = makeEl('body');
+      doc.appendChild(makeEl('html')).appendChild(body);
+      const fakeDoc = Object.assign(doc, {
+        body,
+        documentElement: doc.firstChild,
+        activeElement: body,
+        createElement: makeEl,
+        createElementNS: (_ns: string, tag: string) => makeEl(tag),
+        createTextNode: (t: string) => Object.assign(new TestNode(3, '#text', doc), { nodeValue: t }),
+        addEventListener: (type: string, fn: () => void) => {
+          if (!docListeners.has(type)) docListeners.set(type, new Set());
+          docListeners.get(type)!.add(fn);
+        },
+        removeEventListener: (type: string, fn: () => void) => docListeners.get(type)?.delete(fn),
+      });
+      vi.stubGlobal('document', fakeDoc);
+      vi.stubGlobal('HTMLElement', TestNode);
+      vi.stubGlobal('HTMLIFrameElement', class {});
+      vi.stubGlobal('window', {
+        document: fakeDoc,
+        HTMLElement: TestNode,
+        HTMLIFrameElement: class {},
+        setTimeout,
+        clearTimeout,
+        addEventListener: noop,
+        removeEventListener: noop,
+      });
+      vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+
+      const { createRoot } = await import('react-dom/client');
+      const host = body.appendChild(makeEl('div'));
+      const root = createRoot(host as unknown as Element);
+
+      await React.act(async () => {
+        root.render(
+          React.createElement(ViewportLockShield, {
+            hudStore,
+            lang: 'zh-CN',
+            hasActiveModal: false,
+            isFullscreen: false,
+            onRequestLock: () => {
+              lockCalls += 1;
+            },
+            onPause: () => {
+              pauseCalls += 1;
+            },
+            onToggleFullscreen: () => {
+              fullscreenCalls += 1;
+            },
+          }),
+        );
+      });
+
+      const byTestId = (id: string) =>
+        host.tree().find((n) => n.getAttribute('data-testid') === id) ?? null;
+
+      // Primary mousedown anywhere on the full-window shield re-locks immediately; right-click does not
+      const shield = byTestId('aim-lock-shield')!;
+      expect(shield).not.toBeNull();
+      await React.act(async () => {
+        shield.props.onMouseDown({ button: 2, preventDefault: noop, stopPropagation: noop });
+      });
+      expect(lockCalls).toBe(0);
+      await React.act(async () => {
+        shield.props.onMouseDown({ button: 0, preventDefault: noop, stopPropagation: noop });
+      });
+      expect(lockCalls).toBe(1);
+
+      // Action buttons inside the shield card trigger Fullscreen+Lock and Pause without double-firing backdrop
+      const fsBtn = byTestId('aim-lock-fullscreen-btn')!;
+      await React.act(async () => {
+        fsBtn.props.onClick({ stopPropagation: noop });
+      });
+      expect(fullscreenCalls).toBe(1);
+      expect(lockCalls).toBe(2);
+
+      const pauseBtn = byTestId('aim-lock-pause-btn')!;
+      await React.act(async () => {
+        pauseBtn.props.onClick({ stopPropagation: noop });
+      });
+      expect(pauseCalls).toBe(1);
+
+      // Transition to locked running -> shield unmounts cleanly
+      await React.act(async () => {
+        hudStore.setSnapshot({
+          ...hudStore.getSnapshot(),
+          phase: 'running',
+          pointerLocked: true,
+          pointerLockStatus: 'locked_raw',
+        });
+      });
+      expect(byTestId('aim-lock-shield')).toBeNull();
+      expect(byTestId('pause-perimeter-shield')).toBeNull();
+
+      // Simulate involuntary mid-flick Windows Chrome pointer lock drop (pointerLocked: true -> false into 'paused')
+      await React.act(async () => {
+        hudStore.setSnapshot({
+          ...hudStore.getSnapshot(),
+          phase: 'paused',
+          pointerLocked: false,
+          pointerLockStatus: 'unlocked',
+        });
+      });
+      expect(byTestId('pause-perimeter-shield')).not.toBeNull();
+      expect(byTestId('unlock-inertia-guard')).not.toBeNull();
+
+      // After POST_UNLOCK_INERTIA_MS (380ms), the inertia guard clears while the perimeter shield continues protecting sidebars/topbar
+      await React.act(async () => {
+        vi.advanceTimersByTime(POST_UNLOCK_INERTIA_MS + 20);
+      });
+      expect(byTestId('unlock-inertia-guard')).toBeNull();
+      expect(byTestId('pause-perimeter-shield')).not.toBeNull();
+
+      await React.act(async () => root.unmount());
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+});

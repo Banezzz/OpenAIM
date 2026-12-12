@@ -2901,6 +2901,22 @@ export function ViewportHud({
                   </button>
                 )}
 
+                {!isFullscreen && onToggleFullscreen && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onToggleFullscreen();
+                      onResume();
+                    }}
+                    className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-teal-400/38 bg-teal-500/12 px-2 text-xs font-semibold text-teal-100 transition-colors hover:bg-teal-500/22"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">
+                      {pick(lang, '全屏防鼠标移出并继续 (F11)', 'Fullscreen Cursor Lock & Resume (F11)')}
+                    </span>
+                  </button>
+                )}
+
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"

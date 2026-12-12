@@ -9,3 +9,6 @@ export type { RightSidebarProps } from './RightSidebar';
 
 export { ViewportHud, ViewportFooterMeta } from './ViewportHud';
 export type { ViewportHudProps, ViewportFooterMetaProps } from './ViewportHud';
+
+export { ViewportLockShield, POST_UNLOCK_INERTIA_MS } from './ViewportLockShield';
+export type { ViewportLockShieldProps } from './ViewportLockShield';
